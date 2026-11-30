@@ -95,6 +95,18 @@ final class WaypointerCommandSuggestions {
         };
     }
 
+    /** Waypoints of the target, or the IDs of routes and waypoints anywhere. */
+    SuggestionProvider<FabricClientCommandSource> suggestRemovable() {
+        return (ctx, builder) -> {
+            if (RouteIds.looksLikeReference(builder.getRemaining())) {
+                suggestIds(manager, builder, false);
+            } else {
+                suggestWaypointLabels(manager.targetRoute(), builder);
+            }
+            return builder.buildFuture();
+        };
+    }
+
     SuggestionProvider<FabricClientCommandSource> suggestMoveDestination() {
         return (ctx, builder) -> {
             String source = StringArgumentType.getString(ctx, "waypoint");

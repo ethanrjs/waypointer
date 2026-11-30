@@ -18,6 +18,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -464,18 +465,58 @@ public final class WaypointCodec {
         }
 
         try {
-            Decoded decoded = decodePayloadCurrent(text.substring(MAGIC.length()));
+            byte[] compressed = decodeCanonicalV9Text(text.substring(MAGIC.length()));
+            byte[] raw = verifyAndStripChecksum(inflateV9(compressed));
+            DebugCapture capture = new DebugCapture();
+            DecodedHeader header = new DecodedHeader();
+            List<WaypointGroup> groups = readBody(raw, capture, header, WIRE_VERSION, false);
             Options options = Options.FULL_FIDELITY.toBuilder()
-                    .label(decoded.label())
+                    .label(header.label)
                     .build();
-            String canonical = encodeV9(decoded.groups(), options, PackingMode.AUTO);
-            if (!canonical.equals(text)) {
+            if (!isCanonicalV9Body(raw, groups, capture.groups, options)) {
                 throw new IllegalArgumentException("catalog route is not canonical wire-v9");
             }
-            return decoded;
+            return new Decoded(groups, header.label);
         } catch (IOException e) {
             throw new IllegalArgumentException("catalog v9 decode failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Whether the encoder could have written this body. Deflate output differs between zlib builds
+     * (issue #199), and the encoder picks its body kind and coordinate packing by deflated size, so
+     * those choices are taken from the body and everything else must match byte for byte.
+     */
+    private static boolean isCanonicalV9Body(byte[] raw, List<WaypointGroup> groups,
+                                             List<DebugCapture.GroupBuilder> captured, Options options)
+            throws IOException {
+        int kind = v9ContentKind(raw[0] & 0xFF);
+        if (kind == V9_CONTENT_KIND_COMPACT_ROUTE) {
+            return V9CompactCodec.canEncode(groups.get(0), options)
+                    && Arrays.equals(raw, writeCompactV9Body(groups.get(0), options));
+        }
+        if (kind == V9_CONTENT_KIND_COORDINATE_ROUTE) {
+            return V9CompactCodec.canEncodeCoordinates(groups.get(0), options)
+                    && Arrays.equals(raw, writeCompactCoordinateV9Body(groups.get(0), options));
+        }
+        if (kind != V9_CONTENT_KIND_GENERAL_ROUTE) return false;
+        List<PackingMode> modes = new ArrayList<>(groups.size());
+        for (DebugCapture.GroupBuilder group : captured) modes.add(packingModeFor(group.coordMode));
+        return Arrays.equals(raw, writeGeneralBody(groups, options, modes, WIRE_VERSION, true, true,
+                buildHeaderByte(options, WIRE_VERSION)));
+    }
+
+    private static PackingMode packingModeFor(CoordMode mode) {
+        return switch (mode) {
+            case VECTOR -> PackingMode.FORCE_VECTOR;
+            case ABSOLUTE_VARINT -> PackingMode.FORCE_ABSOLUTE;
+            case FIXED_COMPACT -> PackingMode.FORCE_FIXED;
+            case FIT_COMPACT -> PackingMode.FORCE_FIT;
+            case VECTOR_AXIS_SEPARATED -> PackingMode.FORCE_VECTOR_AXIS_SEPARATED;
+            case DELTA_FIT_AXIS_SEPARATED -> PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED;
+            case RANGE_DELTA -> PackingMode.FORCE_RANGE_DELTA;
+            case ENTROPY -> throw new IllegalArgumentException("coord mode 7 is reserved before v10");
+        };
     }
 
     public static boolean isValidCodec(String text) {
@@ -1250,6 +1291,14 @@ public final class WaypointCodec {
             List<WaypointGroup> groups, Options opts, PackingMode mode,
             int shapeVersion, boolean extendedCoordModes, boolean allowRangeDelta,
             int header) throws IOException {
+        return writeGeneralBody(groups, opts, Collections.nCopies(groups.size(), mode),
+                shapeVersion, extendedCoordModes, allowRangeDelta, header);
+    }
+
+    private static byte[] writeGeneralBody(
+            List<WaypointGroup> groups, Options opts, List<PackingMode> modes,
+            int shapeVersion, boolean extendedCoordModes, boolean allowRangeDelta,
+            int header) throws IOException {
 
         StringPool pool = buildStringPool(groups, opts);
 
@@ -1260,8 +1309,8 @@ public final class WaypointCodec {
         pool.writeTo(out);
         writeVarint(out, groups.size());
 
-        for (WaypointGroup g : groups) {
-            writeGroup(buf, out, g, pool, opts, mode, shapeVersion,
+        for (int i = 0; i < groups.size(); i++) {
+            writeGroup(buf, out, groups.get(i), pool, opts, modes.get(i), shapeVersion,
                     extendedCoordModes, allowRangeDelta);
         }
         out.flush();

@@ -173,7 +173,7 @@ public final class SettingsCatalog {
                                 .range(WaypointerConfig.MIN_EDIT_MODE_PLACEMENT_REACH,
                                         WaypointerConfig.MAX_EDIT_MODE_PLACEMENT_REACH)
                                 .aliases("mid-air", "midair", "air", "distance", "raycast"),
-                        Setting.number("maxStaticWaypointRenderDistance", MAIN, "Waypoint render distance (blocks, 0 = unlimited)",
+                        Setting.number("maxStaticWaypointRenderDistance", MAIN, "Static waypoint render distance (blocks, 0 = unlimited)",
                                 null,
                                 (c, d) -> c.maxStaticWaypointRenderDistance(),
                                 (c, d, v) -> c.setMaxStaticWaypointRenderDistance(dbl(v)))
@@ -307,6 +307,8 @@ public final class SettingsCatalog {
                                 (c, d) -> (double) c.sequenceNextWaypointCount(),
                                 (c, d, v) -> c.setSequenceNextWaypointCount(((Number) v).intValue()))
                                 .range(0, SequenceVisibility.MAX_CONTEXT_WAYPOINTS).wholeNumber()
+                                .numberDisplay(SequenceVisibility.ALL,
+                                        "waypointer.settings.value.all", "All")
                                 .impact(Setting.Impact.MEDIUM),
                         Setting.bool("dimSequenceContextWaypoints", MAIN, "Dim prev/next waypoints",
                                 null,
@@ -504,6 +506,12 @@ public final class SettingsCatalog {
                                 null,
                                 (c, d) -> c.hideTracerOnStaticRoutes(),
                                 (c, d, v) -> c.setHideTracerOnStaticRoutes((Boolean) v)),
+                        Setting.bool("detectHudCaching", MAIN, "Detect HUD caching",
+                                "Keeps tracers and labels smooth while the HUD is cached (such as by Lunar Client) by drawing them in the world.",
+                                (c, d) -> c.detectHudCaching(),
+                                (c, d, v) -> c.setDetectHudCaching((Boolean) v))
+                                .localOnly()
+                                .aliases("hud caching", "lunar", "choppy", "world"),
                         Setting.bool("inWorldTracers", MAIN, "In-world tracers",
                                 null,
                                 (c, d) -> c.inWorldTracers(),

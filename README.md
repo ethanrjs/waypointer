@@ -32,7 +32,10 @@ and route and waypoint menus always offer **Copy ID**.
 
 - `/wp route @mod1 rename Divan loop` edits that route without changing the recording target.
 - `/wp waypoint @mod1#5 rename Chest` edits a waypoint from any zone.
+- `/wp remove @mod#5` removes that waypoint; `/wp remove @mod1` removes the route, after confirming.
+- The route number can be left out (`@mod`, `@mod#5`) when the area has only one route, or only one shown.
 - `/wp move @mod1#1 @mod1#5` reorders waypoints within the same route.
+- `/wp route @mod1 add Chest`, `skip`, `unskip` and `reset` act on that route alone.
 - `/wp edit @mod1`, `/wp waypoints @mod1`, and `/wp export @mod1#5` accept IDs too.
 - `@2` and `@2#5` leave the area out and mean the area you are standing in.
 - `/wp debug` lists every area's IDs, its next number, and any route without a usable ID.

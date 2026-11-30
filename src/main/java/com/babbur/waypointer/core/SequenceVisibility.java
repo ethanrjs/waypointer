@@ -7,12 +7,16 @@ public record SequenceVisibility(int previous, boolean current, int next) {
     public static final SequenceVisibility DEFAULT = new SequenceVisibility(1, true, 1);
 
     public SequenceVisibility {
-        previous = clampPrevious(previous);
-        next = clampFinite(next);
+        previous = clampCount(previous);
+        next = clampCount(next);
     }
 
     public boolean allPrevious() {
         return previous == ALL;
+    }
+
+    public boolean allNext() {
+        return next == ALL;
     }
 
     public int previousLimit(int available) {
@@ -20,15 +24,11 @@ public record SequenceVisibility(int previous, boolean current, int next) {
     }
 
     public int nextLimit(int available) {
-        return next;
+        return allNext() ? Math.max(0, available) : next;
     }
 
-    private static int clampPrevious(int value) {
+    private static int clampCount(int value) {
         if (value == ALL) return ALL;
-        return clampFinite(value);
-    }
-
-    private static int clampFinite(int value) {
         return Math.max(0, Math.min(MAX_CONTEXT_WAYPOINTS, value));
     }
 }

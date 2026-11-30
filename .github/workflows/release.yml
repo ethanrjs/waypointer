@@ -59,12 +59,22 @@ jobs:
             exit 1
           fi
 
-      - name: Require handwritten release notes
+      - name: Prepare handwritten release notes
         shell: bash
         run: |
           set -euo pipefail
           notes="release-notes/${RELEASE_TAG}.md"
-          if [[ ! -s "$notes" ]]; then
+          tag_ref="refs/tags/${RELEASE_TAG}"
+          mkdir -p release
+          if [[ -s "$notes" ]]; then
+            cp "$notes" release/RELEASE_NOTES.md
+          elif [[ "$(git cat-file -t "$tag_ref")" == tag ]]; then
+            notes_body="$(git for-each-ref --format='%(contents:body)' "$tag_ref")"
+            if [[ -n "${notes_body//[[:space:]]/}" ]]; then
+              printf '%s\n' "$notes_body" > release/RELEASE_NOTES.md
+            fi
+          fi
+          if [[ ! -s release/RELEASE_NOTES.md ]]; then
             echo "Missing release notes: $notes"
             exit 1
           fi
@@ -101,7 +111,6 @@ jobs:
           fi
 
           cp "${jars[@]}" release/
-          cp "release-notes/${RELEASE_TAG}.md" release/RELEASE_NOTES.md
 
           mod_version="${RELEASE_TAG#v}"
           check_metadata() {

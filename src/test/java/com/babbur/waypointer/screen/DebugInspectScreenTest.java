@@ -45,6 +45,30 @@ class DebugInspectScreenTest {
     }
 
     @Test
+    void inactiveRoutesSayWhyWithoutNames() {
+        var manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        var active = WaypointGroup.create("Private active", "hub");
+        var hidden = WaypointGroup.create("Private hidden", "hub");
+        hidden.setEnabled(false);
+        hidden.add(com.babbur.waypointer.core.Waypoint.at(1, 2, 3).withName("Private point"));
+        var elsewhere = WaypointGroup.create("Private elsewhere", "crystal_hollows");
+        manager.add(active);
+        manager.add(hidden);
+        manager.add(elsewhere);
+
+        assertTrue(manager.inactiveReasons(active).isEmpty());
+        assertEquals(java.util.List.of("route hidden"), manager.inactiveReasons(hidden));
+        assertEquals(java.util.List.of("belongs to another zone"), manager.inactiveReasons(elsewhere));
+        var lines = DebugInspectScreen.inactiveRouteLines(manager, hidden);
+        assertTrue(lines.stream().anyMatch(line -> line.value().contains("(1,2,3) to (1,2,3)")));
+        assertTrue(lines.stream().noneMatch(line -> line.value().contains("Private")));
+
+        manager.setWaypointsHidden(true);
+        assertEquals(java.util.List.of("all waypoints are toggled off"), manager.inactiveReasons(active));
+    }
+
+    @Test
     void debugSidebarWidensWhenSpaceAllowsAndKeepsMainPaneUsable() {
         assertEquals(208, DebugInspectScreen.debugSidebarWidth(854));
         assertEquals(172, DebugInspectScreen.debugSidebarWidth(320));

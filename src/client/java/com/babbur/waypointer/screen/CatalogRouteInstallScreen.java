@@ -3,6 +3,7 @@ package com.babbur.waypointer.screen;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.api.ImportSummary;
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogInstallState;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteInstaller;
@@ -192,6 +193,7 @@ public final class CatalogRouteInstallScreen extends Screen {
     private record Loaded(CatalogRouteInstaller.PreparedRoute route, CatalogRoutePreview preview) {}
 
     private void onLoaded(long generation, Loaded result, Throwable failure) {
+        if (failure != null) CatalogFailures.record("open", routeId, failure);
         if (!screenActive || generation != fetchGeneration) return;
         if (failure != null || result == null) {
             phase = Phase.FAILED;
@@ -243,6 +245,7 @@ public final class CatalogRouteInstallScreen extends Screen {
         try {
             summary = CatalogRouteInstaller.install(manager, catalogClient.apiRoot(), prepared);
         } catch (RuntimeException failure) {
+            CatalogFailures.record("install", routeId, failure);
             Waypointer.LOGGER.warn("Could not install catalog route {}", routeId, failure);
             phase = Phase.READY;
             refreshInstallState();

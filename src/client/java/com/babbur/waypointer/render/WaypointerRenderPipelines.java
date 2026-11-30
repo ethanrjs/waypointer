@@ -85,6 +85,33 @@ public final class WaypointerRenderPipelines {
         antialiasing = enabled;
     }
 
+    private static boolean shapedBoxEdges;
+
+    /**
+     * Whether Waypointer's own line shaders draw box edges. A shader pack replaces them with its
+     * own, which only knows plain widths. Returns whether this changed.
+     */
+    public static boolean setShapedBoxEdges(boolean shaped) {
+        boolean changed = shapedBoxEdges != shaped;
+        shapedBoxEdges = shaped;
+        return changed;
+    }
+
+    static boolean shapedBoxEdges() {
+        return shapedBoxEdges;
+    }
+
+    /**
+     * The line width to emit for a box edge. For our shaders it is negative and also holds the
+     * edge's length: whole numbers up to 2^23, which a float keeps exactly.
+     */
+    static float packBoxEdge(float width, float length) {
+        if (!shapedBoxEdges) return width;
+        int quarterPixels = Math.clamp(Math.round(width * 4.0f), 1, 63);
+        int lengthUnits = Math.clamp(Math.round(length * 4096.0f), 0, (1 << 17) - 1);
+        return -(lengthUnits * 64.0f + quarterPixels);
+    }
+
     public static boolean antialiasing() {
         return antialiasing;
     }

@@ -35,24 +35,26 @@ public final class RenderHelpers {
     public static void emitLineBox(VertexConsumer consumer, PoseStack ps,
                                    float x1, float y1, float z1,
                                    float x2, float y2, float z2,
-                                   int rgb, float alpha, float width) {
+                                   int rgb, float alpha, float outlineWidth) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
         int a = (int) (alpha * 255f) & 0xFF;
         PoseStack.Pose pose = ps.last();
 
-        float join = LINE_BOX_JOIN_OVERLAP;
-        seg(consumer, pose, x1 - join, y1, z1, x2 + join, y1, z1, r, g, b, a, 1, 0, 0, width);
-        seg(consumer, pose, x2, y1, z1 - join, x2, y1, z2 + join, r, g, b, a, 0, 0, 1, width);
-        seg(consumer, pose, x2 + join, y1, z2, x1 - join, y1, z2, r, g, b, a, -1, 0, 0, width);
-        seg(consumer, pose, x1, y1, z2 + join, x1, y1, z1 - join, r, g, b, a, 0, 0, -1, width);
-        seg(consumer, pose, x1 - join, y2, z1, x2 + join, y2, z1, r, g, b, a, 1, 0, 0, width);
-        seg(consumer, pose, x2, y2, z1 - join, x2, y2, z2 + join, r, g, b, a, 0, 0, 1, width);
-        seg(consumer, pose, x2 + join, y2, z2, x1 - join, y2, z2, r, g, b, a, -1, 0, 0, width);
-        seg(consumer, pose, x1, y2, z2 + join, x1, y2, z1 - join, r, g, b, a, 0, 0, -1, width);
-        seg(consumer, pose, x1, y1 - join, z1, x1, y2 + join, z1, r, g, b, a, 0, 1, 0, width);
-        seg(consumer, pose, x2, y1 - join, z1, x2, y2 + join, z1, r, g, b, a, 0, 1, 0, width);
-        seg(consumer, pose, x2, y1 - join, z2, x2, y2 + join, z2, r, g, b, a, 0, 1, 0, width);
-        seg(consumer, pose, x1, y1 - join, z2, x1, y2 + join, z2, r, g, b, a, 0, 1, 0, width);
+        // The shader joins the corners itself; plain line shaders need the edges to overlap.
+        float join = WaypointerRenderPipelines.shapedBoxEdges() ? 0.0f : LINE_BOX_JOIN_OVERLAP;
+        float alongX = WaypointerRenderPipelines.packBoxEdge(outlineWidth, x2 - x1);
+        float alongY = WaypointerRenderPipelines.packBoxEdge(outlineWidth, y2 - y1);
+        float alongZ = WaypointerRenderPipelines.packBoxEdge(outlineWidth, z2 - z1);
+        for (float y : new float[]{y1, y2}) {
+            seg(consumer, pose, x1 - join, y, z1, x2 + join, y, z1, r, g, b, a, 1, 0, 0, alongX);
+            seg(consumer, pose, x1 - join, y, z2, x2 + join, y, z2, r, g, b, a, 1, 0, 0, alongX);
+            seg(consumer, pose, x1, y, z1 - join, x1, y, z2 + join, r, g, b, a, 0, 0, 1, alongZ);
+            seg(consumer, pose, x2, y, z1 - join, x2, y, z2 + join, r, g, b, a, 0, 0, 1, alongZ);
+        }
+        for (float x : new float[]{x1, x2}) {
+            seg(consumer, pose, x, y1 - join, z1, x, y2 + join, z1, r, g, b, a, 0, 1, 0, alongY);
+            seg(consumer, pose, x, y1 - join, z2, x, y2 + join, z2, r, g, b, a, 0, 1, 0, alongY);
+        }
     }
 
     public static void emitFilledBox(VertexConsumer consumer, PoseStack ps,

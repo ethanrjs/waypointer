@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.PublishedSources;
 import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.WaypointerClient;
@@ -215,6 +216,7 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
                         replacementUpdate(metadata, prepared.payload(), zoneId),
                         prepared.payloadSha256()))
                 .whenComplete((updated, failure) -> runOnClient(() -> {
+                    if (failure != null) CatalogFailures.record("re-upload", publication.routeId(), failure);
                     if (!screenActive || minecraft == null) return;
                     uploading = false;
                     if (failure != null) {

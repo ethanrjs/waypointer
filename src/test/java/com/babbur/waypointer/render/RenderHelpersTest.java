@@ -150,6 +150,24 @@ class RenderHelpersTest {
         assertTrue(consumer.positions.contains(List.of(0.0f, 1.0f + join, 0.0f)));
     }
 
+    @Test
+    void onlyOurOwnShadersAreToldWhichLinesAreBoxEdges() {
+        assertEquals(5.0f, WaypointerRenderPipelines.packBoxEdge(5.0f, 1.0f));
+        WaypointerRenderPipelines.setShapedBoxEdges(true);
+        try {
+            for (float length : new float[]{0.125f, 1.0f, 1.002f, 31.5f}) {
+                for (float width : new float[]{1.0f, 5.0f, 12.0f}) {
+                    float packed = -WaypointerRenderPipelines.packBoxEdge(width, length);
+                    float units = (float) Math.floor(packed / 64.0f);
+                    assertEquals(length, units / 4096.0f, 1.0f / 8192.0f);
+                    assertEquals(width, (packed - units * 64.0f) * 0.25f);
+                }
+            }
+        } finally {
+            WaypointerRenderPipelines.setShapedBoxEdges(false);
+        }
+    }
+
     private static final class RecordingConsumer implements VertexConsumer {
 
 

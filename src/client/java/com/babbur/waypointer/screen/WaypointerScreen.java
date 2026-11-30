@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.render.HudCaching;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
 import com.babbur.waypointer.i18n.Counts;
@@ -28,6 +29,7 @@ import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.dungeon.DungeonRoutePacks;
 import com.babbur.waypointer.util.MathUtil;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -656,7 +658,9 @@ public final class WaypointerScreen extends Screen {
         String headerTitle = publishDraft == null ? getTitle().getString()
                 : Component.translatable("waypointer.screen.route_publish.selection_title",
                         Counts.of("route", publishDraft.routeCount())).getString();
-        int titleLeftLimit = PAD_OUTER + SETTINGS_BTN_W + GAP;
+        boolean hudCached = HudCaching.detected();
+        int warningX = PAD_OUTER + SETTINGS_BTN_W + GAP_TIGHT;
+        int titleLeftLimit = hudCached ? warningX + Icons.SIZE + 1 : PAD_OUTER + SETTINGS_BTN_W + GAP;
         int titleRightLimit = width - PAD_OUTER - ISLAND_SELECTOR_W - GAP;
         int infoSpan = GAP_TIGHT + 1 + WaypointerRouteList.INFO_BUTTON_SIZE;
         String clippedTitle = font.plainSubstrByWidth(headerTitle,
@@ -691,9 +695,23 @@ public final class WaypointerScreen extends Screen {
         if (contextMenu.isOpen()) {
             contextMenu.render(g, font, mouseX, mouseY);
         }
+        if (hudCached) {
+            int warningY = HEADER_BTN_Y + (BTN_H - Icons.SIZE) / 2;
+            Icons.draw(g, Icons.Icon.WARNING, warningX, warningY, HUD_CACHING_WARNING);
+            if (isInside(backgroundMouseX, backgroundMouseY, warningX, warningY, Icons.SIZE, Icons.SIZE)) {
+                g.setTooltipForNextFrame(font, font.split(hudCachingWarning(), 220), mouseX, mouseY);
+            }
+        }
         if (infoHovered) {
             routeList.renderInfoTooltip(g, mouseX, mouseY, width, layout.bottom());
         }
+    }
+
+    private static final int HUD_CACHING_WARNING = 0xFFFF4040;
+
+    static Component hudCachingWarning() {
+        return Component.translatable("waypointer.screen.main.hud_caching",
+                Component.translatable("waypointer.screen.main.hud_caching.name").withStyle(ChatFormatting.BOLD));
     }
 
     private void focusCurrentDungeonRoomIfChanged() {

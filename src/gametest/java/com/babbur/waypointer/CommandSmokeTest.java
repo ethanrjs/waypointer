@@ -48,6 +48,23 @@ final class CommandSmokeTest {
             wp(client, "target auto");
             check(manager.recordingTarget() == null, "target auto unpins");
 
+            String id = com.babbur.waypointer.core.RouteIds.routeId(route);
+            check(id != null && manager.findRoute(com.babbur.waypointer.core.RouteIds.parse(id)) == route,
+                    "a saved route has an ID that finds it");
+            wp(client, "route " + id + " rename Command smoke");
+            wp(client, "waypoint " + id + "#1 rename By ID");
+            check("By ID".equals(route.get(0).name()), "waypoint ID");
+            int before = route.size();
+            wp(client, "route " + id + " add By route ID");
+            check(route.size() == before + 1, "add by route ID where the player stands");
+            int size = route.size();
+            wp(client, "remove " + id + "#" + com.babbur.waypointer.core.RouteIds.waypointId(route, size - 1).split("#")[1]);
+            check(route.size() == size - 1, "remove a waypoint by ID");
+            wp(client, "remove " + id);
+            check(manager.get(route.id()) == route, "removing a route by ID asks first");
+            wp(client, "route " + id + "#1 delete confirm");
+            check(manager.get(route.id()) == route, "a waypoint ID never deletes its route");
+
             wp(client, "list");
             wp(client, "waypoints");
             MinecraftCompat.setScreen(client, new ChatScreen("", false));

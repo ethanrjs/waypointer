@@ -109,6 +109,8 @@ final class RouteTargets {
     private static Component missingRoute(ActiveGroupManager manager, RouteIds.Reference typed, String id) {
         RouteIds.Reference reference = manager.resolveReference(typed);
         return switch (manager.explainMissingRoute(typed)) {
+            case SEVERAL_ROUTES -> Component.translatable("waypointer.command.error.route_id_several",
+                    id, Zone.fromId(reference.zoneId()).displayName(), idsIn(manager, reference));
             case NO_CURRENT_ZONE -> Component.translatable("waypointer.command.error.route_id_no_zone", id);
             case ZONE_HAS_NO_ROUTES -> Component.translatable("waypointer.command.error.route_id_zone",
                     id, Zone.fromId(reference.zoneId()).displayName());

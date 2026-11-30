@@ -168,7 +168,7 @@ public final class GpuMesh implements AutoCloseable {
         if (quadOrder.length >= quads) return;
         int capacity = Math.max(quads, Math.max(16, quadOrder.length * 2));
         quadOrder = new int[capacity];
-        sortKeys = new long[capacity];
+        sortKeys = new long[QuadSorter.keyCapacity(capacity)];
         quadDistances = new float[capacity];
         quadCenters = new float[capacity * 3];
     }

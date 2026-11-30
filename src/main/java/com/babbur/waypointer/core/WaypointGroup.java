@@ -171,7 +171,8 @@ public final class WaypointGroup {
     public int routeNumber() { return routeNumber; }
 
     public void setRouteNumber(int number) {
-        routeNumber = Math.max(0, number);
+        // A number no zone could reach comes from a damaged save; the route is numbered afresh.
+        routeNumber = number > RouteIds.MAX_ROUTE_NUMBER ? 0 : Math.max(0, number);
         routeNumberZoneId = zoneId;
     }
 

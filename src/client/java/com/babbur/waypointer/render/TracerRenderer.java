@@ -74,10 +74,11 @@ public final class TracerRenderer implements HudElement {
      * In-world tracers (issue #195): the same tracers, drawn as world lines from just in front of
      * the camera instead of on the HUD. Clients that cache the HUD at a lower frame rate (Lunar's
      * HUD caching) redraw the world every frame, so these stay smooth while the camera turns.
-     * They have no off-screen edge arrow; a line to a target behind the camera is simply not seen.
+     * They have no off-screen edge arrow.
      */
     private void submitWorldTracers(LevelRenderContext context) {
-        if (!config.inWorldTracers()) return;
+        boolean replacesHud = !config.inWorldTracers() && HudCaching.replacesHud(config);
+        if (!config.inWorldTracers() && !replacesHud) return;
         var groups = manager.activeGroups();
         if (groups.isEmpty() || context.poseStack() == null) return;
         boolean focusActive = manager.tempWaypointFocusActive();
@@ -107,15 +108,55 @@ public final class TracerRenderer implements HudElement {
                                     mc.level, target, waypointBoxBoundsScratch);
                             int color = options.matchTracerToWaypointColor()
                                     ? resolvedTargetColor(group, target, options) : options.tracerColor();
+                            worldTracerEnd(
+                                    waypointBoxBoundsScratch[0] - camPos.x,
+                                    waypointBoxBoundsScratch[1] - camPos.y,
+                                    waypointBoxBoundsScratch[2] - camPos.z,
+                                    forward, camera.upVector(), worldTracerEnd);
                             RenderHelpers.emitLine(lines, pose, startX, startY, startZ,
-                                    (float) (waypointBoxBoundsScratch[0] - camPos.x),
-                                    (float) (waypointBoxBoundsScratch[1] - camPos.y),
-                                    (float) (waypointBoxBoundsScratch[2] - camPos.z),
+                                    worldTracerEnd.x, worldTracerEnd.y, worldTracerEnd.z,
                                     color & 0xFFFFFF, alpha, (float) options.tracerThickness());
                             RenderDiagnostics.recordStraightTracerSubmitted(group);
                         }
                     }
                 });
+    }
+
+    private static final double WORLD_TRACER_MAX_DEPTH = 32.0;
+    private final org.joml.Vector3f worldTracerEnd = new org.joml.Vector3f();
+
+    /**
+     * Where an in-world tracer ends, relative to the camera. A far target is drawn nearer along its
+     * line of sight, the same on screen but inside the far plane. One beside or behind the camera
+     * gets a line off the screen towards it, as the HUD tracer has.
+     */
+    static void worldTracerEnd(double x, double y, double z, Vector3fc forward, Vector3fc up,
+                               org.joml.Vector3f out) {
+        double depth = x * forward.x() + y * forward.y() + z * forward.z();
+        if (depth > WORLD_TRACER_START) {
+            double nearer = Math.min(1.0, WORLD_TRACER_MAX_DEPTH / depth);
+            out.set((float) (x * nearer), (float) (y * nearer), (float) (z * nearer));
+            return;
+        }
+        double sideX = x - depth * forward.x(), sideY = y - depth * forward.y(), sideZ = z - depth * forward.z();
+        double side = Math.sqrt(sideX * sideX + sideY * sideY + sideZ * sideZ);
+        double distance = Math.sqrt(x * x + y * y + z * z);
+        if (depth > 0.05 && side < depth * 4.0) {
+            // Still in front, only nearer than the line's start.
+            double scale = WORLD_TRACER_START / depth;
+            out.set((float) (x * scale), (float) (y * scale), (float) (z * scale));
+            return;
+        }
+        if (side <= distance * 1.0e-5) {
+            sideX = -up.x();
+            sideY = -up.y();
+            sideZ = -up.z();
+            side = 1.0;
+        }
+        double reach = 8.0 / side;
+        out.set((float) (forward.x() * WORLD_TRACER_START + sideX * reach),
+                (float) (forward.y() * WORLD_TRACER_START + sideY * reach),
+                (float) (forward.z() * WORLD_TRACER_START + sideZ * reach));
     }
 
     private Waypoint straightTracerTarget(WaypointGroup group, boolean tempFocus,
@@ -153,7 +194,8 @@ public final class TracerRenderer implements HudElement {
                         double dx = waypoint.centerX() - player.getX();
                         double dy = waypoint.centerY() - player.getY();
                         double dz = waypoint.centerZ() - player.getZ();
-                        double max = style.maxStaticWaypointRenderDistance();
+                        double max = WaypointWorldRenderer.usesStaticDistanceLimit(group)
+                                ? style.maxStaticWaypointRenderDistance() : 0.0;
                         return tracersEnabled(group, style, dungeonConfig)
                                 && !style.hideTracerOnStaticRoutes()
                                 && !shouldHideNearPlayer(waypoint, player, nearHideDistanceSq(style))
@@ -238,7 +280,7 @@ public final class TracerRenderer implements HudElement {
     private void extractTracers(GuiGraphicsExtractor g) {
         var groups = manager.activeGroups();
         for (WaypointGroup group : groups) WaypointSkipFade.observe(group, config);
-        if (groups.isEmpty() || config.inWorldTracers()) return;
+        if (groups.isEmpty() || config.inWorldTracers() || HudCaching.replacesHud(config)) return;
         boolean focusActive = manager.tempWaypointFocusActive();
         Minecraft mc = Minecraft.getInstance();
         LocalPlayer player = mc.player;

@@ -37,6 +37,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointerScreenTest {
 
     @Test
+    void hudCachingWarningBoldsOnlyTheSetting() throws Exception {
+        var contents = (net.minecraft.network.chat.contents.TranslatableContents)
+                WaypointerScreen.hudCachingWarning().getContents();
+        assertFalse(WaypointerScreen.hudCachingWarning().getStyle().isBold());
+        assertTrue(((net.minecraft.network.chat.Component) contents.getArgs()[0]).getStyle().isBold());
+        String english = java.nio.file.Files.readString(
+                java.nio.file.Path.of("src/main/resources/assets/waypointer/lang/en_us.json"));
+        assertTrue(english.contains("\"Please disable %s to improve rendering visuals and Waypointer's performance.\""));
+    }
+
+    @Test
     void occupiedStructureIsPinnedBelowCrystalHollowsEvenWithoutSavedRoutes() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(Zone.fromId("crystal_hollows"));

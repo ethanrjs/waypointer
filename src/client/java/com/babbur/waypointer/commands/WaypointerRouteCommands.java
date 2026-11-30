@@ -88,9 +88,13 @@ final class WaypointerRouteCommands {
         return shown ? command : command.executes(ctx -> runSetShown(ctx.getSource(), null, false));
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> routeCommand() {
+    LiteralArgumentBuilder<FabricClientCommandSource> routeCommand(WaypointerWaypointCommands waypoints) {
         LiteralArgumentBuilder<FabricClientCommandSource> command = literal("route")
                 .executes(ctx -> runShowTarget(ctx.getSource()))
+                .then(waypoints.addCommand())
+                .then(waypoints.skipCommand())
+                .then(waypoints.unskipCommand())
+                .then(waypoints.resetCommand())
                 .then(literal("new")
                         .then(argument("name", StringArgumentType.greedyString())
                                 .suggests(suggestions.suggestNewRouteNames())
@@ -166,16 +170,25 @@ final class WaypointerRouteCommands {
                     return 1;
                 }));
         for (var child : command.build().getChildren()) {
-            if (!child.getName().equals("new")) addressed.then(addressedNode(child));
+            if (!child.getName().equals("new")) addressed.then(addressedNode(child, child.getName().equals("delete")));
         }
         return command.then(addressed);
     }
 
-    private CommandNode<FabricClientCommandSource> addressedNode(CommandNode<FabricClientCommandSource> node) {
+    /** {@code wholeRoute} refuses a waypoint ID: elsewhere it names its route, too much for deleting one. */
+    private CommandNode<FabricClientCommandSource> addressedNode(
+            CommandNode<FabricClientCommandSource> node, boolean wholeRoute) {
         var builder = node.createBuilder();
         var action = node.getCommand();
         if (action != null) builder.executes(ctx -> {
-            RouteTargets.Lookup<WaypointGroup> found = targets.route(StringArgumentType.getString(ctx, "routeId"));
+            String routeId = RouteTargets.unquote(StringArgumentType.getString(ctx, "routeId"));
+            RouteIds.Reference reference = RouteIds.parse(routeId);
+            if (wholeRoute && reference != null && reference.hasWaypoint()) {
+                error(ctx.getSource(), Component.translatable("waypointer.command.error.delete_waypoint_id",
+                        routeId, routeId.substring(0, routeId.indexOf('#'))));
+                return 0;
+            }
+            RouteTargets.Lookup<WaypointGroup> found = targets.route(routeId);
             if (!found.ok()) {
                 error(ctx.getSource(), found.error());
                 return 0;
@@ -188,7 +201,7 @@ final class WaypointerRouteCommands {
                 explicitRoute = previous;
             }
         });
-        for (var child : node.getChildren()) builder.then(addressedNode(child));
+        for (var child : node.getChildren()) builder.then(addressedNode(child, wholeRoute));
         return builder.build();
     }
 
@@ -405,7 +418,16 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
+    /** {@code /wp remove @mod1}: what {@code /wp route @mod1 delete} does. */
+    int runRemoveRoute(FabricClientCommandSource src, boolean confirmed) {
+        return runDelete(src, confirmed, "/wp remove ", " confirm");
+    }
+
     int runDelete(FabricClientCommandSource src, boolean confirmed) {
+        return runDelete(src, confirmed, "/wp route ", " delete confirm");
+    }
+
+    private int runDelete(FabricClientCommandSource src, boolean confirmed, String before, String after) {
         WaypointGroup route = targetOrError(src);
         if (route == null) return 0;
         if (!confirmed) {
@@ -413,7 +435,7 @@ final class WaypointerRouteCommands {
             // recording target, which is another route when this one was addressed by ID.
             String id = RouteIds.routeId(route);
             String confirm = id != null && (explicitRoute != null || route != manager.targetRoute())
-                    ? "/wp route " + id + " delete confirm" : "/wp route delete confirm";
+                    ? before + id + after : "/wp route delete confirm";
             if (explicitRoute != null && id == null) {
                 error(src, Component.translatable("waypointer.command.error.delete_needs_id", route.name()));
                 return 0;
@@ -859,6 +881,11 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
+
+    /** The route this command names by ID, or null when it means the target. */
+    WaypointGroup explicitRoute() {
+        return explicitRoute;
+    }
 
     WaypointGroup targetOrError(FabricClientCommandSource src) {
         if (explicitRoute != null) return explicitRoute;

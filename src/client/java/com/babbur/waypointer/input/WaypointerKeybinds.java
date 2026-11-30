@@ -47,6 +47,8 @@ public final class WaypointerKeybinds {
     static final String TOGGLE_EDIT_MODE_TRANSLATION_KEY = "key.waypointer.toggle_edit_mode";
     static final String REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY = "key.waypointer.reposition_add_waypoint";
     static final String TOGGLE_WAYPOINTS_TRANSLATION_KEY = "key.waypointer.toggle_waypoints";
+    static final String SHOW_MORE_NEXT_TRANSLATION_KEY = "key.waypointer.show_more_next";
+    static final String SHOW_FEWER_NEXT_TRANSLATION_KEY = "key.waypointer.show_fewer_next";
     static final int OPEN_EDITOR_DEFAULT_KEY = InputCompat.KEY_U;
     static final int UNBOUND_DEFAULT_KEY = InputConstants.UNKNOWN.getValue();
     static final List<String> KEYBIND_TRANSLATION_KEYS = List.of(
@@ -60,9 +62,13 @@ public final class WaypointerKeybinds {
             EXIT_EDIT_MODE_TRANSLATION_KEY,
             TOGGLE_EDIT_MODE_TRANSLATION_KEY,
             REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY,
-            TOGGLE_WAYPOINTS_TRANSLATION_KEY);
+            TOGGLE_WAYPOINTS_TRANSLATION_KEY,
+            SHOW_MORE_NEXT_TRANSLATION_KEY,
+            SHOW_FEWER_NEXT_TRANSLATION_KEY);
     static final List<Integer> KEYBIND_DEFAULT_KEYS = List.of(
             OPEN_EDITOR_DEFAULT_KEY,
+            UNBOUND_DEFAULT_KEY,
+            UNBOUND_DEFAULT_KEY,
             UNBOUND_DEFAULT_KEY,
             UNBOUND_DEFAULT_KEY,
             UNBOUND_DEFAULT_KEY,
@@ -92,6 +98,8 @@ public final class WaypointerKeybinds {
     private final KeyMapping toggleEditMode;
     private final KeyMapping addWaypointWhereLooking;
     private final KeyMapping toggleWaypoints;
+    private final KeyMapping showMoreNext;
+    private final KeyMapping showFewerNext;
     private final Runnable openGui;
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
@@ -114,6 +122,8 @@ public final class WaypointerKeybinds {
         this.toggleEditMode = register(TOGGLE_EDIT_MODE_TRANSLATION_KEY, UNBOUND_DEFAULT_KEY);
         this.addWaypointWhereLooking = register(REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY, UNBOUND_DEFAULT_KEY);
         this.toggleWaypoints = register(TOGGLE_WAYPOINTS_TRANSLATION_KEY, UNBOUND_DEFAULT_KEY);
+        this.showMoreNext = register(SHOW_MORE_NEXT_TRANSLATION_KEY, UNBOUND_DEFAULT_KEY);
+        this.showFewerNext = register(SHOW_FEWER_NEXT_TRANSLATION_KEY, UNBOUND_DEFAULT_KEY);
     }
 
     private static KeyMapping register(String translationKey, int defaultKey) {
@@ -235,6 +245,8 @@ public final class WaypointerKeybinds {
             return;
         }
         while (toggleWaypoints.consumeClick()) toggleWaypoints(mc, manager);
+        while (showMoreNext.consumeClick()) stepNextCount(mc, 1);
+        while (showFewerNext.consumeClick()) stepNextCount(mc, -1);
     }
 
     static void toggleWaypoints(Minecraft mc, ActiveGroupManager manager) {
@@ -242,6 +254,10 @@ public final class WaypointerKeybinds {
         manager.setWaypointsHidden(hidden);
         MinecraftCompat.setOverlayMessage(mc, Component.translatable(hidden
                 ? "waypointer.input.waypoints.hidden" : "waypointer.input.waypoints.shown"), false);
+    }
+
+    private void stepNextCount(Minecraft mc, int step) {
+        MinecraftCompat.setOverlayMessage(mc, SequenceVisibilityControls.stepNext(config, step), false);
     }
 
     private void drainWaypointKeybindClicks() {
@@ -256,6 +272,8 @@ public final class WaypointerKeybinds {
         while (toggleEditMode.consumeClick()) {}
         while (addWaypointWhereLooking.consumeClick()) {}
         while (toggleWaypoints.consumeClick()) {}
+        while (showMoreNext.consumeClick()) {}
+        while (showFewerNext.consumeClick()) {}
     }
 
     private void skipCurrentWaypoint() {
@@ -264,16 +282,20 @@ public final class WaypointerKeybinds {
 
     public static int skipCurrentWaypointTargets(ActiveGroupManager manager, WaypointerConfig config) {
         int skipped = 0;
-        boolean loop = config.restartRouteWhenComplete();
         for (WaypointGroup g : manager.activeGroups()) {
             if (g.isComplete() || g.isEmpty()) continue;
-            g.advancePast(g.currentIndex());
-            g.restartIfRouteCompleted(shouldRestartCompletedRoute(g, loop));
+            skipCurrentWaypoint(g, config);
             skipped++;
         }
         if (skipped == 0) return 0;
         manager.fireDataChanged();
         return skipped;
+    }
+
+    /** Moves one route past its current waypoint, looping it when routes loop. */
+    public static void skipCurrentWaypoint(WaypointGroup group, WaypointerConfig config) {
+        group.advancePast(group.currentIndex());
+        group.restartIfRouteCompleted(shouldRestartCompletedRoute(group, config.restartRouteWhenComplete()));
     }
 
     private static boolean shouldRestartCompletedRoute(WaypointGroup group, boolean globalRestart) {

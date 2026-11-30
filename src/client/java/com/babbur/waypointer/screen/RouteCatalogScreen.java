@@ -2,6 +2,7 @@ package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.Waypointer;
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.InstallTokenStore;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -1007,6 +1008,7 @@ public final class RouteCatalogScreen extends Screen {
         CatalogBrowserModel.Sort sort = browser.sort();
         catalogClient.listRoutes(query, zone, tag, sort.id, cursor)
                 .whenComplete((page, failure) -> runOnClient(() -> {
+            if (failure != null) CatalogFailures.record("browse", append ? "next page" : "first page", failure);
             if (!requests.acceptsList(ticket)) return;
             listLoading = false;
             appending = false;
@@ -1097,6 +1099,7 @@ public final class RouteCatalogScreen extends Screen {
                         .thenApplyAsync(details -> CatalogRoutePreview.of(
                                 CatalogRouteInstaller.decodeForPreview(details))))
                 .whenComplete((preview, failure) -> runOnClient(() -> {
+                    if (failure != null) CatalogFailures.record("preview", id, failure);
                     if (ticket != previewTicket) return;
                     previewLoading.remove(id);
                     if (failure != null || preview == null) {
@@ -1143,15 +1146,22 @@ public final class RouteCatalogScreen extends Screen {
                                 prepared, failure)));
     }
 
+    private static void recordInstallFailure(String routeId, Throwable failure) {
+        CatalogFailures.record("install", routeId, failure);
+        Waypointer.LOGGER.warn("Could not install community route {}", routeId, failure);
+    }
+
     private void finishInstall(
             CatalogScreenRequestTracker.InstallTicket ticket,
             CatalogRouteSummary requestedRoute,
             CatalogRouteInstaller.PreparedRoute prepared,
             Throwable preparationFailure) {
+        String requestedRouteId = requestedRoute.id();
+        // Recorded even when the player has moved on and the screen no longer shows it.
+        if (preparationFailure != null) recordInstallFailure(requestedRouteId, preparationFailure);
         if (!requests.latestInstallAttempt(ticket)) return;
         detailLoading = false;
 
-        String requestedRouteId = requestedRoute.id();
         boolean currentRequest = requests.acceptsInstall(
                 ticket, sameInstallTarget(requestedRoute, selectedRoute()));
         if (!currentRequest) {
@@ -1167,11 +1177,11 @@ public final class RouteCatalogScreen extends Screen {
                         manager, catalogClient.apiRoot(), prepared);
             } catch (RuntimeException installFailure) {
                 failure = installFailure;
+                recordInstallFailure(requestedRouteId, failure);
             }
         }
 
         if (failure != null) {
-            Waypointer.LOGGER.warn("Could not install community route {}", requestedRouteId, failure);
             statusText = friendlyFailure(failure);
             statusColor = STATUS_ERROR;
         } else {

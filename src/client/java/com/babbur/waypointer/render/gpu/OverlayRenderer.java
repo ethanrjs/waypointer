@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render.gpu;
 
+import com.babbur.waypointer.render.WaypointerRenderPipelines;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
@@ -173,6 +174,7 @@ public final class OverlayRenderer implements AutoCloseable {
         if (inWorld && iris.apiFailed()) {
             throw new IllegalStateException("The installed Iris API could not be queried");
         }
+        if (WaypointerRenderPipelines.setShapedBoxEdges(!shaderPack)) forceFullRebuild = true;
         boolean shadowPass = inWorld && iris.isRenderingShadowPass();
         if (inWorld && iris.apiFailed()) {
             throw new IllegalStateException("The installed Iris shadow-pass state could not be queried");

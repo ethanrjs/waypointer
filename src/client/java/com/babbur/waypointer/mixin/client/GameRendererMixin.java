@@ -1,5 +1,6 @@
 package com.babbur.waypointer.mixin.client;
 
+import com.babbur.waypointer.render.HudCaching;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
 import net.minecraft.client.renderer.GameRenderer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -9,6 +10,11 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GameRenderer.class)
 public abstract class GameRendererMixin {
+
+    @Inject(method = "extract", at = @At("HEAD"), require = 0)
+    private void waypointer$beginFrame(CallbackInfo ci) {
+        HudCaching.beginFrame();
+    }
 
     @Inject(
             method = "render",

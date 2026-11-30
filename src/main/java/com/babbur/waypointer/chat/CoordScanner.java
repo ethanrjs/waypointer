@@ -40,8 +40,13 @@ public final class CoordScanner {
         if (text == null || text.isEmpty()) return List.of();
 
         List<Match> out = new ArrayList<>();
+        List<Match> labeled = new ArrayList<>();
+        collectLabeledMatches(text, labeled);
         collectBareMatches(text, out);
-        collectLabeledMatches(text, out);
+        // "x: 1, y: 2, z: 3 4 5" is one labeled coordinate, not also a bare "3 4 5".
+        out.removeIf(bare -> labeled.stream().anyMatch(
+                m -> bare.start() < m.end() && m.start() < bare.end()));
+        out.addAll(labeled);
 
         if (out.size() > 1) {
             out.sort(Comparator.comparingInt(Match::start));

@@ -140,6 +140,26 @@ public final class ActiveGroupManager {
                 && (inDungeonBoss || !isBossRoute(group));
     }
 
+    /** Why a route is not showing, for the debug report; empty when it is active. */
+    public List<String> inactiveReasons(WaypointGroup group) {
+        for (WaypointGroup active : activeGroups()) {
+            if (active == group) return List.of();
+        }
+        List<String> reasons = new ArrayList<>();
+        if (isolatedEditingGroupId != null) reasons.add("another route is being edited alone");
+        if (waypointsHidden) reasons.add("all waypoints are toggled off");
+        if (!group.enabled()) reasons.add("route hidden");
+        if (currentZone == null) reasons.add("no zone detected");
+        else if (!Zone.sharesRoutes(group.zoneId(), currentZone.id())) reasons.add("belongs to another zone");
+        if (!group.showAllWaypoints() && isCompletedDungeonRoomGroup(group)) reasons.add("dungeon room completed");
+        if (isStoredDungeonRoomGroup(group)) reasons.add("saved dungeon route, shown through its live copy");
+        if (!inDungeonBoss && isBossRoute(group)) reasons.add("boss route outside the boss room");
+        if (currentZone != null && focusedTempGroupForZone(currentZone.id()) != null) {
+            reasons.add("a temp waypoint is focused");
+        }
+        return reasons.isEmpty() ? List.of("unknown") : List.copyOf(reasons);
+    }
+
     private static boolean isBossRoute(WaypointGroup group) {
         return group.routeKind() == WaypointGroup.RouteKind.REGULAR && group.usesDungeonSteps();
     }
@@ -1095,8 +1115,15 @@ public final class ActiveGroupManager {
             }
         }
         for (WaypointGroup group : unnumbered) {
-            int next = Math.incrementExact(routeNumberHighWatermarks.getOrDefault(group.zoneId(), 0));
-            routeNumberHighWatermarks.put(group.zoneId(), next);
+            int next = routeNumberHighWatermarks.getOrDefault(group.zoneId(), 0) + 1;
+            if (next > RouteIds.MAX_ROUTE_NUMBER) {
+                Set<Integer> taken = used.computeIfAbsent(group.zoneId(), zone -> new HashSet<>());
+                next = 1;
+                while (taken.contains(next)) next++;
+            } else {
+                routeNumberHighWatermarks.put(group.zoneId(), next);
+            }
+            used.computeIfAbsent(group.zoneId(), zone -> new HashSet<>()).add(next);
             group.setRouteNumber(next);
         }
         return !unnumbered.isEmpty();
@@ -1125,6 +1152,7 @@ public final class ActiveGroupManager {
     public void restoreRouteNumberHighWatermarks(Map<String, Integer> saved) {
         saved.forEach((zone, number) -> {
             if (number < 0) throw new IllegalArgumentException("Negative route number for " + zone);
+            if (number > RouteIds.MAX_ROUTE_NUMBER) return;
             routeNumberHighWatermarks.merge(Zone.canonicalId(zone), number, Math::max);
         });
     }

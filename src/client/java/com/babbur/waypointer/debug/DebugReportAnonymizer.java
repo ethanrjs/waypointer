@@ -57,7 +57,8 @@ public final class DebugReportAnonymizer {
             List<String> lines = new ArrayList<>();
             boolean technical = section.category() == DebugReportExport.Category.PC_SPECS
                     || section.category() == DebugReportExport.Category.ACTIVE_MODS;
-            boolean freeText = Set.of("Recent Relevant Log Lines", "Recent UI and Input Activity", "Zone Bridge")
+            boolean freeText = Set.of("Recent Relevant Log Lines", "Recent UI and Input Activity", "Zone Bridge",
+                            "Community Route Failures")
                     .contains(section.heading());
             for (String line : section.lines()) {
                 String filtered = filter.sectionLine(section.heading(), flat(line));

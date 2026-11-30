@@ -575,7 +575,7 @@ class SettingsCatalogTest {
         Setting next = SettingsCatalog.byId("sequenceNextWaypointCount");
         assertEquals("All", previous.formatValue((double) SequenceVisibility.ALL));
         assertEquals("32", previous.formatValue(32.0D));
-        assertNull(next.numberDisplayValue());
+        assertEquals("All", next.formatValue((double) SequenceVisibility.ALL));
         assertEquals("0-32, or All.", next.tooltip());
         assertFalse(previous.tooltip().contains("33"));
         assertEquals(Setting.Kind.BOOL,

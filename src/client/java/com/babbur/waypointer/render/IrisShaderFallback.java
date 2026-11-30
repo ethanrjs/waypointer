@@ -23,7 +23,8 @@ final class IrisShaderFallback {
     }
 
     static boolean shouldUse(WaypointerConfig config) {
-        return config.irisShaderHudFallback() && cachedShaderPackInUse();
+        // Boxes on a cached HUD would lag behind the world they mark.
+        return config.irisShaderHudFallback() && !HudCaching.replacesHud(config) && cachedShaderPackInUse();
     }
 
     private static boolean cachedShaderPackInUse() {

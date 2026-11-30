@@ -1,6 +1,7 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationManager;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
@@ -235,6 +236,7 @@ final class PublishedRouteEditScreen extends Screen {
         CatalogRouteUpdate update = metadataUpdate();
         CatalogPublicationManager.update(catalogClient, identity, registry, publication, update, null)
                 .whenComplete((updated, failure) -> runOnClient(() -> {
+                    if (failure != null) CatalogFailures.record("edit", publication.routeId(), failure);
                     if (!screenActive || minecraft == null) return;
                     saving = false;
                     if (failure != null) {

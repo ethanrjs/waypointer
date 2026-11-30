@@ -14,6 +14,7 @@ import com.babbur.waypointer.config.Storage;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.RouteIds;
+import com.babbur.waypointer.core.SequenceVisibility;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.input.WaypointAddFlow;
@@ -124,7 +125,7 @@ public final class WaypointerCommands {
                 .then(routeCommands.listCommand())
                 .then(routeCommands.targetCommand())
                 .then(waypointCommands.waypointsCommand())
-                .then(routeCommands.routeCommand())
+                .then(routeCommands.routeCommand(waypointCommands))
                 .then(routeCommands.folderCommand())
                 .then(routeCommands.visibilityCommand("show", true))
                 .then(routeCommands.visibilityCommand("hide", false))
@@ -158,6 +159,19 @@ public final class WaypointerCommands {
                                                                         IntegerArgumentType.getInteger(ctx, "y"),
                                                                         IntegerArgumentType.getInteger(ctx, "z"),
                                                                         StringArgumentType.getString(ctx, "source")))))))))
+                .then(literal("coords")
+                        .executes(ctx -> chatCommands.runSendCoords(ctx.getSource(), ""))
+                        .then(argument("label", StringArgumentType.greedyString())
+                                .executes(ctx -> chatCommands.runSendCoords(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "label")))))
+                .then(literal("visible")
+                        .then(sequenceCountCommand("previous", false))
+                        .then(literal("current")
+                                .then(literal("on").executes(
+                                        ctx -> chatCommands.runShowCurrent(ctx.getSource(), true)))
+                                .then(literal("off").executes(
+                                        ctx -> chatCommands.runShowCurrent(ctx.getSource(), false))))
+                        .then(sequenceCountCommand("next", true)))
                 .then(literal("chattemp")
                         .then(argument("x", IntegerArgumentType.integer())
                                 .then(argument("y", IntegerArgumentType.integer())
@@ -245,6 +259,17 @@ public final class WaypointerCommands {
         LiteralCommandNode<FabricClientCommandSource> node = d.register(cmd);
         WaypointerCommandUsage.completePartialCommands(d, node);
         return node;
+    }
+
+    private LiteralArgumentBuilder<FabricClientCommandSource> sequenceCountCommand(
+            String name, boolean next) {
+        return literal(name)
+                .then(literal("all").executes(ctx -> chatCommands.runSequenceCount(
+                        ctx.getSource(), next, SequenceVisibility.ALL)))
+                .then(argument("count", IntegerArgumentType.integer(
+                                0, SequenceVisibility.MAX_CONTEXT_WAYPOINTS))
+                        .executes(ctx -> chatCommands.runSequenceCount(ctx.getSource(), next,
+                                IntegerArgumentType.getInteger(ctx, "count"))));
     }
 
     private void scheduleOpenGui() {

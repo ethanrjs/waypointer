@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
 import com.babbur.waypointer.catalog.CatalogProtocol;
@@ -217,6 +218,7 @@ final class CatalogPublishSession {
                 }
                 phase = Phase.FAILED;
                 failure = publishFailure;
+                CatalogFailures.record("publish", "new route", publishFailure);
             } else {
                 CatalogPublishLifecycle.Completion completion = published.completion();
                 var sources = PublishedSources.active();

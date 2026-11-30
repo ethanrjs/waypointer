@@ -173,4 +173,28 @@ class MeshBuilderTest {
             assertArrayEquals(expected, order, "frame " + frame);
         }
     }
+
+    @Test
+    void theFasterSortOfLargeMeshesGivesExactlyTheSameOrder() {
+        Random random = new Random(7);
+        for (int count : new int[]{1023, 1024, 1500, 12_000, 48_000}) {
+            for (int spread : new int[]{1, 6, 250, 30_000}) {
+                float[] centers = new float[count * 3];
+                // Small spreads give many equal distances, where the index decides.
+                for (int i = 0; i < centers.length; i++) centers[i] = random.nextInt(spread * 2 + 1) - spread;
+                int[] order = new int[count];
+                int[] expected = new int[count];
+                float[] distances = new float[count];
+                long[] large = new long[QuadSorter.keyCapacity(count)];
+                for (int frame = 0; frame < 4; frame++) {
+                    double x = frame * 0.3, z = frame * -1.7;
+                    QuadSorter.sortBackToFront(centers, order, distances, large, count, frame > 0, x, 1.6, z);
+                    QuadSorter.sortBackToFront(centers, expected, distances, new long[count], count, false, x, 1.6, z);
+                    assertArrayEquals(expected, order, count + " quads, spread " + spread + ", frame " + frame);
+                }
+                assertFalse(QuadSorter.sortBackToFront(centers, order, distances, large, count, true, 0.9, 1.6, -5.1),
+                        "an order that still holds is not sorted again");
+            }
+        }
+    }
 }

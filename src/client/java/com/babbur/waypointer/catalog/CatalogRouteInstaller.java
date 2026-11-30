@@ -25,6 +25,15 @@ public final class CatalogRouteInstaller {
 
     public static PreparedRoute prepare(CatalogRouteDetails details) {
         Objects.requireNonNull(details, "details");
+        try {
+            return prepareChecked(details);
+        } catch (RuntimeException failure) {
+            CatalogFailures.attachPayload(failure, details);
+            throw failure;
+        }
+    }
+
+    private static PreparedRoute prepareChecked(CatalogRouteDetails details) {
         CatalogRouteSummary expected = details.summary();
         CatalogProtocol.requireInstallable(expected);
 

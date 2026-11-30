@@ -20,9 +20,21 @@ void main() {
     float lengthSquared = dot(direction, direction);
     direction = lengthSquared > 0.000001 ? direction * inversesqrt(lengthSquared) : vec2(1.0, 0.0);
     vec2 perpendicular = vec2(-direction.y, direction.x);
-    if (perpendicular.x < 0.0) perpendicular = -perpendicular;
+    // A negative width marks a box edge: no wider than a share of its block, so a far marker keeps
+    // its shape, and squared off at both ends, so corners meet.
+    bool boxEdge = LineWidth < 0.0;
+    float width = LineWidth;
+    if (boxEdge) {
+        width = (-LineWidth - floor(-LineWidth / 64.0) * 64.0) * 0.25;
+        float blockPixels = abs(ProjMat[1][1]) * ScreenSize.y * 0.5 / max(start.w, 0.05);
+        width = min(width, max(1.25, blockPixels * 0.1));
+    }
     float side = gl_VertexIndex % 2 == 0 ? 1.0 : -1.0;
     gl_Position = start;
-    gl_Position.xy += perpendicular * (side * max(LineWidth, 0.0)) / ScreenSize * start.w;
+    gl_Position.xy += perpendicular * (side * width) / ScreenSize * start.w;
+    if (boxEdge && start.w > 0.0) {
+        float end = gl_VertexIndex % 4 < 2 ? -1.0 : 1.0;
+        gl_Position.xy += direction * (end * width) / ScreenSize * start.w;
+    }
     vertexColor = Color;
 }

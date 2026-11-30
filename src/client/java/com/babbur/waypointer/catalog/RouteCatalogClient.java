@@ -318,6 +318,11 @@ public final class RouteCatalogClient {
         String code = failure instanceof CatalogApiException api ? api.code()
                 : failure instanceof TimeoutException ? "timeout" : "transport_error";
         DebugSignals.recordCatalogFailure(request.method(), status, code);
+        // A route without a stored preview answers 404 here and is then decoded instead.
+        String path = request.uri().getPath();
+        if (path == null || !path.endsWith("/preview")) {
+            CatalogFailures.record(request.method() + " request", path, failure);
+        }
     }
 
     private void addSignature(

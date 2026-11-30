@@ -31,6 +31,8 @@ import com.babbur.waypointer.debug.DebugReportAnonymizer;
 import com.babbur.waypointer.debug.DebugSignals;
 import com.babbur.waypointer.debug.PerformanceStats;
 import com.babbur.waypointer.debug.RouteIdDiagnostics;
+import com.babbur.waypointer.debug.ZlibDiagnostics;
+import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.codec.ImportFailures;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.core.RouteIds;
@@ -38,6 +40,7 @@ import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.input.WaypointerKeybinds;
+import com.babbur.waypointer.render.HudCaching;
 import com.babbur.waypointer.render.RenderCost;
 import com.babbur.waypointer.render.RenderDiagnostics;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
@@ -264,6 +267,7 @@ public final class DebugInspectScreen extends Screen {
 
         buildSafely("Report Summary", this::buildReportSummary);
         buildSafely("PC Specs", DebugReportExport.Category.PC_SPECS, this::buildPcSpecsReport);
+        buildSafely("Compression and Zlib", this::buildZlibReport);
         buildSafely("Active Mods and Versions", DebugReportExport.Category.ACTIVE_MODS,
                 this::buildActiveModsReport);
 
@@ -284,6 +288,7 @@ public final class DebugInspectScreen extends Screen {
                     this::buildPublishingIdentityReport);
             buildSafely("Storage Health", this::buildStorageHealthReport);
             buildSafely("Client Runtime", this::buildClientRuntimeReport);
+            buildSafely("HUD Caching", this::buildHudCachingReport);
             buildSafely("Language Loading", DebugReportExport.Category.SETTINGS_AND_CHANGES,
                     this::buildLanguageReport);
             buildSafely("Route Activation", DebugReportExport.Category.ROUTES_AND_WAYPOINTS,
@@ -294,6 +299,8 @@ public final class DebugInspectScreen extends Screen {
                     this::buildSavedRouteInventoryReport);
             buildSafely("Recent Import Failures", DebugReportExport.Category.RECENT_LOGS_AND_ACTIVITY,
                     this::buildImportFailureReport);
+            buildSafely("Community Route Failures", DebugReportExport.Category.RECENT_LOGS_AND_ACTIVITY,
+                    this::buildCatalogFailureReport);
             buildSafely("Performance Snapshot", this::buildLivePerformanceReport);
             buildSafely("Settings and Recent Changes", DebugReportExport.Category.SETTINGS_AND_CHANGES,
                     this::buildSettingsReport);
@@ -305,6 +312,8 @@ public final class DebugInspectScreen extends Screen {
                     this::buildKeybindReport);
             buildSafely("Active Routes and Waypoints", DebugReportExport.Category.ROUTES_AND_WAYPOINTS,
                     this::buildActiveRoutesReport);
+            buildSafely("Inactive Routes", DebugReportExport.Category.ROUTES_AND_WAYPOINTS,
+                    this::buildInactiveRoutesReport);
         }
 
         buildSafely("Dungeon Diagnostics", DebugReportExport.Category.SERVER_CONTEXT,
@@ -382,9 +391,9 @@ public final class DebugInspectScreen extends Screen {
     }
 
     private void buildReportSummary() {
-        addSection(rows, sections, "Troubleshooting Report", "schema 2");
+        addSection(rows, sections, "Troubleshooting Report", "schema 3");
         rows.add(new Row.KV("Captured", Instant.now().toString()));
-        rows.add(new Row.KV("Report schema", "2"));
+        rows.add(new Row.KV("Report schema", "3"));
         rows.add(new Row.KV("Waypointer", loadedModVersion(Waypointer.MOD_ID)));
         rows.add(new Row.KV("Minecraft", loadedModVersion("minecraft")));
         rows.add(new Row.KV("Fabric Loader", loadedModVersion("fabricloader")));
@@ -403,6 +412,8 @@ public final class DebugInspectScreen extends Screen {
         rows.add(new Row.KV("Architecture", System.getProperty("os.arch", "unknown")));
         rows.add(new Row.KV("Java", System.getProperty("java.version", "unknown")
                 + " (" + System.getProperty("java.vendor", "unknown") + ")"));
+        rows.add(new Row.KVDim("Java runtime", oneLine(System.getProperty("java.vm.name", "unknown")
+                + " " + System.getProperty("java.runtime.version", ""))));
         String cpuModel = System.getenv("PROCESSOR_IDENTIFIER");
         rows.add(new Row.KV("CPU", cpuModel == null || cpuModel.isBlank()
                 ? "model unavailable; " + runtime.availableProcessors() + " logical processors"
@@ -446,6 +457,25 @@ public final class DebugInspectScreen extends Screen {
         } catch (Throwable ignored) {
             rows.add(new Row.KVWarn("Video settings", "Unavailable"));
         }
+    }
+
+    private void buildZlibReport() {
+        addSection(rows, sections, "Compression and Zlib", null);
+        ZlibDiagnostics.Report report = ZlibDiagnostics.report();
+        rows.add(new Row.KVStatus("Output", report.classic() ? "same as classic zlib"
+                : "differs from classic zlib (zlib-ng or another build)",
+                report.classic() ? SUCCESS_TONE : WARN_TONE));
+        rows.add(new Row.KVDim("Fingerprint", report.fingerprint()));
+        rows.add(new Row.KVDim("Loaded zlib", oneLine(report.libraries())));
+        rows.add(new Row.KVDim("LD_PRELOAD", report.preload()));
+        rows.add(new Row.KV("Writes same catalog text", String.valueOf(report.sameCatalogText())));
+        addCatalogCheck("Reads classic zlib route", report.classicRouteCheck());
+        addCatalogCheck("Reads its own route", report.ownRouteCheck());
+    }
+
+    private void addCatalogCheck(String label, String result) {
+        rows.add(new Row.KVStatus(label, oneLine(result),
+                result.equals("accepted") ? SUCCESS_TONE : ERROR_TONE));
     }
 
     private void buildActiveModsReport() {
@@ -726,6 +756,16 @@ public final class DebugInspectScreen extends Screen {
         }
     }
 
+    private void buildHudCachingReport() {
+        addSection(rows, sections, "HUD Caching", null);
+        for (String line : HudCaching.debugLines()) {
+            int split = line.indexOf(": ");
+            rows.add(new Row.KV(line.substring(0, split), oneLine(line.substring(split + 2))));
+        }
+        rows.add(new Row.KVDim("Automatic switch", String.valueOf(config.detectHudCaching())));
+        rows.add(new Row.KVDim("Labels / tracers in world", config.inWorldLabels() + " / " + config.inWorldTracers()));
+    }
+
     private void buildLanguageReport() {
         addSection(rows, sections, "Language Loading", null,
                 DebugReportExport.Category.SETTINGS_AND_CHANGES);
@@ -778,6 +818,87 @@ public final class DebugInspectScreen extends Screen {
                             + ", " + failure.length() + " chars, starts " + failure.prefix()));
             rows.add(new Row.KVDim("Decoder detail", oneLine(failure.detail())));
         }
+    }
+
+    private void buildCatalogFailureReport() {
+        List<CatalogFailures.Recent> failures = CatalogFailures.recent();
+        addSection(rows, sections, "Community Route Failures", failures.size() + " this session",
+                DebugReportExport.Category.RECENT_LOGS_AND_ACTIVITY);
+        if (failures.isEmpty()) rows.add(new Row.KVDim("Community routes", "No failures this session."));
+        for (CatalogFailures.Recent failure : failures) {
+            rows.add(new Row.KVWarn(Instant.ofEpochMilli(failure.atMillis()).toString(),
+                    failure.action() + " " + oneLine(failure.subject())
+                            + (failure.count() > 1 ? ", " + failure.count() + " times" : "")));
+            rows.add(new Row.KVDim("Cause", oneLine(failure.detail())));
+        }
+    }
+
+    private static final int MAX_INACTIVE_ROUTES = 200;
+
+    private void buildInactiveRoutesReport() {
+        List<WaypointGroup> inactive = new ArrayList<>();
+        for (WaypointGroup group : manager.allGroups()) {
+            if (!manager.inactiveReasons(group).isEmpty()) inactive.add(group);
+        }
+        addSection(rows, sections, "Inactive Routes", inactive.size() + " inactive",
+                DebugReportExport.Category.ROUTES_AND_WAYPOINTS);
+        if (inactive.isEmpty()) rows.add(new Row.KVDim("Routes", "Every route is active."));
+        for (WaypointGroup group : inactive.subList(0, Math.min(inactive.size(), MAX_INACTIVE_ROUTES))) {
+            for (InactiveLine line : inactiveRouteLines(manager, group)) {
+                rows.add(line.warn() ? new Row.KVWarn(line.key(), line.value())
+                        : new Row.KVDim(line.key(), line.value()));
+            }
+        }
+        if (inactive.size() > MAX_INACTIVE_ROUTES) {
+            rows.add(new Row.BitNote((inactive.size() - MAX_INACTIVE_ROUTES)
+                    + " more inactive routes; Saved Route Inventory lists them all."));
+        }
+    }
+
+    record InactiveLine(String key, String value, boolean warn) {}
+
+    /** One inactive route by ID, without names: why it is not showing and the state it is in. */
+    static List<InactiveLine> inactiveRouteLines(ActiveGroupManager manager, WaypointGroup group) {
+        List<InactiveLine> out = new ArrayList<>();
+        String id = RouteIds.routeId(group);
+        out.add(new InactiveLine(id != null ? id : group.temp() ? "(temp)" : group.runtimeOnly() ? "(runtime)" : "(no ID)",
+                String.join("; ", manager.inactiveReasons(group)), true));
+        out.add(new InactiveLine("Zone", oneLine(group.zoneId()), false));
+        out.add(new InactiveLine("Kind", routeSource(group) + ", "
+                + group.routeKind().name().toLowerCase(Locale.ROOT)
+                + ' ' + group.loadMode().name().toLowerCase(Locale.ROOT)
+                + ", enabled=" + group.enabled() + ", showAll=" + group.showAllWaypoints()
+                + ", skipAhead=" + group.skipAheadEnabled(), false));
+        out.add(new InactiveLine("Progress", "currentIndex=" + group.currentIndex() + " of " + group.size()
+                + ", complete=" + group.isComplete()
+                + ", suppressed=" + group.proximitySuppressedIndex()
+                + ", activeSubParent=" + group.activeSubwaypointParentIndex(), false));
+        out.add(new InactiveLine("Setup", "radius=" + formatRadius(group.defaultRadius())
+                + ", routeStyle=" + (group.styleOverride() != null && !group.styleOverride().isEmpty())
+                + ", pointStyles=" + group.hasWaypointStyleOverrides()
+                + ", " + routeCoordinateSpace(group), false));
+        if (!group.isEmpty()) out.add(new InactiveLine("Extent", extent(group), false));
+        if (group.catalogProvenance() != null) {
+            out.add(new InactiveLine("Catalog", "route " + oneLine(group.catalogProvenance().routeId())
+                    + " v" + group.catalogProvenance().routeVersion(), false));
+        }
+        return out;
+    }
+
+    private static String extent(WaypointGroup group) {
+        int[] min = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
+        int[] max = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+        int flags = 0;
+        for (Waypoint waypoint : group.waypoints()) {
+            int[] at = {waypoint.x(), waypoint.y(), waypoint.z()};
+            for (int axis = 0; axis < 3; axis++) {
+                min[axis] = Math.min(min[axis], at[axis]);
+                max[axis] = Math.max(max[axis], at[axis]);
+            }
+            flags |= waypoint.flags();
+        }
+        return "(" + min[0] + ',' + min[1] + ',' + min[2] + ") to (" + max[0] + ',' + max[1] + ',' + max[2]
+                + String.format(Locale.ROOT, "), flags used=0x%X", flags);
     }
 
     private void buildSavedRouteInventoryReport() {
@@ -837,7 +958,8 @@ public final class DebugInspectScreen extends Screen {
                 .filter(group -> group.zoneId().equals(zone) && group.enabled()).count();
         long runtime = manager.allGroups().stream().filter(WaypointGroup::runtimeOnly).count();
         long catalog = manager.allGroups().stream().filter(group -> group.catalogProvenance() != null).count();
-        return List.of("Current-zone routes: " + inZone + " total, " + enabledInZone + " enabled, "
+        return List.of("All waypoints toggled off: " + manager.waypointsHidden(),
+                "Current-zone routes: " + inZone + " total, " + enabledInZone + " enabled, "
                         + active.size() + " active (includes previews)",
                 "Completed dungeon routes in zone: " + manager.completedDungeonRoomGroupsInCurrentZone().size(),
                 "Library sources: " + runtime + " runtime-only, " + catalog + " catalog-linked",
@@ -1829,6 +1951,8 @@ public final class DebugInspectScreen extends Screen {
             case "Active Routes and Waypoints" -> "Active routes";
             case "Saved Route Inventory" -> "Saved routes";
             case "Recent Import Failures" -> "Import failures";
+            case "Community Route Failures" -> "Community failures";
+            case "Compression and Zlib" -> "Zlib";
             case "Dungeon Overview" -> "Dungeon";
             case "Built-in Dungeon Secret Progress" -> "Secret progress";
             case "Recent Settings Changes" -> "Recent changes";

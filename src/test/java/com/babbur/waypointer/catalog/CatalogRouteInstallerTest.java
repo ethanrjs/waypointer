@@ -64,6 +64,18 @@ class CatalogRouteInstallerTest {
     }
 
     @Test
+    void unreadableRouteCodeIsDescribedInTheDebugLog() {
+        CatalogFailures.clearRecent();
+        String broken = WaypointCodec.encodeCatalog(List.of(route("hub", 1))) + "A";
+        RuntimeException failure = assertThrows(RuntimeException.class, () ->
+                CatalogRouteInstaller.prepare(new CatalogRouteDetails(summary(1, 1), broken)));
+        CatalogFailures.record("install", "abc", failure);
+        String detail = CatalogFailures.recent().getFirst().detail();
+        assertTrue(detail.contains("codec v9, code " + broken.length() + " chars, sha256 "), detail);
+        CatalogFailures.clearRecent();
+    }
+
+    @Test
     void derivesAndChecksEmbeddedCatalogZones() {
         WaypointGroup hub = route("hub", 1);
         WaypointGroup park = route("the_park", 2);

@@ -53,7 +53,7 @@ class RouteIdsTest {
         assertEquals("15", waypoint.waypointLabel());
         assertEquals("2.1", RouteIds.parse("@mod12#2.1").waypointLabel());
         assertEquals("hub", RouteIds.parse("@hub3").zoneId());
-        for (String bad : List.of("mod:1", "@mod", "@mod:", "@mod0", "@mod1#", "@mod1#x", "@:1", "@mod1 2")) {
+        for (String bad : List.of("mod:1", "@mod:", "@mod0", "@mod1#", "@mod1#x", "@:1", "@mod1 2")) {
             assertNull(RouteIds.parse(bad), bad);
         }
     }
@@ -107,6 +107,26 @@ class RouteIdsTest {
         assertSame(fourth, manager.findRoute(RouteIds.parse("@hub4")));
         assertNull(manager.findRoute(RouteIds.parse("@hub3")), "deleted IDs do not name another route");
         assertNull(manager.findRoute(RouteIds.parse("@hub9")));
+    }
+
+    @Test
+    void numbersNoZoneCouldReachAreReplaced() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.restoreRouteNumberHighWatermarks(java.util.Map.of("hub", Integer.MAX_VALUE));
+        WaypointGroup damaged = WaypointGroup.create("damaged", "hub");
+        damaged.setRouteNumber(Integer.MAX_VALUE);
+        manager.add(damaged);
+        assertEquals("@hub1", RouteIds.routeId(damaged));
+
+        WaypointGroup last = WaypointGroup.create("last", "the_end");
+        last.setRouteNumber(RouteIds.MAX_ROUTE_NUMBER);
+        WaypointGroup next = WaypointGroup.create("next", "the_end");
+        WaypointGroup after = WaypointGroup.create("after", "the_end");
+        manager.addAll(java.util.List.of(last, next, after));
+        assertEquals("@te999999999", RouteIds.routeId(last));
+        assertEquals("@te1", RouteIds.routeId(next));
+        assertEquals("@te2", RouteIds.routeId(after));
+        assertEquals(after, manager.findRoute(RouteIds.parse("@te2")));
     }
 
     @Test
@@ -202,7 +222,48 @@ class RouteIdsTest {
         assertEquals(12, RouteIds.parse("@f7:12").routeNumber());
         assertEquals(12, RouteIds.parse("@12").routeNumber());
         assertNull(RouteIds.parse("@12").zoneId());
-        assertNull(RouteIds.parse("@fg"));
-        assertNull(RouteIds.parse("@fg#1"));
+    }
+
+    @Test
+    void theNumberCanBeLeftOutWhenOnlyOneRouteCanBeMeant() {
+        String mines = "crystal_hollows_structure_mines_of_divan";
+        ActiveGroupManager manager = new ActiveGroupManager();
+        assertEquals(RouteIds.Miss.ZONE_HAS_NO_ROUTES, manager.explainMissingRoute(RouteIds.parse("@mod#5")));
+        WaypointGroup first = WaypointGroup.create("First", mines);
+        manager.add(first);
+        assertSame(first, manager.findRoute(RouteIds.parse("@mod")));
+        assertSame(first, manager.findRoute(RouteIds.parse("@MOD#5")));
+        assertEquals("5", RouteIds.parse("@mod#5").waypointLabel());
+        assertEquals("2.1", RouteIds.parse("@mod#2.1").waypointLabel());
+
+        WaypointGroup second = WaypointGroup.create("Second", mines);
+        manager.add(second);
+        assertNull(manager.findRoute(RouteIds.parse("@mod")), "two shown routes: neither is meant");
+        assertEquals(RouteIds.Miss.SEVERAL_ROUTES, manager.explainMissingRoute(RouteIds.parse("@mod")));
+        first.setEnabled(false);
+        assertSame(second, manager.findRoute(RouteIds.parse("@mod")), "the only one shown");
+        assertSame(first, manager.findRoute(RouteIds.parse("@mod1")), "a number still names any route");
+        second.setEnabled(false);
+        assertNull(manager.findRoute(RouteIds.parse("@mod")), "both hidden");
+    }
+
+    @Test
+    void zonesEndingInADigitNeedNoNumberEither() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup boss = WaypointGroup.create("Boss", "dungeon_f7");
+        manager.add(boss);
+        for (String id : List.of("@f7", "@f7#2", "@m7", "@dungeon_f7")) {
+            assertSame(boss, manager.findRoute(RouteIds.parse(id)), id);
+        }
+        assertEquals(12, RouteIds.parse("@mod12").routeNumber());
+        // "@x1" must not read both as zone "x1" and as route 1 of zone "x".
+        RouteIds.shortNames().forEach((zone, name) -> {
+            for (String token : List.of(zone, name)) {
+                String letters = token.replaceFirst("[0-9]+$", "");
+                if (letters.equals(token)) continue;
+                assertFalse(RouteIds.shortNames().containsKey(letters)
+                        || RouteIds.shortNames().containsValue(letters), token);
+            }
+        });
     }
 }

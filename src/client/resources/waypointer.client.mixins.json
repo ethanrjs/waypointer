@@ -9,6 +9,7 @@
         "ConnectionMixin",
         "ContributorNameTagMixin",
         "GameRendererMixin",
+        "GuiRendererMixin",
         "MinecraftMixin",
         "MouseHandlerMixin",
         "PlayerInfoMixin",

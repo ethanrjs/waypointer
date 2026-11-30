@@ -48,7 +48,7 @@ class WaypointerCommandTreeTest {
                 "help", "gui", "settings", "community", "routes", "edit", "editmode", "appearance",
                 "publish", "minimap", "debug", "list", "target", "waypoints", "route", "folder",
                 "show", "hide", "clear", "add", "insert", "remove", "move", "waypoint", "skip",
-                "unskip", "skipto", "reset", "addtemp", "chattemp", "blacklist", "export", "import",
+                "unskip", "skipto", "reset", "addtemp", "coords", "visible", "chattemp", "blacklist", "export", "import",
                 "importfile", "importchat");
 
         CommandNode<FabricClientCommandSource> rootNode = dispatcher.getRoot().getChild("wp");
@@ -99,15 +99,20 @@ class WaypointerCommandTreeTest {
                 "wp waypoint 2.1 flag tiny", "wp waypoint 3 flag line-of-sight off",
                 "wp waypoint 3 type secret", "wp waypoint 3 appearance", "wp waypoint 3 remove",
                 "wp skip", "wp unskip", "wp skipto 3", "wp skipto 3.2", "wp reset",
+                "wp coords", "wp coords boss", "wp coords big boss 3",
+                "wp visible next 5", "wp visible next all", "wp visible previous 0", "wp visible current off",
                 "wp addtemp", "wp addtemp at -5 70 9", "wp addtemp at -5 70 9 Party Chat",
                 "wp chattemp 1 2 3 Babbur party", "wp blacklist", "wp blacklist add Babbur",
                 "wp blacklist remove Babbur",
                 "wp export", "wp export routes", "wp export config", "wp export dungeon", "wp export bare",
                 "wp export names", "wp export nonames", "wp export @mod1", "wp export @mod1 @mod2#15,@f7:3",
                 "wp target @mod1", "wp waypoint @mod1#15 rename Lever", "wp remove @mod1#2.1",
+                "wp remove @mod#5", "wp remove @mod", "wp remove @mod1 confirm", "wp remove 3",
                 "wp gui @mod1", "wp edit @mod1", "wp publish @mod1", "wp waypoints @mod1",
                 "wp appearance waypoint @mod1#5", "wp move @mod1#1 @mod1#5",
                 "wp route @mod1 rename Divan", "wp route @mod1 color 123456",
+                "wp route @mod1 add", "wp route @mod1 add Chest", "wp route @mod1 add at 1 2 3 Chest",
+                "wp route @mod1 skip", "wp route @mod1 unskip", "wp route @mod1 reset", "wp route skip",
                 "wp route @mod1 mode static", "wp route @mod1 delete confirm",
                 "wp import", "wp import WP:abc",
                 "wp importfile C:\\routes\\waypoints.json", "wp importchat A1b2",
@@ -535,6 +540,105 @@ class WaypointerCommandTreeTest {
         assertEquals(1, errors.size());
         assertEquals(1, dispatcher.execute("wp route rename Still pinned", source));
         assertEquals("Still pinned", pinned.name());
+    }
+
+    @Test
+    void routesAreAddedToAndSteppedByIdAndNeverDeletedByAWaypointId() throws Exception {
+        var manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        WaypointGroup pinned = WaypointGroup.create("Pinned", "hub");
+        WaypointGroup other = WaypointGroup.create("Other", "garden");
+        for (int i = 0; i < 3; i++) {
+            pinned.add(Waypoint.at(i, 64, 0));
+            other.add(Waypoint.at(i, 64, 0));
+        }
+        manager.add(pinned);
+        manager.add(other);
+        manager.setRecordingTarget(pinned);
+        String id = com.babbur.waypointer.core.RouteIds.routeId(other);
+        var dispatcher = registeredDispatcher(manager);
+        List<Component> errors = new ArrayList<>();
+        var source = (FabricClientCommandSource) Proxy.newProxyInstance(
+                FabricClientCommandSource.class.getClassLoader(),
+                new Class<?>[] { FabricClientCommandSource.class }, (proxy, method, args) -> {
+                    if (method.getName().equals("sendError")) errors.add((Component) args[0]);
+                    return null;
+                });
+
+        assertEquals(1, dispatcher.execute("wp route " + id + " skip", source));
+        assertEquals(1, other.currentIndex());
+        assertEquals(1, dispatcher.execute("wp route " + id + " unskip", source));
+        assertEquals(0, other.currentIndex());
+        assertEquals(0, dispatcher.execute("wp route " + id + " unskip", source));
+        assertEquals(1, dispatcher.execute("wp route " + id + " skip", source));
+        assertEquals(1, dispatcher.execute("wp route " + id + " reset", source));
+        assertEquals(0, other.currentIndex());
+        assertEquals(0, pinned.currentIndex());
+
+        errors.clear();
+        assertEquals(0, dispatcher.execute("wp route " + id + " add Here", source));
+        assertEquals(1, errors.size(), "standing in another area");
+        assertEquals(1, dispatcher.execute("wp route " + id + " add at 7 70 9 Chest", source));
+        assertEquals(4, other.size());
+        assertEquals("Chest", other.get(3).name());
+        assertEquals(3, pinned.size());
+
+        errors.clear();
+        for (String command : List.of(" delete", " delete confirm")) {
+            assertEquals(0, dispatcher.execute("wp route " + id + "#1" + command, source));
+        }
+        assertEquals(2, errors.size());
+        assertNotNull(manager.get(other.id()));
+        assertSame(pinned, manager.recordingTarget());
+        assertEquals(1, dispatcher.execute("wp route " + id + " delete confirm", source));
+        assertNull(manager.get(other.id()));
+    }
+
+    @Test
+    void removeTakesAWaypointOrARouteByIdWithOrWithoutItsNumber() throws Exception {
+        var manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("crystal_hollows"));
+        WaypointGroup divan = WaypointGroup.create("Divan", "crystal_hollows_structure_mines_of_divan");
+        WaypointGroup hollows = WaypointGroup.create("Hollows", "crystal_hollows");
+        for (int i = 0; i < 6; i++) {
+            divan.add(Waypoint.at(i, 64, 0));
+            hollows.add(Waypoint.at(i, 64, 0));
+        }
+        manager.add(divan);
+        manager.add(hollows);
+        manager.setRecordingTarget(hollows);
+        var dispatcher = registeredDispatcher(manager);
+        List<Component> errors = new ArrayList<>();
+        var source = (FabricClientCommandSource) Proxy.newProxyInstance(
+                FabricClientCommandSource.class.getClassLoader(),
+                new Class<?>[] { FabricClientCommandSource.class }, (proxy, method, args) -> {
+                    if (method.getName().equals("sendError")) errors.add((Component) args[0]);
+                    return null;
+                });
+
+        assertEquals(1, dispatcher.execute("wp remove @mod#5", source));
+        assertEquals(List.of(0, 1, 2, 3, 5), divan.waypoints().stream().map(Waypoint::x).toList());
+        assertEquals(1, dispatcher.execute("wp remove @mod1#1", source));
+        assertEquals(List.of(1, 2, 3, 5), divan.waypoints().stream().map(Waypoint::x).toList());
+        assertEquals(1, dispatcher.execute("wp remove 2", source));
+        assertEquals(5, hollows.size(), "a plain number still means the target");
+
+        assertEquals(0, dispatcher.execute("wp remove @mod", source));
+        assertNotNull(manager.get(divan.id()), "a route is only removed once confirmed");
+
+        WaypointGroup second = WaypointGroup.create("Second", divan.zoneId());
+        second.add(Waypoint.at(9, 64, 0));
+        manager.add(second);
+        assertEquals(0, dispatcher.execute("wp remove @mod#1", source));
+        assertEquals(0, dispatcher.execute("wp remove @mod confirm", source));
+        assertEquals(2, errors.size(), "either route could be meant");
+        assertEquals(4, divan.size());
+        assertEquals(1, second.size());
+
+        assertEquals(1, dispatcher.execute("wp remove @mod1 confirm", source));
+        assertNull(manager.get(divan.id()));
+        assertNotNull(manager.get(second.id()));
+        assertNotNull(manager.get(hollows.id()));
     }
 
     private static CommandDispatcher<FabricClientCommandSource> registeredDispatcher() throws Exception {

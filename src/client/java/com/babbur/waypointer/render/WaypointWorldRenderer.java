@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.render.gpu.IrisBridge;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -8,6 +9,7 @@ import com.babbur.waypointer.crystal.CompassMarkerState;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.crystal.CrystalHollowsStructureFolder;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.SequenceRoleColor;
 import com.babbur.waypointer.core.Waypoint;
@@ -179,6 +181,7 @@ class WaypointWorldRenderer {
             return;
         }
 
+        WaypointerRenderPipelines.setShapedBoxEdges(!IrisBridge.get().isShaderPackInUse());
         reserveActivePaints(groups);
         if (groups.isEmpty()) return;
 
@@ -1110,7 +1113,7 @@ class WaypointWorldRenderer {
         WaypointerConfig style = styleFor(group, null);
         return style.routeMinRenderDistance() > 0 || style.routeMaxRenderDistance() > 0
                 || style.hideWaypointsNearPlayer()
-                || group.loadMode() == WaypointGroup.LoadMode.STATIC && style.maxStaticWaypointRenderDistance() > 0;
+                || usesStaticDistanceLimit(group) && style.maxStaticWaypointRenderDistance() > 0;
     }
 
     private void mixWorldVisibilityCandidate(
@@ -2007,7 +2010,7 @@ class WaypointWorldRenderer {
 
     static boolean isStaticBeyondDistanceLimit(WaypointGroup group, Waypoint waypoint,
                                                        Vec3 camPos, double maxStaticDistanceSq) {
-        if (maxStaticDistanceSq <= 0.0 || group.loadMode() != WaypointGroup.LoadMode.STATIC) {
+        if (maxStaticDistanceSq <= 0.0 || !usesStaticDistanceLimit(group)) {
             return false;
         }
 
@@ -2022,8 +2025,16 @@ class WaypointWorldRenderer {
                                                        double distanceSq,
                                                        double maxStaticDistanceSq) {
         return maxStaticDistanceSq > 0.0
-                && group.loadMode() == WaypointGroup.LoadMode.STATIC
+                && usesStaticDistanceLimit(group)
                 && distanceSq > maxStaticDistanceSq;
+    }
+
+    /** Static routes only: temp waypoints and Crystal Hollows structure markers always show. */
+    static boolean usesStaticDistanceLimit(WaypointGroup group) {
+        return group.loadMode() == WaypointGroup.LoadMode.STATIC
+                && !group.temp()
+                && !(group.runtimeOnly()
+                        && group.id().startsWith(CrystalHollowsStructureFolder.GROUP_PREFIX));
     }
 
     protected void prepareSkipFades(List<WaypointGroup> groups) {

@@ -1,10 +1,9 @@
 # Release notes
 
-Every release tag needs handwritten notes committed at:
+Every release tag needs handwritten notes. Commit them at `release-notes/<tag>.md`,
+or put them in the annotated tag after the subject and a blank line.
 
-`release-notes/<tag>.md`
-
-For example, before tagging `v1.8.5`, write `release-notes/v1.8.5.md`, commit it with the release changes, and then push the tag:
+When the notes are in a file, commit it with the release changes before pushing the tag.
 
 ```shell
 git tag -a v1.8.5 -m "Release v1.8.5"

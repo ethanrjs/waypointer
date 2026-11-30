@@ -120,6 +120,7 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
         WorldOverlayCompat.register(context -> {
             long started = RenderCost.start();
             try {
+                HudCaching.worldDrawn();
                 onWorldRender(context);
                 submitWorldLabels(context);
             } finally {
@@ -131,6 +132,7 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, DeltaTracker tick) {
+        HudCaching.hudExtracted();
         long started = RenderCost.start();
         try {
             extractLabels(g);
@@ -178,7 +180,7 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
                     maxStaticDistanceSq, nearHideDistanceSq);
         }
 
-        if (!config.inWorldLabels()) {
+        if (!config.inWorldLabels() && !HudCaching.replacesHud(config)) {
             if (drawIrisHudBoxes && !config.labelFollowCameraEffects()) {
                 labelProjector.prepare(renderer, camera, false);
             }
@@ -207,7 +209,8 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
      * layer, as nametags do, so a label never vanishes while its box is still visible.
      */
     private void submitWorldLabels(LevelRenderContext ctx) {
-        if (!config.inWorldLabels()) return;
+        boolean replacesHud = !config.inWorldLabels() && HudCaching.replacesHud(config);
+        if (!config.inWorldLabels() && !replacesHud) return;
         var groups = manager.activeGroups();
         if (groups.isEmpty()) return;
         Minecraft mc = Minecraft.getInstance();
@@ -236,6 +239,13 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
                 selectBudgetedLabels(font, budget > 0 ? Math.min(budget, labelCandidateCount) : labelCandidateCount);
             }
             for (LabelCandidate candidate : drawnLabelCandidates) prepareCandidateRows(candidate);
+            if (replacesHud) {
+                WorldOverlayCompat.beginTop();
+                for (LabelCandidate candidate : drawnLabelCandidates) {
+                    submitHudStyleLabel(ctx, base, font, camera, camPos, candidate, screenH);
+                }
+                return;
+            }
             // All see-through text first, then all normal text: an immediate buffer (26.1) flushes
             // whenever the text mode changes, so alternating per row would flush every row.
             for (LabelCandidate candidate : drawnLabelCandidates) {
@@ -250,6 +260,67 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
         } finally {
             clearLabelCandidates();
         }
+    }
+
+    /** How near a HUD-style label is drawn, so that the far plane never cuts it off. */
+    private static final double HUD_STYLE_LABEL_DEPTH = 32.0;
+
+    /**
+     * The HUD's label as world text: the same size on screen at any distance, rows running down
+     * from the anchor, in front of blocks and boxes. Moving it along its line of sight changes
+     * nothing on screen, so distant ones are drawn nearer.
+     */
+    private void submitHudStyleLabel(LevelRenderContext ctx, PoseStack base, Font font, Camera camera,
+                                     Vec3 camPos, LabelCandidate c, int screenH) {
+        double depth = labelProjector.depth(c.worldX, c.worldY, c.worldZ);
+        if (depth <= 0.05) return;
+        WaypointerConfig a = c.appearance;
+        double nearer = Math.min(1.0, HUD_STYLE_LABEL_DEPTH / depth);
+        float scale = c.scale * hudPixelSize(depth * nearer, labelProjector.fovDegrees(), screenH);
+        int advance = font.lineHeight + DISTANCE_ROW_GAP;
+        base.pushPose();
+        try {
+            base.translate((c.worldX - camPos.x) * nearer, (c.worldY - camPos.y) * nearer,
+                    (c.worldZ - camPos.z) * nearer);
+            base.mulPose(new org.joml.Matrix4f().rotation(camera.rotation()));
+            base.scale(scale, -scale, scale);
+            for (int i = 0; i < c.rows.size(); i++) {
+                FormattedCharSequence text = labelText(c.rows.get(i));
+                int color = RenderHelpers.withAlpha(labelRowColor(a,
+                        i == 0 && hasNameRow(a, c.group, c.waypoint), c.nameColor), c.alpha);
+                WorldOverlayCompat.submitTopText(ctx, base, -font.width(text) / 2.0f,
+                        i * advance, text, color,
+                        a.showLabelBackdrop() ? RenderHelpers.withAlpha(LABEL_BACKDROP_ARGB, c.backgroundAlpha) : 0,
+                        a.showLabelTextShadow());
+            }
+            submitHudStyleIcon(ctx, base, a.waypointIcon(), -8.0f,
+                    RenderHelpers.withAlpha(c.nameColor, c.alpha));
+        } finally {
+            base.popPose();
+        }
+    }
+
+    /** The waypoint's icon above its rows, as on the HUD, in the label's own pixels. */
+    private static void submitHudStyleIcon(LevelRenderContext ctx, PoseStack pose, String icon,
+                                           float centerY, int argb) {
+        if (icon == null || "NONE".equals(icon) || (argb >>> 24) == 0) return;
+        float alpha = (argb >>> 24) / 255.0f;
+        WorldOverlayCompat.submitTopGeometry(ctx, pose, WaypointerRenderPipelines.quadsThroughWalls(), (quads, at) -> {
+            for (int y = -4; y <= 4; y++) {
+                for (int x = -4; x <= 4; x++) {
+                    if (!WaypointLabelAppearance.iconPixel(icon, x, y)) continue;
+                    float top = centerY + y;
+                    RenderHelpers.emitFilledQuad(quads, at, x, top, 0, x, top + 1, 0,
+                            x + 1, top + 1, 0, x + 1, top, 0, argb & 0xFFFFFF, alpha);
+                }
+            }
+        });
+    }
+
+    /** The world size of one GUI pixel at this depth. */
+    static float hudPixelSize(double depth, float fovDegrees, int screenH) {
+        double fov = Math.toRadians(Math.max(1.0, Math.min(179.0, fovDegrees)));
+        return (float) (2.0 * depth * Math.tan(fov * 0.5) / Math.max(1, screenH));
     }
 
     private void submitWorldLabel(LevelRenderContext ctx, PoseStack base, Font font, Camera camera,
@@ -685,9 +756,13 @@ public final class WaypointRenderer extends WaypointWorldRenderer implements Hud
         c.bottom = c.screenY + c.rows.size() * labelRowAdvance(font, c.scale) + 2;
     }
 
-    private void drawCandidateLabel(GuiGraphicsExtractor g, Font font, LabelCandidate c) {
+    private static void drawCandidateIcon(GuiGraphicsExtractor g, LabelCandidate c) {
         WaypointLabelAppearance.drawIcon(g, c.appearance.waypointIcon(), c.screenX, c.screenY - 8 * c.scale,
                 c.scale, RenderHelpers.withAlpha(c.nameColor, c.alpha));
+    }
+
+    private void drawCandidateLabel(GuiGraphicsExtractor g, Font font, LabelCandidate c) {
+        drawCandidateIcon(g, c);
         double rowY = c.screenY;
         for (int i = 0; i < c.rows.size(); i++) {
             drawCenteredLabel(g, font, c.rows.get(i), c.screenX, rowY,

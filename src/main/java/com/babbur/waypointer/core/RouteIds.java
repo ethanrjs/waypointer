@@ -15,9 +15,13 @@ import java.util.regex.Pattern;
  * number ({@code @f1:2}), and the colon form is accepted for every zone ({@code @fg:1}).
  * Route numbers are stored locally per zone and are not reused after deletion. Waypoint
  * suffixes follow the editor's current numbering. {@code @1} and {@code @1#15} leave the zone
- * out and mean the zone the player is in.
+ * out and mean the zone the player is in. {@code @mod} and {@code @mod#5} leave the number out and
+ * mean the zone's only route, or its only shown one.
  */
 public final class RouteIds {
+
+    /** Above any number a zone really reaches, and short of where counting up would overflow. */
+    public static final int MAX_ROUTE_NUMBER = 999_999_999;
 
     private static final String WAYPOINT_SUFFIX = "(?:#([0-9]{1,10}(?:\\.[0-9]{1,10})?))?";
 
@@ -28,6 +32,9 @@ public final class RouteIds {
     /** {@code @f1:2}: the colon form, needed when the zone name ends in a digit, and always accepted. */
     private static final Pattern COLON = Pattern.compile(
             "@([a-z0-9_-]{1,64}):([0-9]{1,10})" + WAYPOINT_SUFFIX);
+
+    /** {@code @mod}: no route number. A name ending in a digit must be a listed zone's ({@code @f7}). */
+    private static final Pattern ZONE_ONLY = Pattern.compile("@([a-z0-9_-]{1,64})" + WAYPOINT_SUFFIX);
 
     private static final Pattern ZONE_TOKEN = Pattern.compile("[a-z0-9_-]{1,64}");
 
@@ -277,6 +284,11 @@ public final class RouteIds {
             return zoneId == null;
         }
 
+        /** True for {@code @mod}: whichever of the zone's routes it can only mean. */
+        public boolean anyRoute() {
+            return routeNumber == 0;
+        }
+
         /** The same reference with its zone filled in, for IDs that left it out. */
         public Reference inZone(String currentZoneId) {
             if (zoneId != null || currentZoneId == null) return this;
@@ -333,12 +345,17 @@ public final class RouteIds {
     }
 
     /**
-     * Parses {@code @fg1}, {@code @fg1#5}, {@code @f1:2}, {@code @fg:1}, {@code @1} or
-     * {@code @1#5}; null when the text is not one.
+     * Parses {@code @fg1}, {@code @fg1#5}, {@code @f1:2}, {@code @fg:1}, {@code @1},
+     * {@code @1#5}, {@code @mod} or {@code @mod#5}; null when the text is not one.
      */
     public static Reference parse(String text) {
         if (text == null) return null;
         String lower = text.trim().toLowerCase(Locale.ROOT);
+        Matcher zoneOnly = ZONE_ONLY.matcher(lower);
+        if (zoneOnly.matches() && namesZone(zoneOnly.group(1))) {
+            String named = zoneOnly.group(1);
+            return new Reference(zoneId(named), 0, zoneOnly.group(2), Zone.canonicalId(named));
+        }
         Matcher matcher = COLON.matcher(lower);
         if (!matcher.matches()) matcher = COMPACT.matcher(lower);
         if (!matcher.matches()) return null;
@@ -354,8 +371,14 @@ public final class RouteIds {
         return new Reference(zoneId(zone), number, matcher.group(3), Zone.canonicalId(zone));
     }
 
+    /** Whether a name with no number after it is a zone: {@code f7} is, {@code mod1} is route 1 of one. */
+    private static boolean namesZone(String name) {
+        return ZONE_BY_SHORT_NAME.containsKey(name) || SHORT_NAMES.containsKey(name)
+                || !Character.isDigit(name.charAt(name.length() - 1));
+    }
+
     /** Why an ID named no route, for an error that says what to fix. */
-    public enum Miss { ZONE_HAS_NO_ROUTES, NUMBER_NOT_IN_ZONE, NO_CURRENT_ZONE }
+    public enum Miss { ZONE_HAS_NO_ROUTES, NUMBER_NOT_IN_ZONE, NO_CURRENT_ZONE, SEVERAL_ROUTES }
 
     public static Miss explainMiss(Collection<WaypointGroup> groups, Reference reference) {
         if (reference == null || reference.zoneId() == null) return Miss.NO_CURRENT_ZONE;
@@ -364,7 +387,7 @@ public final class RouteIds {
             if (group.temp() || group.runtimeOnly() || !group.routeNumberMatchesZone()) continue;
             String zone = group.zoneId();
             if (zone.equals(reference.zoneId()) || zone.equals(shared) || zone.equals(reference.literalZoneId())) {
-                return Miss.NUMBER_NOT_IN_ZONE;
+                return reference.anyRoute() ? Miss.SEVERAL_ROUTES : Miss.NUMBER_NOT_IN_ZONE;
             }
         }
         return Miss.ZONE_HAS_NO_ROUTES;
@@ -386,6 +409,7 @@ public final class RouteIds {
     }
 
     private static WaypointGroup find(Collection<WaypointGroup> groups, String zoneId, int number) {
+        if (number == 0) return onlyRoute(groups, zoneId);
         for (WaypointGroup group : groups) {
             if (!group.temp() && !group.runtimeOnly() && group.routeNumber() == number
                     && group.routeNumberMatchesZone() && zoneId.equals(group.zoneId())) {
@@ -393,6 +417,24 @@ public final class RouteIds {
             }
         }
         return null;
+    }
+
+    /** The zone's only saved route, or the only one of several that is shown. */
+    private static WaypointGroup onlyRoute(Collection<WaypointGroup> groups, String zoneId) {
+        WaypointGroup only = null;
+        WaypointGroup onlyShown = null;
+        int count = 0;
+        int shown = 0;
+        for (WaypointGroup group : groups) {
+            if (group.temp() || group.runtimeOnly() || !group.routeNumberMatchesZone()
+                    || !zoneId.equals(group.zoneId())) continue;
+            only = group;
+            count++;
+            if (!group.enabled()) continue;
+            onlyShown = group;
+            shown++;
+        }
+        return count == 1 ? only : shown == 1 ? onlyShown : null;
     }
 
     static Map<String, String> shortNames() {

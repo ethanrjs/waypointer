@@ -1,7 +1,9 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.chat.ChatCoordShare;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.crystal.CrystalHollowsShare;
+import com.babbur.waypointer.input.SequenceVisibilityControls;
 import com.babbur.waypointer.placement.PlayerWaypointPlacement;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.config.WaypointerConfig;
@@ -40,6 +42,31 @@ final class WaypointerChatCommands {
         var pos = PlayerWaypointPlacement.fromPlayer(
                 player.getX(), player.getY(), player.getZ(), config);
         return runAddTempAt(src, pos.x(), pos.y(), pos.z(), "");
+    }
+
+    int runSendCoords(FabricClientCommandSource src, String label) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            error(src, Component.translatable("waypointer.command.error.not_in_world"));
+            return 0;
+        }
+        var pos = player.blockPosition();
+        player.connection.sendChat(ChatCoordShare.format(pos.getX(), pos.getY(), pos.getZ(), label));
+        return 1;
+    }
+
+    int runSequenceCount(FabricClientCommandSource src, boolean next, int count) {
+        if (next) config.setSequenceNextWaypointCount(count);
+        else config.setSequencePreviousWaypointCount(count);
+        success(src, SequenceVisibilityControls.message(next, count));
+        return 1;
+    }
+
+    int runShowCurrent(FabricClientCommandSource src, boolean shown) {
+        config.setShowCurrentSequenceWaypoint(shown);
+        success(src, Component.translatable(shown
+                ? "waypointer.visible.current.on" : "waypointer.visible.current.off"));
+        return 1;
     }
 
     int runAddTempAt(FabricClientCommandSource src, int x, int y, int z, String sourceName) {

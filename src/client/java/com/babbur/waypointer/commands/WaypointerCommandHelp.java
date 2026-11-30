@@ -33,6 +33,8 @@ final class WaypointerCommandHelp {
                     List.of(
                             new HelpRow(" route <id> <command>", "waypointer.command.help.route_id",
                                     "route @mod1 rename Divan loop"),
+                            new HelpRow(" route <id> <add|skip|unskip|reset>", "waypointer.command.help.route_id_progress",
+                                    "route @mod1 add Chest", "route @mod1 skip"),
                             new HelpRow(" route new <name>", "waypointer.command.help.route_new",
                                     "route new Fairy souls"),
                             new HelpRow(" route rename <name>", "waypointer.command.help.route_rename_target",
@@ -83,6 +85,8 @@ final class WaypointerCommandHelp {
                                     "insert 2", "insert 2 Secret"),
                             new HelpRow(" insert <#> at <x> <y> <z> [name]", "waypointer.command.help.insert_at",
                                     "insert 2 at 12 70 -4"),
+                            new HelpRow(" remove <id> [confirm]", "waypointer.command.help.remove_id",
+                                    "remove @mod#5", "remove @mod1#5", "remove @mod1"),
                             new HelpRow(" remove <#>", "waypointer.command.help.remove_label",
                                     "remove 3", "remove 2.1"),
                             new HelpRow(" move <#> <#>", "waypointer.command.help.move_label", "move 4 2"),
@@ -118,6 +122,10 @@ final class WaypointerCommandHelp {
                             new HelpRow(" skipto <#>", "waypointer.command.help.skipto_target",
                                     "skipto 3", "skipto 3.2"),
                             new HelpRow(" reset", "waypointer.command.help.reset_target", "reset"),
+                            new HelpRow(" visible <previous|next> <count|all>", "waypointer.command.help.visible",
+                                    "visible next 5", "visible next all", "visible previous 0"),
+                            new HelpRow(" visible current <on|off>", "waypointer.command.help.visible_current",
+                                    "visible current off"),
                             new HelpRow(" editmode", "waypointer.command.help.edit_mode", "editmode"))),
             new HelpSection("sharing", "waypointer.command.help.section.sharing",
                     List.of(
@@ -137,6 +145,8 @@ final class WaypointerCommandHelp {
                     List.of(
                             new HelpRow(" addtemp [at <x> <y> <z> [source]]", "waypointer.command.help.addtemp_here",
                                     "addtemp", "addtemp at 12 70 -4 Party"),
+                            new HelpRow(" coords [label]", "waypointer.command.help.coords",
+                                    "coords", "coords boss"),
                             new HelpRow(" chattemp <x> <y> <z> <sender> <source>", "waypointer.command.help.chattemp",
                                     "chattemp 12 70 -4 Babbur party"),
                             new HelpRow(" blacklist", "waypointer.command.help.blacklist", "blacklist"),

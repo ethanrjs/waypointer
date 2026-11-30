@@ -672,7 +672,12 @@ public final class ProximityTracker {
 
     private static boolean[] visibleIndexMask(WaypointGroup group, SequenceVisibility visibility) {
         boolean[] visible = new boolean[group.size()];
-        group.forEachVisibleIndex(visibility, i -> {
+        // Showing every upcoming waypoint must not let one stray radius skip most of a route.
+        SequenceVisibility reach = visibility.allNext()
+                ? new SequenceVisibility(visibility.previous(), visibility.current(),
+                        SequenceVisibility.MAX_CONTEXT_WAYPOINTS)
+                : visibility;
+        group.forEachVisibleIndex(reach, i -> {
             if (i >= 0 && i < visible.length) visible[i] = true;
         });
         return visible;

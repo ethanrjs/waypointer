@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.core.SequenceVisibility;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
@@ -113,11 +114,12 @@ class SettingsScreenTest {
     }
 
     @Test
-    void nextSequenceCountRejectsAll() {
+    void nextSequenceCountAcceptsAll() {
         Setting setting = SettingsCatalog.byId("sequenceNextWaypointCount");
 
         assertEquals("32", SettingsText.localizedValue(setting, 32.0D).getString());
-        assertNull(SettingsValuePolicy.acceptedNumberValue(setting, "All"));
+        assertEquals((double) SequenceVisibility.ALL,
+                SettingsValuePolicy.acceptedNumberValue(setting, "All"));
         assertNull(SettingsValuePolicy.acceptedNumberValue(setting, "33"));
     }
 

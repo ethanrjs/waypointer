@@ -13,13 +13,13 @@ class BackwardProgressionPolicyTest {
     @Test
     void disabledPolicyLeavesForwardProgressUntouched() {
         WaypointGroup group = line();
-        group.setCurrentTargetIndex(2);
+        group.setCurrentTargetIndex(3);
 
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
                 group, false, 10.5, 0.5, 0.5));
         assertFalse(BackwardProgressionPolicy.retreatIfReached(
                 group, false, 10.5, 0.5, 0.5));
-        assertEquals(2, group.currentIndex());
+        assertEquals(3, group.currentIndex());
     }
 
     @Test
@@ -32,7 +32,7 @@ class BackwardProgressionPolicyTest {
                 group, true, 5.5, 0.5, 0.5));
         assertTrue(BackwardProgressionPolicy.retreatIfReached(
                 group, true, 5.5, 0.5, 0.5));
-        assertEquals(1, group.currentIndex());
+        assertEquals(2, group.currentIndex());
         assertEquals(1, group.proximitySuppressedIndex());
         assertFalse(BackwardProgressionPolicy.retreatIfReached(
                 group, true, 5.5, 0.5, 0.5));
@@ -42,7 +42,7 @@ class BackwardProgressionPolicyTest {
     void disabledSubwaypointAndDungeonEventTargetsAreExcluded() {
         WaypointGroup disabled = line();
         disabled.setWaypointDisabled(1, true);
-        disabled.setCurrentTargetIndex(2);
+        disabled.setCurrentTargetIndex(3);
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
                 disabled, true, 10.5, 0.5, 0.5));
 
@@ -51,7 +51,8 @@ class BackwardProgressionPolicyTest {
         subway.add(Waypoint.at(0, 0, 0));
         subway.add(Waypoint.at(10, 0, 0).withSubwaypoint(true));
         subway.add(Waypoint.at(20, 0, 0));
-        subway.setCurrentTargetIndex(2);
+        subway.add(Waypoint.at(30, 0, 0));
+        subway.setCurrentTargetIndex(3);
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
                 subway, true, 10.5, 0.5, 0.5));
 
@@ -61,7 +62,8 @@ class BackwardProgressionPolicyTest {
         dungeon.add(Waypoint.at(0, 0, 0)
                 .withFlags(Waypoint.FLAG_SKIP_ON_INTERACT));
         dungeon.add(Waypoint.at(10, 0, 0));
-        dungeon.setCurrentTargetIndex(1);
+        dungeon.add(Waypoint.at(20, 0, 0));
+        dungeon.setCurrentTargetIndex(2);
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
                 dungeon, true, 0.5, 0.5, 0.5));
     }
@@ -69,7 +71,7 @@ class BackwardProgressionPolicyTest {
     @Test
     void onlyEnabledPersistentSequenceGroupsCanStepBack() {
         WaypointGroup group = line();
-        group.setCurrentTargetIndex(2);
+        group.setCurrentTargetIndex(3);
 
         group.setLoadMode(WaypointGroup.LoadMode.STATIC);
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
@@ -87,7 +89,7 @@ class BackwardProgressionPolicyTest {
     @Test
     void customRadiusAndCompletedRoutesUseTheSameReachPolicy() {
         WaypointGroup group = line();
-        group.setCurrentTargetIndex(2);
+        group.setCurrentTargetIndex(3);
         group.set(1, group.get(1).withRadius(0.5));
 
         assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
@@ -95,8 +97,7 @@ class BackwardProgressionPolicyTest {
         assertEquals(1, BackwardProgressionPolicy.reachedEarlierIndex(
                 group, true, 10.5, 0.5, 0.5));
 
-        group.setCurrentTargetIndex(group.size());
-        assertEquals(2, BackwardProgressionPolicy.reachedEarlierIndex(
+        assertEquals(-1, BackwardProgressionPolicy.reachedEarlierIndex(
                 group, true, 20.5, 0.5, 0.5));
     }
 

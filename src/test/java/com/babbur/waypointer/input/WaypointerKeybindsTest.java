@@ -57,9 +57,11 @@ class WaypointerKeybindsTest {
                 WaypointerKeybinds.EXIT_EDIT_MODE_TRANSLATION_KEY,
                 WaypointerKeybinds.TOGGLE_EDIT_MODE_TRANSLATION_KEY,
                 WaypointerKeybinds.REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY,
-                WaypointerKeybinds.TOGGLE_WAYPOINTS_TRANSLATION_KEY),
+                WaypointerKeybinds.TOGGLE_WAYPOINTS_TRANSLATION_KEY,
+                WaypointerKeybinds.SHOW_MORE_NEXT_TRANSLATION_KEY,
+                WaypointerKeybinds.SHOW_FEWER_NEXT_TRANSLATION_KEY),
                 WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS);
-        assertEquals(11, WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size());
+        assertEquals(13, WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size());
         for (String translationKey : WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS) {
             assertLanguageEntry(english, translationKey);
         }

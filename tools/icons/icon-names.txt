@@ -50,3 +50,4 @@ close
 dot
 badge_gem
 badge_check
+warning

@@ -46,31 +46,41 @@ class ProximityAdvanceTest {
         assertEquals(2, forwardOnly.currentIndex());
 
         WaypointGroup reversible = line();
-        reversible.setDefaultRadius(12.0);
-        reversible.setCurrentTargetIndex(2);
-        assertTrue(ProximityTracker.updateGroupProgress(
-                reversible, 5.5, 0.5, 0.5,
-                false, false, false, false,
-                SequenceVisibility.DEFAULT, true));
+        reversible.setCurrentTargetIndex(3);
+        assertTrue(stepBack(reversible, 0.5));
         assertEquals(1, reversible.currentIndex());
-
-        assertFalse(ProximityTracker.updateGroupProgress(
-                reversible, 5.5, 0.5, 0.5,
-                false, false, false, false,
-                SequenceVisibility.DEFAULT, true));
-        assertEquals(1, reversible.currentIndex());
-
-        assertFalse(ProximityTracker.updateGroupProgress(
-                reversible, 100.0, 0.5, 0.5,
-                false, false, false, false,
-                SequenceVisibility.DEFAULT, true));
+        assertFalse(stepBack(reversible, 0.5));
+        assertFalse(stepBack(reversible, 100.0));
         assertEquals(-1, reversible.proximitySuppressedIndex());
-
-        assertTrue(ProximityTracker.updateGroupProgress(
-                reversible, 10.5, 0.5, 0.5,
-                false, false, false, false,
-                SequenceVisibility.DEFAULT, true));
+        assertTrue(stepBack(reversible, 10.5));
         assertEquals(2, reversible.currentIndex());
+    }
+
+    @Test
+    void reenteringTheWaypointJustReachedChangesNothing() {
+        WaypointGroup group = WaypointGroup.create("two", "test_zone");
+        group.setDefaultRadius(2.0);
+        group.add(Waypoint.at(0, 0, 0));
+        group.add(Waypoint.at(10, 0, 0));
+
+        assertTrue(stepBack(group, 0.5));
+        assertEquals(1, group.currentIndex());
+        for (int visit = 0; visit < 3; visit++) {
+            assertFalse(stepBack(group, 5.0));
+            assertFalse(stepBack(group, 0.5));
+            assertEquals(1, group.currentIndex());
+        }
+        assertFalse(stepBack(group, 5.0));
+        assertTrue(stepBack(group, 10.5));
+        assertTrue(group.isComplete());
+        assertFalse(stepBack(group, 5.0));
+        assertTrue(stepBack(group, 0.5));
+        assertEquals(1, group.currentIndex());
+    }
+
+    private static boolean stepBack(WaypointGroup group, double x) {
+        return ProximityTracker.updateGroupProgress(group, x, 0.5, 0.5,
+                false, false, false, false, SequenceVisibility.DEFAULT, true);
     }
 
     @Test

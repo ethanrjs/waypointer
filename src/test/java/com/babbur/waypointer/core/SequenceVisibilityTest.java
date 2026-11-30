@@ -46,11 +46,15 @@ class SequenceVisibilityTest {
     }
 
     @Test
-    void nextCountNeverExceedsThirtyTwo() {
-        SequenceVisibility visibility = new SequenceVisibility(
-                0, true, SequenceVisibility.ALL);
+    void allNextShowsEveryUpcomingWaypointPastThirtyTwo() {
+        WaypointGroup group = route(80);
+        List<Integer> visible = new ArrayList<>();
 
-        assertEquals(SequenceVisibility.MAX_CONTEXT_WAYPOINTS, visibility.next());
+        group.forEachVisibleIndex(new SequenceVisibility(
+                0, true, SequenceVisibility.ALL), visible::add);
+
+        assertEquals(80, visible.size());
+        assertEquals(32, new SequenceVisibility(0, true, 32).nextLimit(80));
     }
 
     private static WaypointGroup route(int size) {

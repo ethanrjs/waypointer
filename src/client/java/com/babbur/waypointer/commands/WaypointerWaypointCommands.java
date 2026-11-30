@@ -1,6 +1,8 @@
 package com.babbur.waypointer.commands;
 
 import com.babbur.waypointer.config.WaypointerConfig;
+import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
+import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.RouteIds;
@@ -136,8 +138,11 @@ final class WaypointerWaypointCommands {
 
     LiteralArgumentBuilder<FabricClientCommandSource> removeCommand() {
         return literal("remove")
-                .then(label("waypoint").executes(ctx -> runRemove(ctx.getSource(),
-                        labelArg(ctx, "waypoint"))));
+                .then(argument("waypoint", RouteTokenArgument.token())
+                        .suggests(suggestions.suggestRemovable())
+                        .executes(ctx -> runRemove(ctx.getSource(), labelArg(ctx, "waypoint")))
+                        .then(literal("confirm").executes(ctx -> runRemove(ctx.getSource(),
+                                labelArg(ctx, "waypoint"), true))));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> moveCommand() {
@@ -320,11 +325,31 @@ final class WaypointerWaypointCommands {
 
 
     int runAdd(FabricClientCommandSource src, String name) {
+        WaypointGroup explicit = routes.explicitRoute();
+        Zone here = manager.currentZone();
+        // Where the player stands means nothing in another area's route. Dungeon rooms and Crystal
+        // Hollows structures check the place themselves.
+        if (explicit != null && explicit.routeKind() != WaypointGroup.RouteKind.DUNGEON
+                && !CrystalHollowsStructureRoutes.isStructureRoute(explicit)
+                && (here == null || !Zone.sharesRoutes(explicit.zoneId(), here.id()))) {
+            error(src, Component.translatable("waypointer.command.error.add_other_zone",
+                    routeName(explicit), Zone.fromId(explicit.zoneId()).displayName()));
+            return 0;
+        }
         int[] pos = playerPosition(src);
         return pos == null ? 0 : runAddAt(src, pos[0], pos[1], pos[2], name);
     }
 
     int runAddAt(FabricClientCommandSource src, int x, int y, int z, String name) {
+        WaypointGroup explicit = routes.explicitRoute();
+        if (explicit != null) {
+            if (insertPersistentWaypointAt(explicit, config, addFlow, explicit.size(), x, y, z, name) < 0) {
+                error(src, DungeonRoomWaypointPlacement.unavailableMessage(explicit));
+                return 0;
+            }
+            manager.fireDataChanged();
+            return 1;
+        }
         if (addPersistentWaypointAt(manager, config, addFlow, x, y, z, name) < 0) {
             error(src, DungeonRoomWaypointPlacement.unavailableMessage());
             return 0;
@@ -399,6 +424,15 @@ final class WaypointerWaypointCommands {
     }
 
     int runRemove(FabricClientCommandSource src, String label) {
+        return runRemove(src, label, false);
+    }
+
+    /** A waypoint, or with a route's ID the whole route once that is confirmed. */
+    int runRemove(FabricClientCommandSource src, String label, boolean confirmed) {
+        RouteIds.Reference reference = RouteIds.parse(RouteTargets.unquote(label));
+        if (reference != null && !reference.hasWaypoint()) {
+            return routes.forRoute(src, label, () -> routes.runRemoveRoute(src, confirmed));
+        }
         Found found = find(src, label);
         if (found == null) return 0;
         WaypointGroup route = found.route();
@@ -680,7 +714,30 @@ final class WaypointerWaypointCommands {
         return 1;
     }
 
+    /** Moves the progress of the one route named by ID, in both its stored and live copies. */
+    private int stepExplicit(FabricClientCommandSource src, WaypointGroup route, boolean forward) {
+        int before = route.currentIndex();
+        boolean canMove = !route.isEmpty() && !(forward && route.isComplete());
+        if (canMove) {
+            DungeonRoomRouteLibrary.applyProgress(manager, route, group -> {
+                if (forward) WaypointerKeybinds.skipCurrentWaypoint(group, config);
+                else group.retreatToPreviousTarget();
+            });
+        }
+        boolean looped = canMove && forward && route.currentIndex() == before;
+        if (!canMove || route.currentIndex() == before && !looped) {
+            error(src, Component.translatable(forward
+                    ? "waypointer.command.skip.none" : "waypointer.command.unskip.none"));
+            return 0;
+        }
+        manager.fireDataChanged();
+        reportProgress(src, List.of(route), forward
+                ? "waypointer.command.skip.done" : "waypointer.command.unskip.done");
+        return 1;
+    }
+
     int runSkip(FabricClientCommandSource src) {
+        if (routes.explicitRoute() != null) return stepExplicit(src, routes.explicitRoute(), true);
         List<WaypointGroup> moving = new ArrayList<>();
         for (WaypointGroup group : manager.activeGroups()) {
             if (!group.isComplete() && !group.isEmpty()) moving.add(group);
@@ -694,6 +751,7 @@ final class WaypointerWaypointCommands {
     }
 
     int runUnskip(FabricClientCommandSource src) {
+        if (routes.explicitRoute() != null) return stepExplicit(src, routes.explicitRoute(), false);
         List<WaypointGroup> before = new ArrayList<>();
         List<Integer> indices = new ArrayList<>();
         List<WaypointGroup> candidates = new ArrayList<>(manager.activeGroups());

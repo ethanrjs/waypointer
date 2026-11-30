@@ -35,15 +35,21 @@ public final class BackwardProgressionPolicy {
             target[0] = index;
             return true;
         });
-        return target[0];
+        if (target[0] < 0) return -1;
+        // Standing in the waypoint just before the target is where the route expects the player
+        // to be, so only a waypoint further back than that counts as stepping back (issue #201).
+        int nextMain = group.nextMainIndexAfter(target[0]);
+        return (nextMain >= 0 ? nextMain : group.size()) < from ? target[0] : -1;
     }
 
+    /** Rewinds to the reached earlier waypoint and targets whatever follows it. */
     public static boolean retreatIfReached(WaypointGroup group, boolean enabled,
                                            double px, double py, double pz) {
         int target = reachedEarlierIndex(group, enabled, px, py, pz);
         if (target < 0) return false;
         group.setCurrentTargetIndex(target);
         if (group.currentIndex() != target) return false;
+        group.advancePast(target);
         group.suppressProximityUntilExit(target);
         return true;
     }
