@@ -9,7 +9,6 @@ import com.babbur.waypointer.catalog.CatalogRouteUpdate;
 import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
-import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
@@ -259,9 +258,7 @@ final class PublishedRouteEditScreen extends Screen {
         int limit = used < minimum ? minimum
                 : maximum > 0 && used * 100 >= maximum * COUNTER_AT_PERCENT ? maximum : 0;
         if (limit > 0) {
-            String counter = Component.translatable("waypointer.screen.route_publish.field.counter",
-                    LocalizedNumberFormatter.active().integer(used),
-                    LocalizedNumberFormatter.active().integer(limit)).getString();
+            String counter = RoutePublishScreen.counterText(used, minimum, limit);
             int counterW = font.width(counter);
             graphics.text(font, counter, contentX + contentW - counterW, y,
                     limit == maximum && used >= maximum ? DANGER : TEXT_MUTED, false);

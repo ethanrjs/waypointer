@@ -768,10 +768,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         int limit = used < minimum ? minimum
                 : maximum > 0 && used * 100 >= maximum * COUNTER_AT_PERCENT ? maximum : 0;
         if (limit > 0) {
-            String counter = Component.translatable(
-                    "waypointer.screen.route_publish.field.counter",
-                    LocalizedNumberFormatter.active().integer(used),
-                    LocalizedNumberFormatter.active().integer(limit)).getString();
+            String counter = counterText(used, minimum, limit);
             int counterW = font.width(counter);
             graphics.text(font, counter, contentX + contentW - counterW, y,
                     limit == maximum && used >= maximum ? STATUS_ERROR : TEXT_MUTED, false);
@@ -779,6 +776,22 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         }
         graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), contentX, y,
                 TEXT_DIM, false);
+    }
+
+    /**
+     * Below the minimum, how many characters are still needed ("10 more characters"): a bare
+     * "0/10" reads as a limit. Near the maximum, the usual used/limit count.
+     */
+    static String counterText(int used, int minimum, int limit) {
+        LocalizedNumberFormatter numbers = LocalizedNumberFormatter.active();
+        if (used < minimum) {
+            int missing = minimum - used;
+            return Component.translatable(missing == 1
+                    ? "waypointer.screen.route_publish.field.more.one"
+                    : "waypointer.screen.route_publish.field.more.many", numbers.integer(missing)).getString();
+        }
+        return Component.translatable("waypointer.screen.route_publish.field.counter",
+                numbers.integer(used), numbers.integer(limit)).getString();
     }
 
     private void renderStatus(GuiGraphicsExtractor graphics) {
