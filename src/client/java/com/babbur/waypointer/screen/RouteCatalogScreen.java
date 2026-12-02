@@ -556,6 +556,7 @@ public final class RouteCatalogScreen extends Screen {
         browser.clampScroll(visibleRows);
         boolean scrollable = filtered.size() > visibleRows;
         int rowW = scrollable ? listW - SCROLLBAR_W - SCROLLBAR_INSET * 2 : listW;
+        int zoneColumn = CatalogRouteRowButton.zoneColumnWidth(font, filtered);
         for (int row = 0; row < visibleRows; row++) {
             int index = browser.scrollOffset() + row;
             if (index >= filtered.size()) break;
@@ -566,7 +567,7 @@ public final class RouteCatalogScreen extends Screen {
                     && filtered.get(index + 1).id().equals(browser.selectedRouteId());
             CatalogRouteRowButton button = new CatalogRouteRowButton(
                     listX, y, rowW, ROW_H, route, selected, !selected && !nextSelected,
-                    installState(route).action(),
+                    installState(route).action(), zoneColumn,
                     () -> openRoute(route));
             addRenderableWidget(button);
         }

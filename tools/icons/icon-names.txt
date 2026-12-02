@@ -54,3 +54,5 @@ warning
 search
 arrow_left
 arrow_right
+stat_waypoints
+stat_installs

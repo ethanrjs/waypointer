@@ -36,16 +36,19 @@ final class CatalogRouteRowButton extends AbstractButton {
     private final boolean selected;
     private final boolean divider;
     private final CatalogInstallState.Action installAction;
+    private final int zoneColumn;
     private final Runnable onPress;
 
     CatalogRouteRowButton(
             int x, int y, int width, int height, CatalogRouteSummary route,
-            boolean selected, boolean divider, CatalogInstallState.Action installAction, Runnable onPress) {
+            boolean selected, boolean divider, CatalogInstallState.Action installAction,
+            int zoneColumn, Runnable onPress) {
         super(x, y, width, height, Component.literal(route.title()));
         this.route = route;
         this.selected = selected;
         this.divider = divider;
         this.installAction = installAction;
+        this.zoneColumn = zoneColumn;
         this.onPress = onPress;
     }
 
@@ -83,38 +86,52 @@ final class CatalogRouteRowButton extends AbstractButton {
             miningCultTooltip(graphics, font, pillX, y1 + TITLE_TOP, mouseX, mouseY);
         }
 
-        String stats = Component.translatable("waypointer.screen.route_catalog.row.stats",
-                compactWaypoints(route.waypointCount()), compactInstalls(route.downloads())).getString();
-        int statsW = font.width(stats);
-        int metaRight = right - statsW - GAP;
-        if (metaRight - textX < 60) {
-            statsW = 0;
-            metaRight = right;
-        } else {
-            graphics.text(font, stats, right - statsW, y1 + META_TOP, TEXT_MUTED, false);
+        // Right to left: the two count columns, then the zone in a column of its own, so the
+        // author gets the rest of the line. Too narrow for a column, the zone leads the line.
+        int statsW = statsWidth(font);
+        int metaRight = right;
+        if (right - textX - statsW - GAP >= 60) {
+            int statsX = right - statsW;
+            drawStats(graphics, font, statsX, y1 + META_TOP);
+            statsTooltip(graphics, font, statsX, y1 + META_TOP, statsW, mouseX, mouseY);
+            metaRight = statsX - COLUMN_GAP;
         }
-        drawZoneAndPublisher(graphics, font, route, textX, y1 + META_TOP, metaRight - textX);
+        int zoneX = metaRight - zoneColumn;
+        if (zoneColumn > 0 && zoneX - GAP - textX >= 60) {
+            graphics.text(font, GuiTokens.ellipsize(font, route.zoneLabel(), zoneColumn),
+                    zoneX, y1 + META_TOP, ACCENT, false);
+            drawPublisher(graphics, font, route, textX, y1 + META_TOP, zoneX - GAP - textX);
+        } else {
+            drawZoneAndPublisher(graphics, font, route, textX, y1 + META_TOP, metaRight - textX);
+        }
+    }
+
+    private static final int COLUMN_GAP = 12;
+    static final int ZONE_COLUMN_MAX = 110;
+
+    /** One width for every row's zone column: the widest zone label on show, within reason. */
+    static int zoneColumnWidth(Font font, Iterable<CatalogRouteSummary> routes) {
+        int widest = 0;
+        for (CatalogRouteSummary route : routes) widest = Math.max(widest, font.width(route.zoneLabel()));
+        return Math.min(widest, ZONE_COLUMN_MAX);
     }
 
     static void drawZoneAndPublisher(GuiGraphicsExtractor graphics, Font font, CatalogRouteSummary route,
                                      int x, int y, int maxWidth) {
         String zone = GuiTokens.ellipsize(font, route.zoneLabel(), Math.max(20, maxWidth * 3 / 5));
         graphics.text(font, zone, x, y, ACCENT, false);
-        int used = font.width(zone);
-        String separator = "  ·  ";
+        int used = font.width(zone) + GAP;
+        drawPublisher(graphics, font, route, x + used, y, maxWidth - used);
+    }
+
+    private static void drawPublisher(GuiGraphicsExtractor graphics, Font font, CatalogRouteSummary route,
+                                      int x, int y, int maxWidth) {
+        if (maxWidth < 24) return;
         String publisher = Component.translatable("waypointer.screen.route_catalog.publisher.by",
                 route.authorName().isBlank()
                         ? Component.translatable("waypointer.screen.route_catalog.publisher.unknown")
                         : Component.literal(route.authorName())).getString();
-        int checkW = route.publisherVerified() ? 9 : 0;
-        int room = maxWidth - used - font.width(separator) - checkW;
-        if (room < 24) return;
-        graphics.text(font, separator, x + used, y, TEXT_MUTED, false);
-        used += font.width(separator);
-        String shown = GuiTokens.ellipsize(font, publisher, room);
-        graphics.text(font, shown, x + used, y, TEXT_DIM, false);
-        used += font.width(shown);
-        if (checkW > 0) Icons.drawAt(graphics, Icons.Icon.BADGE_CHECK, x + used + 6, y + 4, ACCENT);
+        graphics.text(font, GuiTokens.ellipsize(font, publisher, maxWidth), x, y, TEXT_DIM, false);
     }
 
     private static final int PILL_PAD = 3;
@@ -194,17 +211,45 @@ final class CatalogRouteRowButton extends AbstractButton {
         return numbers.oneDecimal(tenths / 10.0) + suffix;
     }
 
-    private static Component compactWaypoints(long waypoints) {
-        return Component.translatable(
-                "waypointer.screen.route_catalog.row.waypoint_count",
-                compactCount(waypoints, LocalizedNumberFormatter.active()));
+    private static final int STAT_ICON = 7;
+    private static final int STAT_ICON_GAP = 3;
+    private static final int STAT_GAP = 8;
+
+    /** Room for the widest compact count ("999k", "1.2M"), so every row's columns line up. */
+    private static int statColumnWidth(Font font) {
+        return STAT_ICON + STAT_ICON_GAP + font.width("888M");
     }
 
-    private static Component compactInstalls(long downloads) {
-        return Component.translatable(downloads == 1
-                        ? "waypointer.screen.route_catalog.install_count.one"
-                        : "waypointer.screen.route_catalog.install_count.many",
-                compactCount(downloads, LocalizedNumberFormatter.active()));
+    static int statsWidth(Font font) {
+        return statColumnWidth(font) * 2 + STAT_GAP;
+    }
+
+    /**
+     * Waypoint and install counts as two fixed columns: each 7 px glyph sits at the same x on
+     * every row, level with the digits, and its count starts right after it.
+     */
+    private void drawStats(GuiGraphicsExtractor graphics, Font font, int x, int y) {
+        LocalizedNumberFormatter numbers = LocalizedNumberFormatter.active();
+        drawStat(graphics, font, Icons.Icon.STAT_WAYPOINTS,
+                compactCount(route.waypointCount(), numbers), x, y);
+        drawStat(graphics, font, Icons.Icon.STAT_INSTALLS,
+                compactCount(route.downloads(), numbers), x + statColumnWidth(font) + STAT_GAP, y);
+    }
+
+    private static void drawStat(GuiGraphicsExtractor graphics, Font font,
+                                 Icons.Icon icon, String value, int x, int y) {
+        int inset = (Icons.SIZE - STAT_ICON) / 2;
+        Icons.draw(graphics, icon, x - inset, y - inset, TEXT_MUTED);
+        graphics.text(font, value, x + STAT_ICON + STAT_ICON_GAP, y, TEXT_MUTED, false);
+    }
+
+    private void statsTooltip(GuiGraphicsExtractor graphics, Font font,
+                              int x, int y, int width, int mouseX, int mouseY) {
+        if (mouseX < x || mouseX >= x + width || mouseY < y - 2 || mouseY >= y + 10) return;
+        graphics.setTooltipForNextFrame(font, font.split(Component.translatable(
+                "waypointer.screen.route_catalog.row.stats",
+                RouteCatalogScreen.waypointCount(route.waypointCount()),
+                RouteCatalogScreen.installCount(route.downloads())), 200), mouseX, mouseY);
     }
 
     @Override
@@ -219,10 +264,6 @@ final class CatalogRouteRowButton extends AbstractButton {
         description.append(Component.translatable(
                 "waypointer.screen.route_catalog.row.downloads_narration",
                 RouteCatalogScreen.installCount(route.downloads())));
-        if (route.publisherVerified()) {
-            description.append(Component.translatable(
-                    "waypointer.screen.route_catalog.publisher.verified"));
-        }
         if (route.hasTag(CatalogRouteSummary.TAG_MINING_CULT)) {
             description.append(Component.literal(". ")).append(Component.translatable(
                     "waypointer.screen.route_catalog.tag.mining_cult"));
