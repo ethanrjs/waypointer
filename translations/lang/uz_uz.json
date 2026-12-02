@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Bu marshrutdan foydalanish uchun Waypointer'ni yangilang",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 belgi.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Ulashish havolasi va yuklab olishlar soni saqlanadi.",
-  "waypointer.screen.publisher_name.field.tooltip": "Doimiy. Minecraft nom qoidalari amal qiladi.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 yoki Hammasi.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 yoki Hammasi.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft tovush ID'si, masalan block.note_block.pling. Bo‘sh bo‘lsa, tovush yo‘q.",

@@ -11,6 +11,11 @@ import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.catalog.CatalogRouteUpdate;
+import com.babbur.waypointer.catalog.MinecraftAccountLinker;
+import com.babbur.waypointer.catalog.MinecraftClientSession;
+import com.babbur.waypointer.catalog.MinecraftLink;
+import com.babbur.waypointer.catalog.MinecraftLinkException;
+import com.babbur.waypointer.catalog.MinecraftSession;
 import com.babbur.waypointer.catalog.PublishedRouteComparison;
 import com.babbur.waypointer.catalog.PublishedSources;
 import com.babbur.waypointer.catalog.PublisherIdentity;
@@ -67,6 +72,8 @@ public final class PublishedRoutesScreen extends Screen {
     private final Set<String> requested = new HashSet<>();
     private final Map<String, LinkState> links = new HashMap<>();
     private PublisherIdentity identity;
+    private MinecraftAccountLinker linker;
+    private boolean syncing;
     private boolean loading = true;
     private boolean recordsPending = true;
     private boolean loadFailed;
@@ -233,6 +240,36 @@ public final class PublishedRoutesScreen extends Screen {
         MinecraftCompat.setScreen(minecraft, new WaypointerScreen(manager, WaypointerClient.config()));
     }
 
+    /** Proves the Minecraft account before this screen's signed writes (and those it opens). */
+    MinecraftAccountLinker linker() {
+        if (linker == null) {
+            linker = MinecraftAccountLinker.production(catalogClient, identityStore, publicationRegistry);
+        }
+        return linker;
+    }
+
+    /**
+     * The records of the Minecraft account that is signed in now. Records from before the link
+     * move to the account first; another account's records stay hidden (and untouched) until it
+     * is active again.
+     */
+    private List<CatalogPublication> ownRecords(PublisherIdentity loaded) {
+        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
+        String owner = loaded.ownerIdFor(account == null ? null : account.profileId());
+        if (owner == null) return List.of();
+        MinecraftLink link = loaded.minecraftLink();
+        if (link != null) {
+            try {
+                publicationRegistry.adoptAccount(loaded.publisherId(), link.deviceRoutesOwner(),
+                        link.accountPublisherId(), link.publisherName());
+            } catch (RuntimeException ignored) {
+                // The records still list; they move on the next successful link.
+            }
+        }
+        return PublishedRoutesUiState.forApiRoot(
+                publicationRegistry.listForPublisher(owner), catalogClient.apiRoot());
+    }
+
     private void loadRecords() {
         loading = false;
         CompletableFuture.supplyAsync(() -> {
@@ -240,8 +277,7 @@ public final class PublishedRoutesScreen extends Screen {
                 return new Loaded(null, List.<CatalogPublication>of());
             }
             PublisherIdentity loadedIdentity = identityStore.load();
-            return new Loaded(loadedIdentity, PublishedRoutesUiState.forApiRoot(
-                    publicationRegistry.listForPublisher(loadedIdentity.publisherId()), catalogClient.apiRoot()));
+            return new Loaded(loadedIdentity, ownRecords(loadedIdentity));
         }).whenComplete((loaded, failure) -> runOnClient(() -> {
             if (!screenActive) return;
             recordsPending = false;
@@ -256,9 +292,58 @@ public final class PublishedRoutesScreen extends Screen {
                     model.select(model.publications().getFirst().routeId());
                 }
                 for (CatalogPublication publication : model.publications()) fetch(publication);
+                syncFromCatalog();
             }
             rebuildWidgets();
         }));
+    }
+
+    /**
+     * Asks the catalog for every route of the linked account, so routes published from another
+     * computer show here too. Only for a link that belongs to the account signed in now; a failure
+     * keeps the local list and says so on the status line.
+     */
+    private void syncFromCatalog() {
+        PublisherIdentity current = identity;
+        if (current == null || !current.linked() || syncing) return;
+        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
+        if (current.ownerIdFor(account == null ? null : account.profileId()) == null) return;
+        syncing = true;
+        CompletableFuture<Integer> sync;
+        try {
+            sync = linker().syncAccountRoutes(current, null);
+        } catch (RuntimeException failure) {
+            sync = CompletableFuture.failedFuture(failure);
+        }
+        sync.whenComplete((changed, failure) -> runOnClient(() -> {
+            syncing = false;
+            if (!screenActive) return;
+            if (failure != null) {
+                if (status.getString().isBlank()) {
+                    status = Component.translatable("waypointer.screen.published_routes.status.sync_failed");
+                    statusColor = WARNING;
+                }
+                return;
+            }
+            if (changed != null && changed > 0) reloadModel();
+        }));
+    }
+
+    /** Re-reads the records after the catalog sync, keeping the selection and status line. */
+    private void reloadModel() {
+        identity = linker().latest(identity);
+        String selected = model.selectedRouteId();
+        try {
+            model.replace(ownRecords(identity));
+        } catch (RuntimeException failure) {
+            return;
+        }
+        if (selected != null) model.select(selected);
+        if (model.selected() == null && !model.publications().isEmpty()) {
+            model.select(model.publications().getFirst().routeId());
+        }
+        for (CatalogPublication publication : model.publications()) fetch(publication);
+        rebuildWidgets();
     }
 
     private void fetch(CatalogPublication publication) {
@@ -378,6 +463,12 @@ public final class PublishedRoutesScreen extends Screen {
             int textX = x1 + GAP + ICON_SLOT + GAP, right = x2 - GAP;
 
             int chipsW = 0;
+            if (publication.fromAnotherDevice() && link(publication) != LinkState.CHANGED) {
+                String other = Component.translatable(
+                        "waypointer.screen.published_routes.other_device_short").getString();
+                chipsW = GuiTokens.chipWidth(font, other) + GAP;
+                GuiTokens.drawChip(g, font, other, right - chipsW + GAP, y1 + 4, TEXT_DIM);
+            }
             if (link(publication) == LinkState.CHANGED) {
                 String changed = Component.translatable(
                         "waypointer.screen.published_routes.link.changed_short").getString();
@@ -503,13 +594,15 @@ public final class PublishedRoutesScreen extends Screen {
         List<WaypointGroup> snapshots = sources.stream().map(WaypointGroup::exportSnapshot).toList();
         String zoneId = RouteReuploadScreen.zoneIdFor(snapshots);
         PublisherIdentity signer = identity;
+        MinecraftAccountLinker accountLinker = linker();
         MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, this, publication,
                 "publish changes",
-                bodySent -> CompletableFuture.supplyAsync(() -> CatalogProtocol.prepareCatalogPayload(snapshots))
-                        .thenCompose(prepared -> CatalogPublicationManager.update(catalogClient, signer,
-                                publicationRegistry, publication,
+                (progress, bodySent) -> CompletableFuture.supplyAsync(
+                                () -> CatalogProtocol.prepareCatalogPayload(snapshots))
+                        .thenCompose(prepared -> CatalogPublicationManager.update(catalogClient,
+                                accountLinker, signer, publicationRegistry, publication,
                                 CatalogRouteUpdate.replacePayload(prepared.payload(), zoneId),
-                                prepared.payloadSha256(), bodySent)),
+                                prepared.payloadSha256(), progress, bodySent)),
                 updated -> requested.remove(publication.routeId())));
     }
 
@@ -528,7 +621,13 @@ public final class PublishedRoutesScreen extends Screen {
         status = Component.translatable("waypointer.screen.published_routes.status.deleting");
         statusColor = TEXT_DIM;
         refreshButtons();
-        CatalogPublicationManager.delete(catalogClient, identity, publicationRegistry, selected)
+        CatalogPublicationManager.delete(catalogClient, linker(), identity, publicationRegistry, selected,
+                        active -> runOnClient(() -> {
+                            if (!busy) return;
+                            status = Component.translatable(active
+                                    ? "waypointer.screen.route_publish.status.verifying"
+                                    : "waypointer.screen.published_routes.status.deleting");
+                        }))
                 .whenComplete((ignored, failure) -> runOnClient(() -> {
                     busy = false;
                     if (failure != null) {
@@ -547,9 +646,14 @@ public final class PublishedRoutesScreen extends Screen {
 
     void refreshFromRegistry(Component message, int color) {
         if (identity == null) return;
+        identity = linker().latest(identity);
         String selected = model.selectedRouteId();
-        model.replace(PublishedRoutesUiState.forApiRoot(
-                publicationRegistry.listForPublisher(identity.publisherId()), catalogClient.apiRoot()));
+        try {
+            model.replace(ownRecords(identity));
+        } catch (RuntimeException failure) {
+            loadFailed = true;
+            model.replace(List.of());
+        }
         if (selected != null) model.select(selected);
         if (model.selected() == null && !model.publications().isEmpty()) {
             model.select(model.publications().getFirst().routeId());
@@ -561,11 +665,13 @@ public final class PublishedRoutesScreen extends Screen {
         status = message == null ? Component.empty() : message;
         statusColor = color;
         if (screenActive) rebuildWidgets();
+        syncFromCatalog();
     }
 
     private static Component friendlyDeleteFailure(Throwable failure) {
         Throwable cause = failure;
         while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
+        if (cause instanceof MinecraftLinkException) return RoutePublishScreen.friendlyFailure(cause);
         if (cause instanceof CatalogApiException api && api.status() == 429) {
             return Component.translatable("waypointer.screen.published_routes.status.rate_limited");
         }
@@ -582,10 +688,15 @@ public final class PublishedRoutesScreen extends Screen {
         String count = Component.translatable(model.publications().size() == 1
                 ? "waypointer.screen.published_routes.count.one" : "waypointer.screen.published_routes.count.many",
                 model.publications().size()).getString();
-        if (!model.publications().isEmpty()) {
-            g.text(font, count, contentX + contentW - font.width(count), GuiTokens.opticalTextY(titleY, BTN_H),
-                    TEXT_MUTED, false);
-        }
+        // Who these routes belong to, with the count when there is room for both.
+        String account = RoutePublishScreen.accountLine(identity, MinecraftClientSession.INSTANCE.current())
+                .getString();
+        String header = model.publications().isEmpty() ? account : count + "  \u00b7  " + account;
+        int headerRoom = Math.max(0, contentW - font.width(getTitle()) - GAP_SECTION);
+        if (font.width(header) > headerRoom) header = model.publications().isEmpty() ? account : count;
+        header = GuiTokens.ellipsize(font, header, headerRoom);
+        g.text(font, header, contentX + contentW - font.width(header), GuiTokens.opticalTextY(titleY, BTN_H),
+                TEXT_MUTED, false);
 
         if (listH > 0) {
             g.fill(listX, listY, listX + listW, listY + listH, SURFACE_SUBTLE);
@@ -763,8 +874,9 @@ public final class PublishedRoutesScreen extends Screen {
                     WARNING);
             case MISSING -> new Notice(Icons.Icon.INFO,
                     Component.translatable("waypointer.screen.published_routes.link.missing"), TEXT_DIM);
-            case NOT_LINKED -> new Notice(Icons.Icon.INFO,
-                    Component.translatable("waypointer.screen.published_routes.link.none"), TEXT_DIM);
+            case NOT_LINKED -> new Notice(Icons.Icon.INFO, Component.translatable(publication.fromAnotherDevice()
+                    ? "waypointer.screen.published_routes.link.other_device"
+                    : "waypointer.screen.published_routes.link.none"), TEXT_DIM);
         };
     }
 

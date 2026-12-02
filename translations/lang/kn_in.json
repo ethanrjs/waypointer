@@ -493,7 +493,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 ಅಕ್ಷರಗಳು.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "ಹಂಚಿಕೆ ಲಿಂಕ್ ಮತ್ತು ಡೌನ್ಲೋಡ್ ಎಣಿಕೆ ಉಳಿಯುತ್ತವೆ.",
   "waypointer.screen.route_reupload.status.ready": "%1$s ಮತ್ತು %2$s ಅಪ್‌ಲೋಡ್‌ಗೆ ಸಿದ್ಧ.",
-  "waypointer.screen.publisher_name.field.tooltip": "ಶಾಶ್ವತ. Minecraft ಹೆಸರಿನ ನಿಯಮಗಳು ಅನ್ವಯಿಸುತ್ತವೆ.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ಅಥವಾ ಎಲ್ಲಾ.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ಅಥವಾ ಎಲ್ಲಾ.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft ಧ್ವನಿ ID, ಉದಾ. block.note_block.pling. ಯಾವುದೂ ಬೇಡವಾದರೆ ಖಾಲಿ ಬಿಡಿ.",

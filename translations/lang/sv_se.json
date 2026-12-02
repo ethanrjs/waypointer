@@ -607,7 +607,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 tecken.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Delningslänken och antalet nedladdningar finns kvar.",
   "waypointer.screen.route_reupload.status.ready": "%1$s och %2$s redo att laddas upp.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. Minecrafts namnregler gäller.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, eller Alla.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, eller Alla.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Ett Minecraft-ljud-ID, som block.note_block.pling. Tomt för inget.",

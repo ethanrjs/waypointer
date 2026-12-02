@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 karakter.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Paylaşım bağlantısı ve indirme sayısı korunur.",
   "waypointer.screen.route_reupload.status.ready": "%1$s ve %2$s yüklemeye hazır.",
-  "waypointer.screen.publisher_name.field.tooltip": "Kalıcı. Minecraft ad kuralları geçerlidir.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 veya Tümü.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 veya Tümü.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Bir Minecraft ses kimliği, örneğin block.note_block.pling. Boş: ses yok.",

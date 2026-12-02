@@ -525,7 +525,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 teikn.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Delingslenkja og talet på nedlastingar vert verande.",
   "waypointer.screen.route_reupload.status.ready": "%1$s og %2$s klare til opplasting.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. Namnereglane til Minecraft gjeld.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, eller Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, eller Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Ein Minecraft-lyd-ID, som block.note_block.pling. Tom for ingen.",

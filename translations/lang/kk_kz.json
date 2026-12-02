@@ -415,7 +415,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Бұл маршрутты қолдану үшін Waypointer-ді жаңартыңыз",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 таңба.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Бөлісу сілтемесі мен жүктеп алу саны сақталады.",
-  "waypointer.screen.publisher_name.field.tooltip": "Тұрақты. Minecraft атау ережелері қолданылады.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 немесе Барлығы.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 немесе Барлығы.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft дыбыс ID-і, мысалы block.note_block.pling. Бос болса, дыбыс жоқ.",

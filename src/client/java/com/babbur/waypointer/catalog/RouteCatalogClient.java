@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,7 +20,7 @@ import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 import net.fabricmc.loader.api.FabricLoader;
 
-public final class RouteCatalogClient {
+public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     static final URI PRODUCTION_API = URI.create("https://waypointermod.com/api/");
     private static final String PRODUCTION_AUDIENCE =
             CatalogRequestSigner.PRODUCTION_AUDIENCE;
@@ -240,7 +241,7 @@ public final class RouteCatalogClient {
                             throw new CatalogApiException(200, "invalid_response",
                                     "The catalog confirmed a different route.");
                         }
-                        if (!identity.publisherId().equals(route.publisherId())) {
+                        if (!identity.accountPublisherId().equals(route.publisherId())) {
                             throw new CatalogApiException(200, "invalid_response",
                                     "The catalog confirmed a different publisher.");
                         }
@@ -251,6 +252,56 @@ public final class RouteCatalogClient {
                         throw new CatalogApiException(200, "invalid_response", "The catalog returned an invalid route.");
                     }
                 });
+    }
+
+    /**
+     * Every active route (public and unlisted) of the account this device is linked to, newest
+     * first, including routes published from other computers. A signed GET with an empty body.
+     */
+    @Override
+    public CompletableFuture<List<CatalogRouteSummary>> listPublisherRoutes(PublisherIdentity identity) {
+        if (identity == null) {
+            throw new IllegalArgumentException("Publisher identity is required");
+        }
+        HttpRequest.Builder builder = request("publisher/routes").GET();
+        addSignature(builder, identity, "GET", "/api/publisher/routes", new byte[0]);
+        return sendJson(builder.build(), MAX_ROUTE_BYTES, 200)
+                .thenApply(CatalogJson::parsePublisherRoutes);
+    }
+
+    /** Asks the catalog for a one-time server ID to prove the Minecraft account against. */
+    @Override
+    public CompletableFuture<String> requestMinecraftChallenge(PublisherIdentity identity) {
+        if (identity == null) {
+            throw new IllegalArgumentException("Publisher identity is required");
+        }
+        byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
+        HttpRequest.Builder builder = request("publisher/minecraft/challenge")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        addSignature(builder, identity, "POST", "/api/publisher/minecraft/challenge", body);
+        return sendJson(builder.build(), MAX_LIST_BYTES, 200)
+                .thenApply(CatalogJson::parseMinecraftChallenge);
+    }
+
+    /**
+     * Asks the catalog to confirm with Mojang that {@code username} joined {@code serverId},
+     * and to map this device to that Minecraft account.
+     */
+    @Override
+    public CompletableFuture<MinecraftLink> linkMinecraftAccount(
+            PublisherIdentity identity, String serverId, String username) {
+        if (identity == null) {
+            throw new IllegalArgumentException("Publisher identity is required");
+        }
+        byte[] body = CatalogJson.minecraftLinkBody(serverId, username)
+                .getBytes(StandardCharsets.UTF_8);
+        HttpRequest.Builder builder = request("publisher/minecraft/link")
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+        addSignature(builder, identity, "POST", "/api/publisher/minecraft/link", body);
+        return sendJson(builder.build(), MAX_LIST_BYTES, 200)
+                .thenApply(json -> CatalogJson.parseMinecraftLink(json, username, Instant.now()));
     }
 
     public CompletableFuture<Void> recordInstall(String routeId) {

@@ -1,6 +1,7 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogApiException;
+import com.babbur.waypointer.catalog.MinecraftLinkException;
 
 import java.net.http.HttpTimeoutException;
 import java.util.Arrays;
@@ -25,8 +26,8 @@ final class PublishStepper {
     enum StepState { PENDING, ACTIVE, DONE, FAILED }
 
     enum Label {
-        NONE, PUBLISHING, WAITING_FOR_REVIEW, PUBLISHED,
-        FLAGGED, REJECTED, NO_RESPONSE, UNCONFIRMED, FAILED
+        NONE, VERIFYING, PUBLISHING, WAITING_FOR_REVIEW, PUBLISHED,
+        FLAGGED, REJECTED, NO_RESPONSE, UNCONFIRMED, UNVERIFIED, FAILED
     }
 
     enum Stage { IDLE, UPLOADING, REVIEWING, PUBLISHED, FAILED }
@@ -67,8 +68,13 @@ final class PublishStepper {
         }
     }
 
-    record Target(Stage stage, Step failedAt, Label failure) {
+    /** {@code verifying}: the upload step is still proving the Minecraft account. */
+    record Target(Stage stage, Step failedAt, Label failure, boolean verifying) {
         static final Target IDLE = new Target(Stage.IDLE, null, Label.NONE);
+
+        Target(Stage stage, Step failedAt, Label failure) {
+            this(stage, failedAt, failure, false);
+        }
     }
 
     record View(List<StepState> steps, Step labelStep, Label label, boolean live) {
@@ -92,12 +98,15 @@ final class PublishStepper {
     private int shown = -1;
     private long shownSince;
     private Target failed;
+    private boolean verifying;
 
     /** Moves the display at most one step towards {@code target}; returns whether it changed. */
     boolean update(Target target, long nowMillis) {
         Target goal = target == null ? Target.IDLE : target;
         int before = shown;
         Target failedBefore = failed;
+        boolean verifyingBefore = verifying;
+        verifying = goal.verifying();
         switch (goal.stage()) {
             case IDLE -> {
                 shown = -1;
@@ -119,7 +128,7 @@ final class PublishStepper {
                 }
             }
         }
-        return shown != before || !Objects.equals(failed, failedBefore);
+        return shown != before || !Objects.equals(failed, failedBefore) || verifying != verifyingBefore;
     }
 
     /** The step the display currently stands on, or {@link Stage#IDLE}/{@link Stage#FAILED}. */
@@ -147,7 +156,7 @@ final class PublishStepper {
         }
         Step active = steps[shown];
         Label label = switch (active) {
-            case UPLOAD -> Label.PUBLISHING;
+            case UPLOAD -> verifying ? Label.VERIFYING : Label.PUBLISHING;
             case REVIEW -> Label.WAITING_FOR_REVIEW;
             case PUBLISHED -> Label.PUBLISHED;
         };
@@ -163,8 +172,9 @@ final class PublishStepper {
     static Target target(CatalogPublishSession.Phase phase, Throwable failure, boolean bodySent) {
         if (phase == null) return Target.IDLE;
         return switch (phase) {
-            case IDLE, NEEDS_PUBLISHER_NAME -> Target.IDLE;
+            case IDLE -> Target.IDLE;
             case LOADING_IDENTITY, PUBLISHING -> new Target(Stage.UPLOADING, null, Label.NONE);
+            case VERIFYING_ACCOUNT -> new Target(Stage.UPLOADING, null, Label.NONE, true);
             case AWAITING_REVIEW -> new Target(Stage.REVIEWING, null, Label.NONE);
             case SUCCEEDED -> new Target(Stage.PUBLISHED, null, Label.NONE);
             case FAILED -> failure(failure, bodySent);
@@ -181,7 +191,10 @@ final class PublishStepper {
         Throwable cause = unwrap(failure);
         Step step;
         Label label;
-        if (cause instanceof CatalogApiException api) {
+        if (cause instanceof MinecraftLinkException) {
+            step = Step.UPLOAD;
+            label = Label.UNVERIFIED;
+        } else if (cause instanceof CatalogApiException api) {
             if ("content_flagged".equals(api.code())) {
                 step = Step.REVIEW;
                 label = Label.FLAGGED;

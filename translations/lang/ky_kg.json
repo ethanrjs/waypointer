@@ -296,7 +296,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Бул маршрутту колдонуу үчүн Waypointer'ди жаңыртыңыз",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 белги.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Бөлүшүү шилтемеси жана жүктөөлөр саны сакталат.",
-  "waypointer.screen.publisher_name.field.tooltip": "Туруктуу. Minecraft ат эрежелери колдонулат.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 же Бардыгы.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 же Бардыгы.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft үн ID'си, мисалы block.note_block.pling. Бош болсо, үн жок.",

@@ -7,6 +7,9 @@ import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
+import com.babbur.waypointer.catalog.MinecraftClientSession;
+import com.babbur.waypointer.catalog.MinecraftLinkException;
+import com.babbur.waypointer.catalog.MinecraftSession;
 import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.PublisherIdentityStore;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
@@ -92,7 +95,6 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private StatusKind statusKind = StatusKind.INFO;
     private boolean initializing;
     private boolean screenActive;
-    private long publisherPromptAttempt = -1L;
     private Runnable removeSessionListener = () -> { };
 
     private EditBox titleBox;
@@ -416,10 +418,6 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         switch (RoutePublishUiState.primaryAction(publishState.phase())) {
             case NONE -> {
             }
-            case REQUEST_PUBLISHER_NAME -> {
-                publisherPromptAttempt = -1L;
-                showPublisherNamePrompt(publishState);
-            }
             case BEGIN_PUBLISH -> session.beginPublish();
         }
     }
@@ -452,6 +450,11 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     }
 
     private Component busyLabel() {
+        Component verifying = Component.translatable("waypointer.screen.route_publish.action.verifying");
+        if (publishState.phase() == CatalogPublishSession.Phase.VERIFYING_ACCOUNT
+                && (font == null || font.width(verifying) + 10 <= columnW)) {
+            return verifying;
+        }
         Component reviewing = Component.translatable(
                 "waypointer.screen.route_publish.action.waiting_for_review");
         // A narrow footer keeps the shorter label; the step row still says which wait it is.
@@ -530,11 +533,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                 statusText = Component.empty();
                 statusKind = StatusKind.INFO;
             }
-            case NEEDS_PUBLISHER_NAME -> {
-                statusText = next.failure() == null ? Component.empty() : friendlyFailure(next.failure());
-                statusKind = next.failure() == null ? StatusKind.INFO : StatusKind.ERROR;
-            }
-            case LOADING_IDENTITY, PUBLISHING, AWAITING_REVIEW -> {
+            case LOADING_IDENTITY, VERIFYING_ACCOUNT, PUBLISHING, AWAITING_REVIEW -> {
                 statusText = busyStatus();
                 statusKind = StatusKind.BUSY;
             }
@@ -549,10 +548,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         }
         if (!initializing && screenActive && minecraft != null
                 && MinecraftCompat.screen(minecraft) == this) {
-            if (next.phase() == CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME) {
-                if (pageChanged) rebuildWidgets();
-                showPublisherNamePrompt(next);
-            } else if (pageChanged
+            if (pageChanged
                     || (resultLayoutChanged && flow.page() == RoutePublishFlow.Page.PROGRESS)) {
                 rebuildWidgets();
             } else {
@@ -562,6 +558,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     }
 
     private Component busyStatus() {
+        if (publishState.phase() == CatalogPublishSession.Phase.VERIFYING_ACCOUNT) {
+            return Component.translatable("waypointer.screen.route_publish.status.verifying");
+        }
         return Component.translatable(stepper.shownStage() == PublishStepper.Stage.REVIEWING
                 ? "waypointer.screen.route_publish.status.reviewing"
                 : "waypointer.screen.route_publish.status.preparing");
@@ -589,29 +588,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             statusText = Component.translatable(
                     "waypointer.screen.route_publish.status.record_not_saved");
             statusKind = StatusKind.ERROR;
-        } else if (next.nameSaveFailed()) {
-            statusText = Component.translatable(
-                    "waypointer.screen.route_publish.status.name_not_saved");
-            statusKind = StatusKind.ERROR;
         } else {
             statusText = Component.empty();
         }
-    }
-
-    private void showPublisherNamePrompt(CatalogPublishSession.Snapshot state) {
-        if (!RoutePublishUiState.shouldPromptPublisherName(
-                publisherPromptAttempt, state)) return;
-        publisherPromptAttempt = state.attempt();
-        PublisherNameScreen.open(this, promptedPublisherName(state),
-                state.failure() == null ? null : friendlyFailure(state.failure()),
-                session::confirmPublisherName);
-    }
-
-    private String promptedPublisherName(CatalogPublishSession.Snapshot state) {
-        PublisherIdentity identity = state.identity();
-        return identity != null && identity.publisherName() != null
-                ? identity.publisherName()
-                : defaultPublisherName();
     }
 
     private void copyPublishedCode() {
@@ -804,7 +783,10 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         Component validation = !details || fieldProblem(form.validation()) ? null : validationHint();
         boolean showsValidation = statusText.getString().isBlank() && validation != null;
         Component message = showsValidation ? validation : statusText;
-        if (message == null || message.getString().isEmpty()) return;
+        if (message == null || message.getString().isEmpty()) {
+            renderAccountLine(graphics);
+            return;
+        }
 
         int color = showsValidation ? STATUS_ERROR : statusColor();
         int textX = contentX;
@@ -819,6 +801,22 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         for (int i = 0; i < shown; i++) {
             graphics.text(font, lines.get(i), textX, statusY + i * LINE_H, color, false);
         }
+    }
+
+    /** Who the route will be published as, where nothing more pressing needs the status line. */
+    private void renderAccountLine(GuiGraphicsExtractor graphics) {
+        Component line = accountLine(publishState.identity(), MinecraftClientSession.INSTANCE.current());
+        graphics.text(font, font.plainSubstrByWidth(line.getString(), contentW), contentX, statusY,
+                TEXT_MUTED, false);
+    }
+
+    /** "Publishing as <name>" once this Minecraft account is verified, otherwise a hint that it will be. */
+    static Component accountLine(PublisherIdentity identity, MinecraftSession.Account account) {
+        String name = identity == null ? null
+                : identity.verifiedNameFor(account == null ? null : account.profileId());
+        return name == null
+                ? Component.translatable("waypointer.screen.route_publish.account.unverified")
+                : Component.translatable("waypointer.screen.route_publish.account.verified", name);
     }
 
     private static boolean fieldProblem(CatalogPublishFormModel.Validation validation) {
@@ -907,19 +905,6 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         return Component.translatable("waypointer.screen.route_publish.paint_omitted");
     }
 
-    private static String defaultPublisherName() {
-        try {
-            String name = Minecraft.getInstance().getUser().getName();
-            return name == null || name.isBlank()
-                    ? Component.translatable(
-                            "waypointer.screen.route_publish.default_publisher").getString()
-                    : name;
-        } catch (RuntimeException ignored) {
-            return Component.translatable(
-                    "waypointer.screen.route_publish.default_publisher").getString();
-        }
-    }
-
     @Override
     public Component getNarrationMessage() {
         Component outcome = statusText.getString().isBlank() ? validationHint() : statusText;
@@ -941,6 +926,15 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                 || cause instanceof ExecutionException)
                 && cause.getCause() != null) {
             cause = cause.getCause();
+        }
+        if (cause instanceof MinecraftLinkException link) {
+            return Component.translatable(switch (link.reason()) {
+                case ACCOUNT_REQUIRED -> "waypointer.screen.route_publish.error.account_required";
+                case SERVICES_UNAVAILABLE -> "waypointer.screen.route_publish.error.minecraft_unavailable";
+                case RATE_LIMITED -> "waypointer.screen.route_publish.error.rate_limited";
+                case WRONG_ACCOUNT -> "waypointer.screen.route_publish.error.wrong_account";
+                case FAILED -> "waypointer.screen.route_publish.error.account_link_failed";
+            });
         }
         if (cause instanceof CatalogApiException api) {
             String key = switch (api.code()) {
@@ -965,14 +959,13 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                         "waypointer.screen.route_publish.error.too_large";
                 case "invalid_route" ->
                         "waypointer.screen.route_publish.error.invalid_route";
-                case "invalid_publisher_name" ->
-                        "waypointer.screen.route_publish.error.publisher_name_invalid";
-                case "publisher_name_required" ->
-                        "waypointer.screen.route_publish.error.publisher_name_required";
-                case "publisher_name_taken" ->
-                        "waypointer.screen.route_publish.error.publisher_name_taken";
-                case "publisher_name_locked" ->
-                        "waypointer.screen.route_publish.error.publisher_name_locked";
+                case "minecraft_verification_failed" ->
+                        "waypointer.screen.route_publish.error.account_required";
+                case "minecraft_unavailable" ->
+                        "waypointer.screen.route_publish.error.minecraft_unavailable";
+                case "minecraft_link_expired", "minecraft_link_required", "invalid_publisher_name",
+                        "publisher_name_required", "publisher_name_taken", "publisher_name_locked" ->
+                        "waypointer.screen.route_publish.error.account_link_failed";
                 case "invalid_signature_headers", "invalid_publisher", "invalid_timestamp",
                         "expired_request", "invalid_nonce", "invalid_public_key",
                         "invalid_signature", "replayed_request" ->

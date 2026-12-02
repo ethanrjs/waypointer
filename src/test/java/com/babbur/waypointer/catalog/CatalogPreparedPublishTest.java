@@ -131,7 +131,7 @@ class CatalogPreparedPublishTest {
     private static CatalogPublishRequest request(String payload, String zoneId) {
         return new CatalogPublishRequest(
                 payload, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, zoneId, "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, zoneId);
     }
 
     private static WaypointGroup route() {

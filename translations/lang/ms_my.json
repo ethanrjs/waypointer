@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Kemas kini Waypointer untuk menggunakan laluan ini",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 aksara.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Pautan kongsi dan kiraan muat turun kekal.",
-  "waypointer.screen.publisher_name.field.tooltip": "Kekal. Peraturan nama Minecraft terpakai.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, atau Semua.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, atau Semua.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID bunyi Minecraft, seperti block.note_block.pling. Kosongkan untuk tiada bunyi.",

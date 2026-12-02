@@ -684,7 +684,6 @@
   "waypointer.screen.published_routes.confirm_update.message": "「%1$s」將成為第 %2$s 版。已安裝的玩家會收到更新提示。",
   "waypointer.screen.route_reupload.action.upload.tooltip": "分享連結和下載次數會保留。",
   "waypointer.screen.route_reupload.status.ready": "%1$s 和 %2$s 已準備好上傳。",
-  "waypointer.screen.publisher_name.field.tooltip": "永久有效。適用 Minecraft 名稱規則。",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32，或全部。",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32，或全部。",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft 音效 ID，例如 block.note_block.pling。留空則不播放。",

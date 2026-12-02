@@ -42,8 +42,8 @@ class RoutePublishScreenTest {
         assertFalse(RoutePublishScreen.canNavigateBack(
                 CatalogPublishSession.Phase.AWAITING_REVIEW));
         assertTrue(RoutePublishScreen.canNavigateBack(CatalogPublishSession.Phase.IDLE));
-        assertTrue(RoutePublishScreen.canNavigateBack(
-                CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME));
+        assertFalse(RoutePublishScreen.canNavigateBack(
+                CatalogPublishSession.Phase.VERIFYING_ACCOUNT));
         assertTrue(RoutePublishScreen.canNavigateBack(CatalogPublishSession.Phase.SUCCEEDED));
         assertTrue(RoutePublishScreen.canNavigateBack(CatalogPublishSession.Phase.FAILED));
     }

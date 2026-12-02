@@ -1,12 +1,12 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogFailures;
-import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
 import com.babbur.waypointer.catalog.CatalogProtocol;
 import com.babbur.waypointer.catalog.CatalogPublishLifecycle;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogPublishResult;
+import com.babbur.waypointer.catalog.MinecraftAccountLinker;
 import com.babbur.waypointer.catalog.PublishedSources;
 import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.PublisherIdentityStore;
@@ -17,9 +17,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.function.Consumer;
@@ -39,7 +37,6 @@ final class CatalogPublishSession {
     private CatalogPublishResult result;
     private String publishedPayload;
     private Throwable failure;
-    private boolean nameSaveFailed;
     private boolean publicationSaveFailed;
     private boolean copied;
     private boolean bodySent;
@@ -50,7 +47,9 @@ final class CatalogPublishSession {
             RouteCatalogClient client,
             PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry) {
-        this(group, client, identityStore, publicationRegistry, ForkJoinPool.commonPool());
+        this(group, client, identityStore, publicationRegistry,
+                MinecraftAccountLinker.production(client, identityStore, publicationRegistry),
+                ForkJoinPool.commonPool());
     }
 
     CatalogPublishSession(
@@ -58,13 +57,14 @@ final class CatalogPublishSession {
             RouteCatalogClient client,
             PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry,
+            MinecraftAccountLinker linker,
             Executor worker) {
         this(group, identityStore::loadOrCreate,
                 () -> Files.isRegularFile(identityStore.file()) ? identityStore.load() : null,
-                (request, identity, prepared, bodySent) ->
+                (request, identity, prepared, progress, bodySent) ->
                         CatalogPublishLifecycle.publishPreparedAndPersist(
-                                client, request, identity, prepared,
-                                identityStore, publicationRegistry, bodySent),
+                                client, linker, request, identity, prepared,
+                                publicationRegistry, progress, bodySent),
                 worker);
         Objects.requireNonNull(client, "client");
         Objects.requireNonNull(identityStore, "identityStore");
@@ -109,38 +109,17 @@ final class CatalogPublishSession {
     }
 
     void beginPublish() {
-        PublisherIdentity known;
         long token;
         synchronized (this) {
             if (!form.valid() || phase.busy()) return;
-            if (phase == Phase.NEEDS_PUBLISHER_NAME && identity != null) {
-                notifyListeners(snapshotLocked());
-                return;
-            }
             clearOutcomeLocked();
             phase = Phase.LOADING_IDENTITY;
             token = ++attempt;
-            known = identity != null && identity.publisherName() != null ? identity : null;
         }
         notifyListeners(snapshot());
-        if (known != null) {
-            startPublishing(token, known, null);
-            return;
-        }
         CompletableFuture.supplyAsync(identityLoader, worker)
                 .whenComplete((loaded, loadFailure) -> identityLoaded(
                         token, loaded, loadFailure));
-    }
-
-    void confirmPublisherName(String publisherName) {
-        PublisherIdentity pending;
-        long token;
-        synchronized (this) {
-            if (phase != Phase.NEEDS_PUBLISHER_NAME || identity == null) return;
-            pending = identity;
-            token = attempt;
-        }
-        startPublishing(token, pending.forNameClaim(), publisherName);
     }
 
     void markCopied() {
@@ -153,7 +132,6 @@ final class CatalogPublishSession {
 
     private void identityLoaded(
             long token, PublisherIdentity loaded, Throwable loadFailure) {
-        boolean publish;
         synchronized (this) {
             if (token != attempt || phase != Phase.LOADING_IDENTITY) return;
             if (loadFailure != null) {
@@ -163,15 +141,11 @@ final class CatalogPublishSession {
                 return;
             }
             identity = Objects.requireNonNull(loaded, "loaded identity");
-            publish = identity.publisherName() != null;
-            phase = publish ? Phase.PUBLISHING : Phase.NEEDS_PUBLISHER_NAME;
         }
-        notifyListeners(snapshot());
-        if (publish) startPublishing(token, loaded, null);
+        startPublishing(token, loaded);
     }
 
-    private void startPublishing(
-            long token, PublisherIdentity signer, String requestedName) {
+    private void startPublishing(long token, PublisherIdentity signer) {
         List<WaypointGroup> routes;
         String zoneId;
         String title;
@@ -190,21 +164,34 @@ final class CatalogPublishSession {
         }
         notifyListeners(snapshot());
 
-        String claimedName = requestedName != null
-                ? requestedName : signer.publisherName();
         CompletableFuture.supplyAsync(
                         () -> CatalogProtocol.prepareCatalogPayload(routes), worker)
                 .thenCompose(prepared -> {
                     CatalogPublishRequest request = new CatalogPublishRequest(
-                            prepared.payload(), title, description, visibility,
-                            zoneId, claimedName);
+                            prepared.payload(), title, description, visibility, zoneId);
                     return publisher.publish(request, signer, prepared,
-                                    () -> bodySent(token))
+                                    active -> verifying(token, active), () -> bodySent(token))
                             .thenApply(completion -> new Published(
                                     completion, prepared.payload()));
                 })
                 .whenComplete((published, publishFailure) -> finishPublish(
                         token, published, publishFailure));
+    }
+
+    /** The account check runs before the upload, and again if the catalog asks for a fresh one. */
+    private void verifying(long token, boolean active) {
+        synchronized (this) {
+            if (token != attempt || !phase.busy() || phase == Phase.LOADING_IDENTITY) return;
+            if (active) {
+                phase = Phase.VERIFYING_ACCOUNT;
+                bodySent = false;
+            } else if (phase == Phase.VERIFYING_ACCOUNT) {
+                phase = Phase.PUBLISHING;
+            } else {
+                return;
+            }
+        }
+        notifyListeners(snapshot());
     }
 
     private void bodySent(long token) {
@@ -219,16 +206,8 @@ final class CatalogPublishSession {
     private void finishPublish(
             long token, Published published, Throwable publishFailure) {
         synchronized (this) {
-            if (token != attempt
-                    || (phase != Phase.PUBLISHING && phase != Phase.AWAITING_REVIEW)) return;
+            if (token != attempt || !phase.busy() || phase == Phase.LOADING_IDENTITY) return;
             if (publishFailure != null) {
-                if (publisherNameNeedsEntry(publishFailure) && identity != null) {
-                    ++attempt;
-                    phase = Phase.NEEDS_PUBLISHER_NAME;
-                    failure = publishFailure;
-                    notifyListeners(snapshotLocked());
-                    return;
-                }
                 phase = Phase.FAILED;
                 failure = publishFailure;
                 CatalogFailures.record("publish", "new route", publishFailure);
@@ -243,24 +222,10 @@ final class CatalogPublishSession {
                 result = completion.result();
                 publishedPayload = published.payload();
                 identity = completion.identity();
-                nameSaveFailed = completion.nameSaveFailed();
                 publicationSaveFailed = completion.publicationSaveFailed();
             }
         }
         notifyListeners(snapshot());
-    }
-
-    static boolean publisherNameNeedsEntry(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException
-                || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause instanceof CatalogApiException api
-                && ("publisher_name_required".equals(api.code())
-                || "publisher_name_taken".equals(api.code())
-                || "invalid_publisher_name".equals(api.code()));
     }
 
     private void formEdited() {
@@ -288,7 +253,6 @@ final class CatalogPublishSession {
         result = null;
         publishedPayload = null;
         failure = null;
-        nameSaveFailed = false;
         publicationSaveFailed = false;
         copied = false;
         bodySent = false;
@@ -297,7 +261,7 @@ final class CatalogPublishSession {
     private Snapshot snapshotLocked() {
         return new Snapshot(
                 phase, identity, result, publishedPayload, failure,
-                nameSaveFailed, publicationSaveFailed, copied, bodySent, attempt);
+                publicationSaveFailed, copied, bodySent, attempt);
     }
 
     private void notifyListeners(Snapshot snapshot) {
@@ -307,7 +271,8 @@ final class CatalogPublishSession {
     enum Phase {
         IDLE,
         LOADING_IDENTITY,
-        NEEDS_PUBLISHER_NAME,
+        /** Proving the signed-in Minecraft account to the catalog before the upload. */
+        VERIFYING_ACCOUNT,
         PUBLISHING,
         /** The request body has left the client; the catalog reviews it before answering. */
         AWAITING_REVIEW,
@@ -315,7 +280,8 @@ final class CatalogPublishSession {
         FAILED;
 
         boolean busy() {
-            return this == LOADING_IDENTITY || this == PUBLISHING || this == AWAITING_REVIEW;
+            return this == LOADING_IDENTITY || this == VERIFYING_ACCOUNT
+                    || this == PUBLISHING || this == AWAITING_REVIEW;
         }
     }
 
@@ -325,7 +291,6 @@ final class CatalogPublishSession {
             CatalogPublishResult result,
             String publishedPayload,
             Throwable failure,
-            boolean nameSaveFailed,
             boolean publicationSaveFailed,
             boolean copied,
             boolean bodySent,
@@ -342,6 +307,7 @@ final class CatalogPublishSession {
                 CatalogPublishRequest request,
                 PublisherIdentity identity,
                 CatalogProtocol.PreparedCatalogPayload prepared,
+                MinecraftAccountLinker.Progress progress,
                 Runnable bodySent);
     }
 }

@@ -120,6 +120,8 @@ final class PublishStepperView {
     static Component label(PublishStepper.Label label) {
         return switch (label) {
             case NONE -> null;
+            case VERIFYING -> Component.translatable(
+                    "waypointer.screen.route_publish.step.verifying");
             case PUBLISHING -> Component.translatable(
                     "waypointer.screen.route_publish.step.publishing");
             case WAITING_FOR_REVIEW -> Component.translatable(
@@ -134,6 +136,8 @@ final class PublishStepperView {
                     "waypointer.screen.route_publish.step.no_response");
             case UNCONFIRMED -> Component.translatable(
                     "waypointer.screen.route_publish.step.unconfirmed");
+            case UNVERIFIED -> Component.translatable(
+                    "waypointer.screen.route_publish.step.unverified");
             case FAILED -> Component.translatable(
                     "waypointer.screen.route_publish.step.failed");
         };

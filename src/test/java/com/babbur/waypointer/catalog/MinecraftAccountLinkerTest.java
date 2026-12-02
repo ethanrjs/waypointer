@@ -1,0 +1,328 @@
+package com.babbur.waypointer.catalog;
+
+import com.mojang.authlib.exceptions.AuthenticationException;
+import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
+import com.mojang.authlib.exceptions.InvalidCredentialsException;
+import com.mojang.authlib.exceptions.MinecraftClientException;
+import com.mojang.authlib.exceptions.UserBannedException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.ACCOUNT;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.NAME;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.NOW;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.OTHER_PROFILE;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.PROFILE;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.SERVER_ID;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class MinecraftAccountLinkerTest {
+    @TempDir
+    Path temporaryDirectory;
+
+    private final TestMinecraftLinks.FakeApi api = new TestMinecraftLinks.FakeApi();
+    private final TestMinecraftLinks.FakeSession session = new TestMinecraftLinks.FakeSession();
+
+    @Test
+    void aFirstWriteProvesTheAccountThenSignsWithTheDeviceKey() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        List<Boolean> progress = new ArrayList<>();
+        List<PublisherIdentity> signers = new ArrayList<>();
+
+        String result = linker.write(device, progress::add, signer -> {
+            signers.add(signer);
+            return CompletableFuture.completedFuture("sent");
+        }).join();
+
+        assertEquals("sent", result);
+        assertEquals(List.of(true, false), progress);
+        assertEquals(List.of(SERVER_ID), session.joined, "Mojang gets the catalog's server ID");
+        assertEquals(List.of(NAME), api.usernames);
+        assertEquals(List.of(device.publisherId()), api.signers, "the link request is signed by the device");
+        PublisherIdentity signer = signers.getFirst();
+        assertEquals(device.publisherId(), signer.publisherId());
+        assertEquals(ACCOUNT, signer.accountPublisherId());
+        assertEquals(NAME, signer.expectedAuthorName());
+        assertSame(signer, linker.latest(device));
+
+        // A valid link for the same account is reused.
+        linker.write(signer, progress::add, ignored -> CompletableFuture.completedFuture("again")).join();
+        assertEquals(1, api.calls());
+        assertEquals(2, progress.size());
+    }
+
+    @Test
+    void aNewAccountARenameOrAnExpiringLinkProvesTheAccountAgain() {
+        PublisherIdentity linked = TestMinecraftLinks.linkedIdentity(ACCOUNT);
+        MinecraftSession.Account same = new MinecraftSession.Account(PROFILE, NAME);
+        assertFalse(MinecraftAccountLinker.needsLink(linked, same, NOW));
+        assertTrue(MinecraftAccountLinker.needsLink(PublisherIdentity.generate(Instant.EPOCH), same, NOW));
+        assertTrue(MinecraftAccountLinker.needsLink(linked,
+                new MinecraftSession.Account(OTHER_PROFILE, NAME), NOW), "another Minecraft account");
+        assertTrue(MinecraftAccountLinker.needsLink(linked,
+                new MinecraftSession.Account(PROFILE, "Renamed_1"), NOW), "a Minecraft rename");
+        assertTrue(MinecraftAccountLinker.needsLink(linked, same, NOW.plus(Duration.ofDays(6)).plusSeconds(1)),
+                "a link that runs out within a day");
+        assertFalse(MinecraftAccountLinker.needsLink(linked, same, NOW.plus(Duration.ofDays(5))));
+        assertFalse(MinecraftAccountLinker.needsLink(linked, null, NOW), "no session: only the expiry counts");
+
+        session.account = new MinecraftSession.Account(PROFILE, "Renamed_1");
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        PublisherIdentity relinked = linker.write(linked, null,
+                CompletableFuture::completedFuture).join();
+        assertEquals(List.of("Renamed_1"), api.usernames);
+        assertEquals("Renamed_1", relinked.minecraftLink().minecraftName());
+        assertTrue(linker.needsLink(null));
+    }
+
+    @Test
+    void anExpiredOrMissingLinkAnswerRelinksAndRepeatsTheWriteOnce() {
+        PublisherIdentity linked = TestMinecraftLinks.linkedIdentity(ACCOUNT);
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        List<Boolean> progress = new ArrayList<>();
+        AtomicInteger attempts = new AtomicInteger();
+
+        String result = linker.write(linked, progress::add, signer -> attempts.incrementAndGet() == 1
+                ? CompletableFuture.failedFuture(new CompletionException(
+                        CatalogApiExceptions.withCode(401, "minecraft_link_expired", "expired")))
+                : CompletableFuture.completedFuture("retried")).join();
+
+        assertEquals("retried", result);
+        assertEquals(2, attempts.get());
+        assertEquals(1, api.calls());
+        assertEquals(List.of(true, false), progress);
+
+        attempts.set(0);
+        CompletionException twice = assertThrows(CompletionException.class, () -> linker.write(linked, null,
+                signer -> {
+                    attempts.incrementAndGet();
+                    return CompletableFuture.failedFuture(
+                            CatalogApiExceptions.withCode(403, "minecraft_link_required", "required"));
+                }).join());
+        assertEquals(2, attempts.get(), "the write is repeated only once");
+        assertEquals("minecraft_link_required", ((CatalogApiException) twice.getCause()).code());
+
+        for (String code : List.of("publisher_name_required", "publisher_name_taken", "invalid_publisher_name")) {
+            assertTrue(MinecraftAccountLinker.relinkRequested(new CompletionException(
+                    CatalogApiExceptions.withCode(409, code, "name"))), code);
+        }
+        assertFalse(MinecraftAccountLinker.relinkRequested(
+                CatalogApiExceptions.withCode(429, "rate_limited", "slow")));
+        assertFalse(MinecraftAccountLinker.relinkRequested(new IllegalStateException("x")));
+    }
+
+    @Test
+    void otherFailuresAndThrownWritesAreNotRetried() {
+        PublisherIdentity linked = TestMinecraftLinks.linkedIdentity(ACCOUNT);
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        AtomicInteger attempts = new AtomicInteger();
+        CompletionException failure = assertThrows(CompletionException.class, () -> linker.write(linked, null,
+                signer -> {
+                    attempts.incrementAndGet();
+                    throw new IllegalArgumentException("bad route");
+                }).join());
+        assertInstanceOf(IllegalArgumentException.class, failure.getCause());
+        assertEquals(1, attempts.get());
+        assertEquals(0, api.calls());
+    }
+
+    @Test
+    void noSignedInAccountStopsTheWriteBeforeAnyRequest() {
+        session.account = null;
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        AtomicInteger writes = new AtomicInteger();
+
+        MinecraftLinkException failure = linkFailure(linker.write(PublisherIdentity.generate(Instant.EPOCH),
+                null, signer -> {
+                    writes.incrementAndGet();
+                    return CompletableFuture.completedFuture(null);
+                }));
+
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, failure.reason());
+        assertEquals(0, writes.get());
+        assertEquals(0, api.signers.size());
+        assertNull(linker.currentAccount());
+    }
+
+    @Test
+    void mojangRefusingOrBeingDownBecomesAClearOutcome() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        session.joinFailure = MinecraftClientSession.translate(new InvalidCredentialsException("offline"));
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, linkFailure(
+                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
+        session.joinFailure = MinecraftClientSession.translate(new AuthenticationUnavailableException("down"));
+        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, linkFailure(
+                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
+        assertEquals(0, api.calls(), "nothing is linked without a Mojang join");
+    }
+
+    @Test
+    void authlibFailuresMapToWhatThePlayerCanDo() {
+        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE,
+                MinecraftClientSession.translate(new AuthenticationUnavailableException("down")).reason());
+        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE,
+                MinecraftClientSession.translate(new MinecraftClientException(
+                        MinecraftClientException.ErrorType.SERVICE_UNAVAILABLE, "down") { }).reason());
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED,
+                MinecraftClientSession.translate(new InvalidCredentialsException("bad")).reason());
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED,
+                MinecraftClientSession.translate(new UserBannedException()).reason());
+        MinecraftLinkException generic = MinecraftClientSession.translate(new AuthenticationException("secret detail"));
+        assertEquals(MinecraftLinkException.Reason.FAILED, generic.reason());
+        assertFalse(generic.getMessage().contains("secret detail"), "authlib's message never leaves the adapter");
+        assertNull(generic.getCause());
+    }
+
+    @Test
+    void catalogLinkErrorsMapToReasons() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        record Case(int status, String code, MinecraftLinkException.Reason reason) { }
+        for (Case c : List.of(
+                new Case(403, "minecraft_verification_failed", MinecraftLinkException.Reason.ACCOUNT_REQUIRED),
+                new Case(503, "minecraft_unavailable", MinecraftLinkException.Reason.SERVICES_UNAVAILABLE),
+                new Case(503, "unknown", MinecraftLinkException.Reason.SERVICES_UNAVAILABLE),
+                new Case(429, "rate_limited", MinecraftLinkException.Reason.RATE_LIMITED),
+                new Case(400, "invalid_challenge", MinecraftLinkException.Reason.FAILED),
+                new Case(400, "invalid_request", MinecraftLinkException.Reason.FAILED))) {
+            TestMinecraftLinks.FakeApi failing = new TestMinecraftLinks.FakeApi();
+            failing.links.add(CompletableFuture.failedFuture(
+                    CatalogApiExceptions.withCode(c.status(), c.code(), "no")));
+            MinecraftLinkException failure = linkFailure(
+                    TestMinecraftLinks.linker(failing, session, null).link(device, null));
+            assertEquals(c.reason(), failure.reason(), c.code());
+            assertEquals(c.code(), ((CatalogApiException) failure.getCause()).code());
+        }
+        int joinedBefore = session.joined.size();
+        TestMinecraftLinks.FakeApi noChallenge = new TestMinecraftLinks.FakeApi();
+        noChallenge.challenges.add(CompletableFuture.failedFuture(new TimeoutException()));
+        assertEquals(MinecraftLinkException.Reason.FAILED, linkFailure(
+                TestMinecraftLinks.linker(noChallenge, session, null).link(device, null)).reason());
+        assertEquals(joinedBefore, session.joined.size(), "no challenge, no Mojang join");
+    }
+
+    @Test
+    void aLinkForADifferentMinecraftAccountIsRejected() {
+        api.profile = OTHER_PROFILE;
+        MinecraftLinkException failure = linkFailure(TestMinecraftLinks.linker(api, session, null)
+                .link(PublisherIdentity.generate(Instant.EPOCH), null));
+        assertEquals(MinecraftLinkException.Reason.FAILED, failure.reason());
+    }
+
+    @Test
+    void aLinkIsSavedForEveryProfileAndPreLinkRecordsMoveToTheAccount() {
+        Path shared = temporaryDirectory.resolve("computer/identity.json");
+        PublisherIdentityStore store = PublisherIdentityStore.forProfile(
+                temporaryDirectory.resolve("profile/identity.json"), shared);
+        PublisherIdentity device = store.loadOrCreate();
+        CatalogPublicationRegistry registry = CatalogPublicationRegistry.nextToIdentity(store);
+        registry.recordSuccessfulPublish(receipt(device, device.publisherId(), "OldName"),
+                "https://waypointermod.com/api/", NOW);
+        MinecraftAccountLinker linker = new MinecraftAccountLinker(api, session, store::saveMinecraftLink,
+                registry, Runnable::run, TestMinecraftLinks.clock());
+
+        PublisherIdentity linked = linker.link(device, null).join();
+
+        assertEquals(ACCOUNT, store.load().accountPublisherId());
+        assertEquals(ACCOUNT, new PublisherIdentityStore(shared).load().accountPublisherId());
+        assertEquals(ACCOUNT, linked.minecraftLink().deviceRoutesOwner());
+        CatalogPublication moved = registry.list().getFirst();
+        assertEquals(ACCOUNT, moved.publisherId());
+        assertEquals(NAME, moved.publisherName());
+        assertEquals(1, api.listCalls, "linking refreshes the account's routes");
+
+        // A later link to another account keeps the device's old routes with the first one.
+        api.account = TestMinecraftLinks.OTHER_ACCOUNT;
+        session.account = new MinecraftSession.Account(OTHER_PROFILE, "Someone_2");
+        api.profile = OTHER_PROFILE;
+        api.publisherName = "Someone_2";
+        PublisherIdentity switched = linker.link(store.load(), null).join();
+        assertEquals(TestMinecraftLinks.OTHER_ACCOUNT, switched.accountPublisherId());
+        assertEquals(ACCOUNT, switched.minecraftLink().deviceRoutesOwner());
+        assertEquals(ACCOUNT, registry.list().getFirst().publisherId());
+        assertEquals(NAME, registry.list().getFirst().publisherName());
+        assertFalse(switched.owns(ACCOUNT));
+        assertFalse(switched.owns(device.publisherId()), "the device's old routes belong to the first account");
+        assertTrue(switched.owns(TestMinecraftLinks.OTHER_ACCOUNT));
+        assertNull(switched.ownerIdFor(PROFILE), "the first account's records stay hidden");
+        assertEquals(TestMinecraftLinks.OTHER_ACCOUNT, switched.ownerIdFor(OTHER_PROFILE));
+        assertNull(switched.verifiedNameFor(PROFILE));
+        assertEquals("Someone_2", switched.verifiedNameFor(OTHER_PROFILE));
+    }
+
+    @Test
+    void aLinkThatCannotBeSavedIsStillUsedForThisSession() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        MinecraftAccountLinker linker = new MinecraftAccountLinker(api, session, (identity, link) -> {
+            throw new CatalogStorageException("disk full");
+        }, null, Runnable::run, TestMinecraftLinks.clock());
+        assertEquals(ACCOUNT, linker.link(device, null).join().accountPublisherId());
+        assertEquals(0, linker.syncAccountRoutes(device, null).join(), "no registry, nothing to sync");
+    }
+
+    @Test
+    void syncFoldsTheAccountsRoutesIntoTheRecordsAndRelinksWhenAsked() {
+        PublisherIdentity linked = TestMinecraftLinks.linkedIdentity(ACCOUNT);
+        CatalogPublicationRegistry registry = new CatalogPublicationRegistry(
+                temporaryDirectory.resolve("sync/publications.json"));
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, registry);
+        api.lists.add(CompletableFuture.failedFuture(
+                CatalogApiExceptions.withCode(401, "minecraft_link_expired", "expired")));
+        api.lists.add(CompletableFuture.completedFuture(List.of(
+                AccountRouteReconcilerTest.route("Zbcdefghijklmnopqrstuv", ACCOUNT, NAME))));
+        api.lists.add(CompletableFuture.completedFuture(List.of(
+                AccountRouteReconcilerTest.route("Zbcdefghijklmnopqrstuv", ACCOUNT, NAME))));
+
+        int changed = linker.syncAccountRoutes(linked, null).join();
+
+        assertTrue(changed >= 0);
+        assertEquals(1, api.calls(), "the expired link was renewed once");
+        CatalogPublication remote = registry.listForPublisher(ACCOUNT).getFirst();
+        assertTrue(remote.fromAnotherDevice());
+        assertEquals("Zbcdefghijklmnopqrstuv", remote.routeId());
+
+        api.lists.add(CompletableFuture.failedFuture(new TimeoutException()));
+        assertThrows(CompletionException.class, () -> linker.syncAccountRoutes(
+                linker.latest(linked), null).join());
+        assertEquals(1, registry.list().size(), "a failed refresh keeps the local records");
+    }
+
+    private static CatalogPublishReceipt receipt(PublisherIdentity identity, String publisherId, String name) {
+        CatalogPublishRequest request = new CatalogPublishRequest(
+                com.babbur.waypointer.codec.WaypointCodec.encodeCatalog(List.of(route())),
+                "Route", "A useful route description.", CatalogPublishRequest.Visibility.UNLISTED, "hub");
+        CatalogPublishResult result = new CatalogPublishResult(new CatalogRouteSummary(
+                "Abcdefghijklmnopqrstuv", "Route", "A useful route description.", name, publisherId, true,
+                "unlisted", "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/Abcdefghijklmnopqrstuv"), "");
+        PublisherIdentity named = identity.withPublisherName(name);
+        return CatalogProtocol.validatePublishResponse(result, request, named,
+                CatalogProtocol.validatePublishRequest(request, named));
+    }
+
+    private static com.babbur.waypointer.core.WaypointGroup route() {
+        var group = com.babbur.waypointer.core.WaypointGroup.create("Route", "hub");
+        group.add(new com.babbur.waypointer.core.Waypoint(1, 64, 2, "Start", 0x44AA66, 0, 0.0));
+        return group;
+    }
+
+    private static MinecraftLinkException linkFailure(CompletableFuture<?> future) {
+        CompletionException failure = assertThrows(CompletionException.class, future::join);
+        return assertInstanceOf(MinecraftLinkException.class, failure.getCause());
+    }
+}

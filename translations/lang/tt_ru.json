@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Бу маршрутны куллану өчен Waypointer'ны яңартыгыз",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 символ.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Уртаклашу сылтамасы һәм йөкләүләр саны саклана.",
-  "waypointer.screen.publisher_name.field.tooltip": "Даими. Minecraft исем кагыйдәләре гамәлдә.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 яки Барысы.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 яки Барысы.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft тавыш ID, мәсәлән block.note_block.pling. Буш булса, тавыш юк.",

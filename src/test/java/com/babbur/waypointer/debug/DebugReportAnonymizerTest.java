@@ -31,6 +31,23 @@ class DebugReportAnonymizerTest {
     }
 
     @Test
+    void minecraftLinkRowsAnonymizeTheAccountButKeepTheLinkState() {
+        String report = DebugReportAnonymizer.anonymize(List.of(section("Publishing Identity",
+                "  Active Minecraft link: Linked",
+                "  Active account publisher ID: wp_account789",
+                "  Active account publisher name: LinkedAuthor",
+                "  Active linked Minecraft account: LinkedPlayer",
+                "  Active linked Minecraft UUID: 0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+                "  Active link expires: 2026-12-08T12:00:00Z")), List.of());
+        for (String identifier : List.of("wp_account789", "LinkedAuthor", "LinkedPlayer",
+                "0f1e2d3c4b5a69788796a5b4c3d2e1f0")) {
+            assertFalse(report.contains(identifier), identifier);
+        }
+        assertTrue(report.contains("Active Minecraft link: Linked"));
+        assertTrue(report.contains("2026-12-08T12:00:00Z"));
+    }
+
+    @Test
     void newFeatureDiagnosticsRetainTechnicalEvidenceWhileScrubbingCredentials() {
         String report = DebugReportAnonymizer.anonymize(List.of(
                 section("Wishing Compass Diagnostics", "  Navigation: origin=JUNGLE, suspended=true",

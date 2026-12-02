@@ -138,7 +138,9 @@ final class CatalogUpdateProgressScreen extends Screen {
             case EDIT_DETAILS -> Component.translatable("waypointer.screen.route_publish.action.edit_details");
             case CHANGE_VISIBILITY -> Component.translatable(
                     "waypointer.screen.route_publish.action.change_visibility");
-            default -> Component.translatable(stepper.shownStage() == PublishStepper.Stage.REVIEWING
+            default -> Component.translatable(state.phase() == CatalogPublishSession.Phase.VERIFYING_ACCOUNT
+                    ? "waypointer.screen.route_publish.action.verifying"
+                    : stepper.shownStage() == PublishStepper.Stage.REVIEWING
                     ? "waypointer.screen.route_publish.action.waiting_for_review"
                     : "waypointer.screen.route_reupload.action.uploading");
         }, ACCENT));

@@ -630,7 +630,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 χαρακτήρες.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Ο σύνδεσμος κοινοποίησης και ο αριθμός λήψεων παραμένουν.",
   "waypointer.screen.route_reupload.status.ready": "%1$s και %2$s έτοιμα για ανέβασμα.",
-  "waypointer.screen.publisher_name.field.tooltip": "Μόνιμο. Ισχύουν οι κανόνες ονομάτων του Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ή Όλα.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ή Όλα.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Ένα ID ήχου του Minecraft, π.χ. block.note_block.pling. Κενό για κανέναν.",

@@ -2,6 +2,7 @@ package com.babbur.waypointer.screen;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
+import com.babbur.waypointer.catalog.MinecraftLink;
 import com.babbur.waypointer.catalog.PublisherIdentityStore;
 import com.babbur.waypointer.crystal.SkyblockerAuthentication;
 import com.babbur.waypointer.crystal.SkyblockerStructureController;
@@ -66,6 +67,7 @@ import net.fabricmc.loader.api.ModContainer;
 import net.minecraft.world.entity.player.Player;
 
 import java.lang.management.ManagementFactory;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -639,6 +641,18 @@ public final class DebugInspectScreen extends Screen {
                 valid ? SUCCESS_TONE : identity.status().equals("unreadable or invalid") ? ERROR_TONE : WARN_TONE));
         rows.add(new Row.KV(label + " publisher ID", shortPublisherId(identity.publisherId())));
         rows.add(new Row.KV(label + " publisher name", identity.publisherName() == null ? "(none)" : oneLine(identity.publisherName())));
+        if (!valid) return;
+        MinecraftLink link = identity.minecraftLink();
+        boolean expired = link != null && link.expiresWithin(Instant.now(), Duration.ZERO);
+        rows.add(new Row.KVStatus(label + " Minecraft link", link == null ? "Not linked"
+                : expired ? "Expired" : link.verified() ? "Linked" : "Linked (unverified)",
+                link == null || expired ? WARN_TONE : SUCCESS_TONE));
+        if (link == null) return;
+        rows.add(new Row.KV(label + " account publisher ID", shortPublisherId(link.accountPublisherId())));
+        rows.add(new Row.KV(label + " account publisher name", oneLine(link.publisherName())));
+        rows.add(new Row.KV(label + " linked Minecraft account", oneLine(link.minecraftName())));
+        rows.add(new Row.KV(label + " linked Minecraft UUID", link.minecraftUuid()));
+        rows.add(new Row.KV(label + " link expires", link.expiresAt().toString()));
     }
 
     static String shortPublisherId(String id) {

@@ -50,23 +50,16 @@ class RoutePublishUiStateTest {
     }
 
     @Test
-    void primaryActionAndPromptDeduplicationFollowTheSessionAttempt() {
+    void primaryActionFollowsTheSessionPhase() {
         assertEquals(RoutePublishUiState.PrimaryAction.NONE,
                 RoutePublishUiState.primaryAction(CatalogPublishSession.Phase.PUBLISHING));
-        assertEquals(RoutePublishUiState.PrimaryAction.REQUEST_PUBLISHER_NAME,
-                RoutePublishUiState.primaryAction(
-                        CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME));
+        assertEquals(RoutePublishUiState.PrimaryAction.NONE,
+                RoutePublishUiState.primaryAction(CatalogPublishSession.Phase.VERIFYING_ACCOUNT));
+        assertEquals(RoutePublishUiState.PrimaryAction.NONE, RoutePublishUiState.primaryAction(null));
         assertEquals(RoutePublishUiState.PrimaryAction.BEGIN_PUBLISH,
                 RoutePublishUiState.primaryAction(CatalogPublishSession.Phase.SUCCEEDED));
-
-        CatalogPublishSession.Snapshot attemptFour = snapshot(
-                CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME, null, null, 4);
-        assertTrue(RoutePublishUiState.shouldPromptPublisherName(-1, attemptFour));
-        assertFalse(RoutePublishUiState.shouldPromptPublisherName(4, attemptFour));
-        assertTrue(RoutePublishUiState.shouldPromptPublisherName(4, snapshot(
-                CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME, null, null, 5)));
-        assertFalse(RoutePublishUiState.shouldPromptPublisherName(4, snapshot(
-                CatalogPublishSession.Phase.PUBLISHING, null, null, 5)));
+        assertEquals(RoutePublishUiState.PrimaryAction.BEGIN_PUBLISH,
+                RoutePublishUiState.primaryAction(CatalogPublishSession.Phase.FAILED));
     }
 
     @Test
@@ -90,7 +83,7 @@ class RoutePublishUiStateTest {
             long attempt) {
         return new CatalogPublishSession.Snapshot(
                 phase, null, result, payload, null,
-                false, false, false, false, attempt);
+                false, false, false, attempt);
     }
 
     private static CatalogPublishResult result() {

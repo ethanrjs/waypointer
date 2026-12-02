@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Aktualisier Waypointer, um die Rude zu nutzn",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 Zeischn.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Dor Deil-Link un de Download-Zahl bleibn.",
-  "waypointer.screen.publisher_name.field.tooltip": "Fier immor. Minecraft-Namensregln geldn.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, odor Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, odor Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Ne Minecraft-Sound-ID, wie block.note_block.pling. Leer fier gar nischd.",

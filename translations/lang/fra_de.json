@@ -626,7 +626,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 Zeicha.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Da Deil-Link und die Downloadzahl bleibm.",
   "waypointer.screen.route_reupload.status.ready": "%1$s und %2$s bereid zum Hochladn.",
-  "waypointer.screen.publisher_name.field.tooltip": "Dauerhafd. Es geldn die Minecraft-Noamsregln.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 oda Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 oda Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "A Minecraft-Sound-ID, wie block.note_block.pling. Leer füa kann.",

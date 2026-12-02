@@ -7,57 +7,35 @@ public final class CatalogPublishLifecycle {
     private CatalogPublishLifecycle() {
     }
 
+    /**
+     * Publishes once the Minecraft account is proven (see {@link MinecraftAccountLinker#write}),
+     * then records the route locally. {@code progress} and {@code bodySent} may be null; see
+     * {@link RouteCatalogClient} for when {@code bodySent} runs.
+     */
     public static CompletableFuture<Completion> publishPreparedAndPersist(
             RouteCatalogClient client,
+            MinecraftAccountLinker linker,
             CatalogPublishRequest request,
             PublisherIdentity identity,
             CatalogProtocol.PreparedCatalogPayload prepared,
-            PublisherIdentityStore identityStore,
-            CatalogPublicationRegistry publicationRegistry) {
-        return publishPreparedAndPersist(client, request, identity, prepared,
-                identityStore, publicationRegistry, null);
-    }
-
-    /** {@code bodySent} may be null; see {@link RouteCatalogClient} for when it runs. */
-    public static CompletableFuture<Completion> publishPreparedAndPersist(
-            RouteCatalogClient client,
-            CatalogPublishRequest request,
-            PublisherIdentity identity,
-            CatalogProtocol.PreparedCatalogPayload prepared,
-            PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry,
+            MinecraftAccountLinker.Progress progress,
             Runnable bodySent) {
-        if (client == null || request == null || identity == null || prepared == null
-                || identityStore == null || publicationRegistry == null) {
+        if (client == null || linker == null || request == null || identity == null
+                || prepared == null || publicationRegistry == null) {
             throw new IllegalArgumentException("Publish lifecycle dependencies are required");
         }
-        return client.publishPreparedRoute(request, identity, prepared, bodySent)
+        return linker.write(identity, progress,
+                        signer -> client.publishPreparedRoute(request, signer, prepared, bodySent))
                 .thenApply(receipt -> persist(
-                        receipt, identityStore, publicationRegistry,
-                        client.apiRoot(), Instant.now()));
+                        receipt, publicationRegistry, client.apiRoot(), Instant.now()));
     }
 
     static Completion persist(
             CatalogPublishReceipt receipt,
-            PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry,
             String apiRoot,
             Instant recordedAt) {
-        CatalogPublishResult published = receipt.result();
-        CatalogPublishRequest request = receipt.request();
-        PublisherIdentity identity = receipt.identity();
-        PublisherIdentity durableIdentity = identity;
-        boolean nameSaveFailed = false;
-        if (identity.publisherName() == null) {
-            String publisherName = PublisherNamePolicy.requireValid(request.publisherName());
-            durableIdentity = identity.withPublisherName(publisherName);
-            try {
-                durableIdentity = identityStore.saveConfirmedPublisherName(receipt);
-            } catch (CatalogStorageException failure) {
-                nameSaveFailed = true;
-            }
-        }
-
         boolean publicationSaveFailed = false;
         CatalogPublication publication = null;
         try {
@@ -67,15 +45,13 @@ public final class CatalogPublishLifecycle {
             publicationSaveFailed = true;
         }
         return new Completion(
-                published, durableIdentity, publication,
-                nameSaveFailed, publicationSaveFailed);
+                receipt.result(), receipt.identity(), publication, publicationSaveFailed);
     }
 
     public record Completion(
             CatalogPublishResult result,
             PublisherIdentity identity,
             CatalogPublication publication,
-            boolean nameSaveFailed,
             boolean publicationSaveFailed) {
     }
 }

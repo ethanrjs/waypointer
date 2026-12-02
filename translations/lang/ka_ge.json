@@ -247,7 +247,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "ამ მარშრუტის გამოსაყენებლად განაახლეთ Waypointer",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 სიმბოლო.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "გაზიარების ბმული და ჩამოტვირთვების რაოდენობა რჩება.",
-  "waypointer.screen.publisher_name.field.tooltip": "მუდმივია. მოქმედებს Minecraft-ის სახელის წესები.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ან ყველა.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ან ყველა.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft-ის ხმის ID, მაგ. block.note_block.pling. ცარიელი — ხმის გარეშე.",

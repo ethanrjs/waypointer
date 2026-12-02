@@ -140,7 +140,7 @@ public final class CatalogProtocol {
             throw new IllegalArgumentException(
                     "Publish request zone does not match its route payload");
         }
-        String expectedName = expectedPublisherName(request, identity);
+        String expectedName = identity.expectedAuthorName();
         return new PublishExpectation(
                 manifest, expectedName, request.title(), request.description().strip(),
                 request.visibility(), manifest.zoneId());
@@ -155,8 +155,11 @@ public final class CatalogProtocol {
             throw invalidPublishResponse("The catalog returned no published route.");
         }
         CatalogRouteSummary route = result.route();
-        if (!identity.publisherId().equals(route.publisherId())
-                || !expected.publisherName().equals(route.authorName())) {
+        // Routes are filed under the linked Minecraft account, not the signing device.
+        boolean expectedAuthor = expected.publisherName() == null
+                ? PublisherNamePolicy.valid(route.authorName())
+                : expected.publisherName().equals(route.authorName());
+        if (!identity.accountPublisherId().equals(route.publisherId()) || !expectedAuthor) {
             throw invalidPublishResponse(
                     "The catalog returned a route for a different publisher.");
         }
@@ -187,7 +190,7 @@ public final class CatalogProtocol {
         requireInstant(route.createdAt(), "creation time");
         requireInstant(route.updatedAt(), "update time");
         return new CatalogPublishReceipt(
-                result, request, identity, expected.publisherName(),
+                result, request, identity, route.authorName(),
                 manifest.payloadSha256(), manifest.groupCount(), manifest.waypointCount(),
                 manifest.zoneId(), manifest.codecVersion());
     }
@@ -257,19 +260,6 @@ public final class CatalogProtocol {
         if (payload == null || payload.isEmpty() || payload.length() > MAX_PAYLOAD_CHARS) {
             throw new IllegalArgumentException("Catalog route code has an invalid size");
         }
-    }
-
-    private static String expectedPublisherName(
-            CatalogPublishRequest request, PublisherIdentity identity) {
-        if (identity.publisherName() == null) {
-            return PublisherNamePolicy.requireValid(request.publisherName());
-        }
-        if (request.publisherName() != null
-                && !identity.publisherName().equals(request.publisherName())) {
-            throw new IllegalArgumentException(
-                    "The publish request conflicts with the permanent publisher name");
-        }
-        return identity.publisherName();
     }
 
     private static void requireInstant(String value, String name) {

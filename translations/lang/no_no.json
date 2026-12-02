@@ -379,7 +379,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Oppdater Waypointer for å bruke denne ruten",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 tegn.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Delingslenken og antall nedlastinger beholdes.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. Minecrafts navneregler gjelder.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, eller Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, eller Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "En Minecraft-lyd-ID, som block.note_block.pling. Tom for ingen.",

@@ -127,7 +127,7 @@ class CatalogPublicationRegistryTest {
     }
 
     @Test
-    void lifecyclePersistsBeforeItReportsSuccessToTheScreen() {
+    void lifecycleLinksTheAccountThenPersistsBeforeItReportsSuccessToTheScreen() {
         Path identityFile = temporaryDirectory.resolve("publisher/identity.json");
         PublisherIdentityStore identityStore = new PublisherIdentityStore(identityFile);
         PublisherIdentity identity = identityStore.loadOrCreate();
@@ -137,73 +137,56 @@ class CatalogPublicationRegistryTest {
                 CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
         CatalogPublishRequest request = new CatalogPublishRequest(
                 prepared.payload(), "Route", "A useful route description.",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester_1");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
         CompletableFuture<RouteCatalogClient.Response> network = new CompletableFuture<>();
+        RecordingAsyncTransport transport = new RecordingAsyncTransport(network);
         RouteCatalogClient client = new RouteCatalogClient(
-                URI.create(API_ROOT), (ignored, maximum) -> network,
+                URI.create(API_ROOT), transport,
                 "Waypointer/Test", CatalogRequestSigner.PRODUCTION_AUDIENCE);
+        TestMinecraftLinks.FakeApi api = new TestMinecraftLinks.FakeApi();
+        MinecraftAccountLinker linker = new MinecraftAccountLinker(api, new TestMinecraftLinks.FakeSession(),
+                identityStore::saveMinecraftLink, registry, Runnable::run, TestMinecraftLinks.clock());
+        List<Boolean> verifying = new java.util.ArrayList<>();
 
         CompletableFuture<CatalogPublishLifecycle.Completion> completion =
                 CatalogPublishLifecycle.publishPreparedAndPersist(
-                        client, request, identity, prepared, identityStore, registry);
+                        client, linker, request, identity, prepared, registry, verifying::add, null);
+        assertEquals(List.of(true, false), verifying, "the account is verified before the upload");
+        assertEquals(identity.publisherId(), transport.request.headers()
+                .firstValue("X-Waypointer-Publisher").orElseThrow(), "the device key still signs");
         network.complete(new RouteCatalogClient.Response(
-                201, "application/json", responseJson(identity, "Tester_1")
+                201, "application/json", responseJson(TestMinecraftLinks.ACCOUNT, "Tester_1")
                         .getBytes(StandardCharsets.UTF_8)));
         CatalogPublishLifecycle.Completion completed = completion.join();
 
-        assertEquals("Tester_1", identityStore.load().publisherName());
-        assertEquals(ROUTE_ID, registry.list().getFirst().routeId());
+        assertEquals(TestMinecraftLinks.ACCOUNT, identityStore.load().accountPublisherId());
+        assertEquals(TestMinecraftLinks.ACCOUNT, completed.identity().accountPublisherId());
+        assertEquals(TestMinecraftLinks.ACCOUNT, registry.list().getFirst().publisherId());
+        assertEquals("Tester_1", registry.list().getFirst().publisherName());
         assertNotNull(completed.publication());
-        assertFalse(completed.nameSaveFailed());
         assertFalse(completed.publicationSaveFailed());
+        assertEquals(1, api.calls());
     }
 
     @Test
-    void successfulReclaimedNameReplacesStaleClaimWithoutChangingEitherStoredKey() {
-        Path profileFile = temporaryDirectory.resolve("profile/identity.json");
-        Path sharedFile = temporaryDirectory.resolve("shared/identity.json");
-        PublisherIdentityStore identityStore = PublisherIdentityStore.forProfile(profileFile, sharedFile);
-        PublisherIdentity original = identityStore.savePublisherName(
-                identityStore.loadOrCreate(), "OldClaim");
-        PublisherIdentity retry = original.forNameClaim();
-        CatalogPublicationRegistry registry = CatalogPublicationRegistry.nextToIdentity(identityStore);
+    void routeIsReportedPublishedEvenWhenItsLocalRecordCannotBeSaved() throws Exception {
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
+        Path blocked = temporaryDirectory.resolve("publications.json");
+        Files.createDirectories(blocked);
+        CatalogPublicationRegistry registry = new CatalogPublicationRegistry(blocked);
 
         CatalogPublishLifecycle.Completion completed = CatalogPublishLifecycle.persist(
-                receipt(result(retry, "Tester_1", 1, ""), request("Tester_1"), retry),
-                identityStore, registry, API_ROOT, Instant.EPOCH);
+                receipt(result(identity, "Tester_1", 1, ""), request(null), identity),
+                registry, API_ROOT, Instant.EPOCH);
 
-        assertFalse(completed.nameSaveFailed());
-        assertEquals("Tester_1", completed.identity().publisherName());
-        assertEquals("Tester_1", identityStore.load().publisherName());
-        assertEquals("Tester_1", new PublisherIdentityStore(sharedFile).load().publisherName());
-        assertEquals(original.publicKeyBase64(), identityStore.load().publicKeyBase64());
-        assertEquals(original.publicKeyBase64(), new PublisherIdentityStore(sharedFile).load().publicKeyBase64());
-    }
-
-    @Test
-    void routeRecordSurvivesWhenPublisherNameFileCannotBeUpdated() throws Exception {
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
-        PublisherIdentityStore differentIdentityStore = new PublisherIdentityStore(
-                temporaryDirectory.resolve("identity.json"));
-        Files.writeString(differentIdentityStore.file(), "{}");
-        CatalogPublicationRegistry registry = new CatalogPublicationRegistry(
-                temporaryDirectory.resolve("publications.json"));
-
-        CatalogPublishLifecycle.Completion completed = CatalogPublishLifecycle.persist(
-                receipt(result(identity, "Tester_1", 1, ""),
-                        request("Tester_1"), identity),
-                differentIdentityStore, registry, API_ROOT, Instant.EPOCH);
-
-        assertTrue(completed.nameSaveFailed());
-        assertEquals("Tester_1", completed.identity().publisherName());
-        assertFalse(completed.publicationSaveFailed());
-        assertEquals(ROUTE_ID, registry.list().getFirst().routeId());
+        assertTrue(completed.publicationSaveFailed());
+        assertNull(completed.publication());
+        assertEquals(TestMinecraftLinks.ACCOUNT, completed.result().route().publisherId());
     }
 
     @Test
     void signedOwnerDeleteRemovesTheDurableRecord() {
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH)
-                .withPublisherName("Tester_1");
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
         CatalogPublicationRegistry registry = registryWithRoute(identity);
         RecordingTransport transport = new RecordingTransport(
                 new RouteCatalogClient.Response(204, "", new byte[0]));
@@ -211,8 +194,8 @@ class CatalogPublicationRegistryTest {
                 URI.create(API_ROOT), transport, "Waypointer/Test",
                 CatalogRequestSigner.PRODUCTION_AUDIENCE);
 
-        CatalogPublicationManager.delete(
-                client, identity, registry, registry.list().getFirst()).join();
+        CatalogPublicationManager.delete(client, TestMinecraftLinks.linker(),
+                identity, registry, registry.list().getFirst(), null).join();
 
         assertTrue(registry.list().isEmpty());
         assertEquals("DELETE", transport.request.method());
@@ -224,16 +207,15 @@ class CatalogPublicationRegistryTest {
 
     @Test
     void missingRemoteRouteIsReconciledButOtherFailuresKeepRecoveryData() {
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH)
-                .withPublisherName("Tester_1");
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
         CatalogPublicationRegistry missingRegistry = registryWithRoute(identity);
         RouteCatalogClient missingClient = new RouteCatalogClient(
                 URI.create(API_ROOT), new RecordingTransport(
                         error(404, "route_not_found")), "Waypointer/Test",
                 CatalogRequestSigner.PRODUCTION_AUDIENCE);
 
-        CatalogPublicationManager.delete(missingClient, identity, missingRegistry,
-                missingRegistry.list().getFirst()).join();
+        CatalogPublicationManager.delete(missingClient, TestMinecraftLinks.linker(), identity,
+                missingRegistry, missingRegistry.list().getFirst(), null).join();
         assertTrue(missingRegistry.list().isEmpty());
 
         CatalogPublicationRegistry failedRegistry = registryWithRoute(identity);
@@ -243,17 +225,15 @@ class CatalogPublicationRegistryTest {
                 CatalogRequestSigner.PRODUCTION_AUDIENCE);
 
         assertThrows(Exception.class, () -> CatalogPublicationManager.delete(
-                failedClient, identity, failedRegistry,
-                failedRegistry.list().getFirst()).join());
+                failedClient, TestMinecraftLinks.linker(), identity, failedRegistry,
+                failedRegistry.list().getFirst(), null).join());
         assertEquals(1, failedRegistry.list().size());
     }
 
     @Test
-    void deleteRejectsAChangedIdentityOrCatalogBeforeNetworkAccess() {
-        PublisherIdentity owner = PublisherIdentity.generate(Instant.EPOCH)
-                .withPublisherName("Tester_1");
-        PublisherIdentity other = PublisherIdentity.generate(Instant.EPOCH)
-                .withPublisherName("Other_1");
+    void deleteRejectsAnotherAccountOrCatalogBeforeNetworkAccess() {
+        PublisherIdentity owner = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
+        PublisherIdentity other = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.OTHER_ACCOUNT);
         CatalogPublicationRegistry registry = registryWithRoute(owner);
         RecordingTransport transport = new RecordingTransport(
                 new RouteCatalogClient.Response(204, "", new byte[0]));
@@ -261,16 +241,71 @@ class CatalogPublicationRegistryTest {
                 URI.create(API_ROOT), transport, "Waypointer/Test",
                 CatalogRequestSigner.PRODUCTION_AUDIENCE);
 
-        assertThrows(IllegalArgumentException.class,
-                () -> CatalogPublicationManager.delete(
-                        client, other, registry, registry.list().getFirst()));
-        assertEquals(null, transport.request);
+        java.util.concurrent.CompletionException failure = assertThrows(
+                java.util.concurrent.CompletionException.class,
+                () -> CatalogPublicationManager.delete(client, TestMinecraftLinks.linker(),
+                        other, registry, registry.list().getFirst(), null).join());
+        assertEquals(MinecraftLinkException.Reason.WRONG_ACCOUNT,
+                ((MinecraftLinkException) failure.getCause()).reason());
+        RouteCatalogClient elsewhere = new RouteCatalogClient(
+                URI.create("https://example.com/api/"), transport, "Waypointer/Test",
+                CatalogRequestSigner.PRODUCTION_AUDIENCE);
+        assertThrows(IllegalArgumentException.class, () -> CatalogPublicationManager.delete(
+                elsewhere, TestMinecraftLinks.linker(), owner, registry, registry.list().getFirst(), null));
+        assertNull(transport.request);
+        assertEquals(1, registry.list().size());
+    }
+
+    @Test
+    void preLinkRecordsMoveToTheFirstLinkedAccountAndOtherAccountsStayHidden() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH).withPublisherName("Tester_1");
+        CatalogPublicationRegistry registry = registryWithRoute(device);
+        assertEquals(device.publisherId(), registry.list().getFirst().publisherId());
+
+        assertEquals(1, registry.adoptAccount(device.publisherId(), TestMinecraftLinks.ACCOUNT,
+                TestMinecraftLinks.ACCOUNT, "Renamed_1"));
+        CatalogPublication moved = registry.list().getFirst();
+        assertEquals(TestMinecraftLinks.ACCOUNT, moved.publisherId());
+        assertEquals("Renamed_1", moved.publisherName());
+        assertEquals(0, registry.adoptAccount(device.publisherId(), TestMinecraftLinks.ACCOUNT,
+                TestMinecraftLinks.ACCOUNT, "Renamed_1"), "adopting twice changes nothing");
+
+        // Another Minecraft account on this computer neither sees nor renames the first one's routes.
+        assertEquals(0, registry.adoptAccount(device.publisherId(), TestMinecraftLinks.ACCOUNT,
+                TestMinecraftLinks.OTHER_ACCOUNT, "Someone_2"));
+        assertTrue(registry.listForPublisher(TestMinecraftLinks.OTHER_ACCOUNT).isEmpty());
+        assertEquals(1, registry.listForPublisher(TestMinecraftLinks.ACCOUNT).size());
+        assertEquals("Renamed_1", registry.list().getFirst().publisherName());
+
+        // Back on the first account after a rename, its records follow the new name.
+        assertEquals(1, registry.adoptAccount(device.publisherId(), TestMinecraftLinks.ACCOUNT,
+                TestMinecraftLinks.ACCOUNT, "Renamed_2"));
+        assertEquals("Renamed_2", registry.list().getFirst().publisherName());
+        assertThrows(IllegalArgumentException.class, () -> registry.adoptAccount(
+                device.publisherId(), TestMinecraftLinks.ACCOUNT, TestMinecraftLinks.ACCOUNT, "bad name"));
+    }
+
+    @Test
+    void anUpdateMovesAPreLinkRecordToTheAccountThatConfirmedIt() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH).withPublisherName("Tester_1");
+        CatalogPublicationRegistry registry = registryWithRoute(device);
+        CatalogRouteSummary confirmed = new CatalogRouteSummary(
+                ROUTE_ID, "Route", "A useful route description.", "Tester_1",
+                TestMinecraftLinks.ACCOUNT, true, "unlisted", "hub", "Hub",
+                1, 1, 9, 2, 0, "", "", "/r/" + ROUTE_ID);
+
+        CatalogPublication updated = registry.recordUpdate(ROUTE_ID,
+                List.of(TestMinecraftLinks.ACCOUNT, device.publisherId()), confirmed, null);
+
+        assertEquals(TestMinecraftLinks.ACCOUNT, updated.publisherId());
+        assertEquals(2, updated.version());
+        assertTrue(registry.remove(ROUTE_ID, List.of(TestMinecraftLinks.ACCOUNT)));
     }
 
     private static CatalogPublishRequest request(String publisherName) {
         return new CatalogPublishRequest(
                 PAYLOAD, "Route", "A useful route description.",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", publisherName);
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
     }
 
     private CatalogPublicationRegistry registryWithRoute(PublisherIdentity identity) {
@@ -278,7 +313,7 @@ class CatalogPublicationRegistryTest {
                 "registry-" + System.nanoTime() + "/publications.json");
         CatalogPublicationRegistry registry = new CatalogPublicationRegistry(path);
         registry.recordSuccessfulPublish(
-                receipt(result(identity, identity.publisherName(), 1, ""),
+                receipt(result(identity, identity.expectedAuthorName(), 1, ""),
                         request(null), identity), API_ROOT, Instant.EPOCH);
         return registry;
     }
@@ -295,13 +330,13 @@ class CatalogPublicationRegistryTest {
             int version, String manageToken) {
         return new CatalogPublishResult(new CatalogRouteSummary(
                 ROUTE_ID, "Route", "A useful route description.", publisherName,
-                identity.publisherId(), true, "unlisted", "hub", "Hub",
+                identity.accountPublisherId(), true, "unlisted", "hub", "Hub",
                 1, 1, 9, version, 0,
                 "2026-08-13T00:00:00Z", "2026-08-13T00:00:00Z",
                 "/r/" + ROUTE_ID), manageToken);
     }
 
-    private static String responseJson(PublisherIdentity identity, String publisherName) {
+    private static String responseJson(String publisherId, String publisherName) {
         return """
                 {"route":{
                   "id":"Abcdefghijklmnopqrstuv","title":"Route",
@@ -314,7 +349,7 @@ class CatalogPublicationRegistryTest {
                   "updatedAt":"2026-08-13T00:00:00Z",
                   "sharePath":"/r/Abcdefghijklmnopqrstuv"
                 },"manageToken":"discarded-token"}
-                """.formatted(publisherName, identity.publisherId());
+                """.formatted(publisherName, publisherId);
     }
 
     private static CatalogPublishReceipt receipt(
@@ -335,6 +370,21 @@ class CatalogPublicationRegistryTest {
         WaypointGroup group = WaypointGroup.create("Route", "hub");
         group.add(new Waypoint(1, 64, 2, "Start", 0x44AA66, 0, 0.0));
         return group;
+    }
+
+    private static final class RecordingAsyncTransport implements RouteCatalogClient.Transport {
+        private final CompletableFuture<RouteCatalogClient.Response> response;
+        private HttpRequest request;
+
+        private RecordingAsyncTransport(CompletableFuture<RouteCatalogClient.Response> response) {
+            this.response = response;
+        }
+
+        @Override
+        public CompletableFuture<RouteCatalogClient.Response> send(HttpRequest request, int maximumBytes) {
+            this.request = request;
+            return response;
+        }
     }
 
     private static final class RecordingTransport implements RouteCatalogClient.Transport {

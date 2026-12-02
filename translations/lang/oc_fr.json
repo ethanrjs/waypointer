@@ -130,7 +130,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Metètz Waypointer a jorn per utilizar aquesta rota",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 caractèrs.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Lo ligam de partatge e lo nombre de telecargaments demòran.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. Las règlas dels noms de Minecraft s'aplican.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, o Totes.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, o Totes.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Un ID de son Minecraft, coma block.note_block.pling. Void per cap.",

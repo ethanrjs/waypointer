@@ -16,7 +16,7 @@ import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.AWAITING_
 import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.FAILED;
 import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.IDLE;
 import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.LOADING_IDENTITY;
-import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME;
+import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.VERIFYING_ACCOUNT;
 import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.PUBLISHING;
 import static com.babbur.waypointer.screen.CatalogPublishSession.Phase.SUCCEEDED;
 import static com.babbur.waypointer.screen.RoutePublishFlow.Page.DETAILS;
@@ -88,10 +88,12 @@ class RoutePublishFlowTest {
     }
 
     @Test
-    void aNamePromptOrAnEditReturnsToVisibilityAndTheResultStaysPut() {
+    void anEditReturnsToVisibilityAndTheResultStaysPut() {
         RoutePublishFlow flow = new RoutePublishFlow();
-        flow.sync(LOADING_IDENTITY);
-        assertTrue(flow.sync(NEEDS_PUBLISHER_NAME));
+        assertTrue(flow.sync(LOADING_IDENTITY));
+        assertEquals(PROGRESS, flow.page());
+        assertFalse(flow.sync(VERIFYING_ACCOUNT), "verifying the account is part of the progress page");
+        assertTrue(flow.sync(IDLE));
         assertEquals(VISIBILITY, flow.page());
         assertTrue(flow.sync(PUBLISHING));
         assertEquals(PROGRESS, flow.page());
@@ -176,7 +178,7 @@ class RoutePublishFlowTest {
     private static CatalogPublishSession.Snapshot snapshot(
             CatalogPublishSession.Phase phase, Throwable failure, CatalogPublishResult result) {
         return new CatalogPublishSession.Snapshot(phase, null, result, result == null ? null : "WP:x",
-                failure, false, false, false, phase == AWAITING_REVIEW, 1);
+                failure, false, false, phase == AWAITING_REVIEW, 1);
     }
 
     private static CatalogPublishResult result() {

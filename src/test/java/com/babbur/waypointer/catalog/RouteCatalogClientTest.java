@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -212,7 +213,7 @@ class RouteCatalogClientTest {
         RouteCatalogClient client = client(transport);
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
         CatalogPublishReceipt receipt = client.publishRoute(request, identity).join();
         CatalogPublishResult result = receipt.result();
@@ -236,7 +237,7 @@ class RouteCatalogClientTest {
                 CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
         CatalogPublishRequest request = new CatalogPublishRequest(
                 prepared.payload(), "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
         CatalogPublishReceipt receipt = client.publishPreparedRoute(
                 request, identity, prepared).join();
@@ -256,7 +257,7 @@ class RouteCatalogClientTest {
                 CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
         CatalogPublishRequest request = new CatalogPublishRequest(
                 prepared.payload(), "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
         RecordingTransport plain = publishTransport(identity, "Tester");
         client(plain).publishPreparedRoute(request, identity, prepared).join();
         RecordingTransport signalled = publishTransport(identity, "Tester");
@@ -308,7 +309,7 @@ class RouteCatalogClientTest {
                 CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
         CatalogPublishRequest changed = new CatalogPublishRequest(
                 prepared.payload() + " ", "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
         RecordingTransport preparedTransport = new RecordingTransport(null);
         RecordingTransport untrustedTransport = new RecordingTransport(null);
 
@@ -493,7 +494,7 @@ class RouteCatalogClientTest {
         RecordingTransport transport = publishTransport(other, "Tester");
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
         Exception joined = assertThrows(Exception.class,
                 () -> client(transport).publishRoute(request, identity).join());
@@ -504,11 +505,11 @@ class RouteCatalogClientTest {
 
     @Test
     void publishRejectsAResponseWithAnotherPublisherName() {
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
         RecordingTransport transport = publishTransport(identity, "WrongName");
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
         Exception joined = assertThrows(Exception.class,
                 () -> client(transport).publishRoute(request, identity).join());
@@ -522,7 +523,7 @@ class RouteCatalogClientTest {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
         String valid = publishResponse(identity, "Tester");
 
         for (String changed : List.of(
@@ -548,17 +549,126 @@ class RouteCatalogClientTest {
     }
 
     @Test
-    void permanentNameConflictFailsBeforeNetworkAccess() {
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH)
-                .withPublisherName("Tester");
-        RecordingTransport transport = new RecordingTransport(null);
+    void aLinkedPublisherExpectsItsAccountAndMinecraftNameWhileTheDeviceKeySigns() {
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
-                CatalogPublishRequest.Visibility.UNLISTED, "hub", "OtherName");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
+        RecordingTransport accepted = publishTransport(identity, TestMinecraftLinks.NAME);
 
+        CatalogPublishReceipt receipt = client(accepted).publishRoute(request, identity).join();
+
+        assertEquals(TestMinecraftLinks.ACCOUNT, receipt.result().route().publisherId());
+        assertEquals(TestMinecraftLinks.NAME, receipt.expectedPublisherName());
+        assertEquals(identity.publisherId(), accepted.request.headers()
+                .firstValue("X-Waypointer-Publisher").orElseThrow());
+        assertValidSignature(accepted.request, identity, "POST", "/api/routes", bodyOf(accepted.request));
+
+        RecordingTransport deviceRoute = new RecordingTransport(new RouteCatalogClient.Response(
+                201, "application/json", publishResponse(identity.publisherId(), TestMinecraftLinks.NAME)
+                        .getBytes(StandardCharsets.UTF_8)));
+        CompletionException failure = assertThrows(CompletionException.class,
+                () -> client(deviceRoute).publishRoute(request, identity).join());
+        assertEquals("publish_response_mismatch", ((CatalogApiException) failure.getCause()).code(),
+                "once linked, a route filed under the device is not this account's");
+    }
+
+    @Test
+    void updatesAreConfirmedForTheLinkedAccount() {
+        PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
+        CatalogRouteUpdate update = CatalogRouteUpdate.metadata(
+                null, null, CatalogPublishRequest.Visibility.UNLISTED);
+        RecordingTransport accepted = new RecordingTransport(new RouteCatalogClient.Response(200,
+                "application/json", publishResponse(TestMinecraftLinks.ACCOUNT, TestMinecraftLinks.NAME)
+                        .getBytes(StandardCharsets.UTF_8)));
+        assertEquals(TestMinecraftLinks.ACCOUNT,
+                client(accepted).updateRoute(ID, update, identity).join().publisherId());
+
+        RecordingTransport device = new RecordingTransport(new RouteCatalogClient.Response(200,
+                "application/json", publishResponse(identity.publisherId(), TestMinecraftLinks.NAME)
+                        .getBytes(StandardCharsets.UTF_8)));
+        CompletionException failure = assertThrows(CompletionException.class,
+                () -> client(device).updateRoute(ID, update, identity).join());
+        assertEquals("invalid_response", ((CatalogApiException) failure.getCause()).code());
+    }
+
+    @Test
+    void minecraftChallengeIsASignedEmptyPost() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(200,
+                "application/json", ("{\"serverId\":\"" + TestMinecraftLinks.SERVER_ID + "\",\"expiresIn\":120}")
+                        .getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(TestMinecraftLinks.SERVER_ID, client(transport).requestMinecraftChallenge(identity).join());
+
+        assertEquals("POST", transport.request.method());
+        assertEquals("https://catalog.example/api/publisher/minecraft/challenge",
+                transport.request.uri().toString());
+        assertEquals("{}", new String(bodyOf(transport.request), StandardCharsets.UTF_8));
+        assertValidSignature(transport.request, identity, "POST",
+                "/api/publisher/minecraft/challenge", "{}".getBytes(StandardCharsets.UTF_8));
+
+        for (String bad : List.of("{\"serverId\":\"ABC\"}", "{\"serverId\":\"" + "G".repeat(40) + "\"}", "{}")) {
+            RecordingTransport invalid = new RecordingTransport(new RouteCatalogClient.Response(200,
+                    "application/json", bad.getBytes(StandardCharsets.UTF_8)));
+            assertThrows(CompletionException.class,
+                    () -> client(invalid).requestMinecraftChallenge(identity).join());
+        }
         assertThrows(IllegalArgumentException.class,
-                () -> client(transport).publishRoute(request, identity));
-        assertEquals(null, transport.request);
+                () -> client(transport).requestMinecraftChallenge(null));
+    }
+
+    @Test
+    void minecraftLinkSendsTheServerIdAndSessionNameAndReadsTheAccount() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        String uuid = MinecraftLink.uuidHex(TestMinecraftLinks.PROFILE);
+        String response = """
+                {"publisherId":"%s","minecraftUuid":"%s","publisherName":"Player_1a2b3c",
+                 "verified":true,"linkExpiresAt":1800000000}
+                """.formatted(TestMinecraftLinks.ACCOUNT, uuid);
+        RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(200,
+                "application/json", response.getBytes(StandardCharsets.UTF_8)));
+
+        MinecraftLink link = client(transport).linkMinecraftAccount(
+                identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join();
+
+        assertEquals(TestMinecraftLinks.ACCOUNT, link.accountPublisherId());
+        assertEquals(uuid, link.minecraftUuid());
+        assertEquals("Tester_1", link.minecraftName());
+        assertEquals("Player_1a2b3c", link.publisherName());
+        assertTrue(link.verified());
+        assertEquals(1_800_000_000L, link.linkExpiresAt());
+        assertEquals(TestMinecraftLinks.ACCOUNT, link.deviceRoutesOwner());
+        byte[] body = bodyOf(transport.request);
+        assertEquals("{\"serverId\":\"" + TestMinecraftLinks.SERVER_ID + "\",\"username\":\"Tester_1\"}",
+                new String(body, StandardCharsets.UTF_8));
+        assertEquals("https://catalog.example/api/publisher/minecraft/link", transport.request.uri().toString());
+        assertValidSignature(transport.request, identity, "POST", "/api/publisher/minecraft/link", body);
+        assertFalse(transport.request.headers().map().toString().toLowerCase(java.util.Locale.ROOT)
+                .contains("token"), "nothing about the game session goes to the catalog");
+
+        for (String bad : List.of(
+                response.replace(TestMinecraftLinks.ACCOUNT, "wp_short"),
+                response.replace(uuid, uuid.toUpperCase(java.util.Locale.ROOT)),
+                response.replace("Player_1a2b3c", "two words"),
+                response.replace("1800000000", "0"),
+                response.replace(",\"linkExpiresAt\":1800000000", ""))) {
+            RecordingTransport invalid = new RecordingTransport(new RouteCatalogClient.Response(200,
+                    "application/json", bad.getBytes(StandardCharsets.UTF_8)));
+            assertThrows(CompletionException.class, () -> client(invalid).linkMinecraftAccount(
+                    identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join(), bad);
+        }
+        assertThrows(IllegalArgumentException.class, () -> client(transport).linkMinecraftAccount(
+                identity, "not-a-server-id", "Tester_1"));
+
+        RecordingTransport refused = new RecordingTransport(new RouteCatalogClient.Response(403,
+                "application/json", "{\"error\":{\"code\":\"minecraft_verification_failed\",\"message\":\"no\"}}"
+                        .getBytes(StandardCharsets.UTF_8)));
+        CompletionException failure = assertThrows(CompletionException.class, () -> client(refused)
+                .linkMinecraftAccount(identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join());
+        CatalogApiException api = (CatalogApiException) failure.getCause();
+        assertEquals(403, api.status());
+        assertEquals("minecraft_verification_failed", api.code());
     }
 
     private static RouteCatalogClient client(RecordingTransport transport) {
@@ -573,8 +683,11 @@ class RouteCatalogClientTest {
                 publishResponse(identity, publisherName).getBytes(StandardCharsets.UTF_8)));
     }
 
-    private static String publishResponse(
-            PublisherIdentity identity, String publisherName) {
+    private static String publishResponse(PublisherIdentity identity, String publisherName) {
+        return publishResponse(identity.accountPublisherId(), publisherName);
+    }
+
+    private static String publishResponse(String publisherId, String publisherName) {
         return """
                 {"route":{
                   "id":"%s","title":"Route","description":"Description",
@@ -583,7 +696,7 @@ class RouteCatalogClientTest {
                   "waypointCount":1,"groupCount":1,"codecVersion":9,"version":1,
                   "sharePath":"/r/%s"
                 },"manageToken":"token"}
-                """.formatted(ID, publisherName, identity.publisherId(), ID);
+                """.formatted(ID, publisherName, publisherId, ID);
     }
 
     private static String catalogPayload() {

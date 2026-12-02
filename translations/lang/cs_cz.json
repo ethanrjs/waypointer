@@ -630,7 +630,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10–500 znaků.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Odkaz ke sdílení i počet stažení zůstanou.",
   "waypointer.screen.route_reupload.status.ready": "%1$s a %2$s připraveno k nahrání.",
-  "waypointer.screen.publisher_name.field.tooltip": "Trvalé. Platí pravidla pro jména v Minecraftu.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0–32, nebo Vše.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0–32, nebo Vše.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID zvuku z Minecraftu, např. block.note_block.pling. Prázdné = bez zvuku.",

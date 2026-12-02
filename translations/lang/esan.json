@@ -630,7 +630,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 caratterê.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Çe conçerban er enlaçe pa compartîh y lâ dêccargâ.",
   "waypointer.screen.route_reupload.status.ready": "%1$s y %2$s lîttô pa çubîh.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanente. Çe aplican lâ reglâ de nombrê de Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, o Tôh.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, o Tôh.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Un ID de çonido de Minecraft, como block.note_block.pling. Baçío pa ninguno.",

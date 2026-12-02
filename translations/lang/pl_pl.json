@@ -629,7 +629,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 znaków.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Link do udostępniania i licznik pobrań zostaną.",
   "waypointer.screen.route_reupload.status.ready": "%1$s i %2$s gotowe do wysłania.",
-  "waypointer.screen.publisher_name.field.tooltip": "Na stałe. Obowiązują zasady nazw Minecrafta.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 lub Wszystkie.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 lub Wszystkie.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID dźwięku Minecrafta, np. block.note_block.pling. Puste = bez dźwięku.",

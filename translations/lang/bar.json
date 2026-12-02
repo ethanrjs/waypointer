@@ -515,7 +515,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 Zeicha.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Da Teil-Link und d'Downloadzahl bleibm.",
   "waypointer.screen.route_reupload.status.ready": "%1$s und %2$s san bereit zum Hochlodn.",
-  "waypointer.screen.publisher_name.field.tooltip": "Dauerhaft. Es gejtn de Minecraft-Namensregln.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 oda Ois.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 oda Ois.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "A Minecraft-Sound-ID, wia block.note_block.pling. Laar fia koan.",

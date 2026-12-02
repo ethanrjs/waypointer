@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 сімвалаў.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Спасылка і лічыльнік спампоўванняў захаваюцца.",
   "waypointer.screen.route_reupload.status.ready": "%1$s і %2$s гатовыя да загрузкі.",
-  "waypointer.screen.publisher_name.field.tooltip": "Назаўжды. Дзейнічаюць правілы імёнаў Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 або «Усе».",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 або «Усе».",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID гуку Minecraft, напрыклад block.note_block.pling. Пуста — без гуку.",

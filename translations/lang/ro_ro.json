@@ -187,7 +187,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Actualizează Waypointer pentru a folosi această rută",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 de caractere.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Linkul de partajare și numărul de descărcări rămân.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. Se aplică regulile pentru numele Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 sau Toate.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 sau Toate.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Un ID de sunet Minecraft, de exemplu block.note_block.pling. Gol pentru niciunul.",

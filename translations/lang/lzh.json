@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "更 Waypointer，方可用此路線",
   "waypointer.screen.route_publish.field.description.tooltip": "十至五百字。",
   "waypointer.screen.route_reupload.action.upload.tooltip": "分享之鏈與下載之數皆存。",
-  "waypointer.screen.publisher_name.field.tooltip": "永不可易。從 Minecraft 命名之規。",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32，或全。",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32，或全。",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft 聲之 ID，如 block.note_block.pling。空則無聲。",

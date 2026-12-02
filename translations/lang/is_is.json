@@ -159,7 +159,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Uppfærðu Waypointer til að nota þessa leið",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 stafir.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Deilitengillinn og fjöldi niðurhala haldast.",
-  "waypointer.screen.publisher_name.field.tooltip": "Varanlegt. Nafnareglur Minecraft gilda.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, eða Allt.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, eða Allt.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Hljóðauðkenni í Minecraft, t.d. block.note_block.pling. Autt fyrir ekkert.",

@@ -626,7 +626,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 karakter.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Taoetan berbagi dan djoemlah oendoehan tetap ada.",
   "waypointer.screen.route_reupload.status.ready": "%1$s dan %2$s siap dioenggah.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanen. Atoeran nama Minecraft berlakoe.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ataoe Semoea.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ataoe Semoea.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID soeara Minecraft, seperti block.note_block.pling. Kosongkan oentoek tidak ada.",

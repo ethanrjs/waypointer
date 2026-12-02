@@ -131,6 +131,7 @@ public final class DebugReportAnonymizer {
             String prefix = colon < 0 ? "" : line.substring(0, colon + 1) + " ";
             if (key.equals("Scoreboard text") || key.equals("Tab text")) return prefix + OMITTED;
             if (heading.equals("Publishing Identity") && (key.equals("Minecraft account")
+                    || key.endsWith("Minecraft account") || key.endsWith("Minecraft UUID")
                     || key.endsWith("publisher ID") || key.endsWith("publisher name"))) return prefix + remember(value);
             if (heading.equals("Recent Relevant Log Lines") && (value.contains("[CHAT]")
                     || value.matches(".*(?:^|\\s)<[^>]+>\\s+.*"))) return prefix + "[Chat payload omitted: may contain unknown player names and private messages.]";

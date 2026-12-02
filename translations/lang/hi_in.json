@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 अक्षर।",
   "waypointer.screen.route_reupload.action.upload.tooltip": "शेयर लिंक और डाउनलोड गिनती बनी रहती है।",
   "waypointer.screen.route_reupload.status.ready": "%1$s और %2$s अपलोड के लिए तैयार।",
-  "waypointer.screen.publisher_name.field.tooltip": "स्थायी। Minecraft नाम नियम लागू होते हैं।",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, या सभी।",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, या सभी।",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft साउंड ID, जैसे block.note_block.pling. कोई नहीं के लिए खाली छोड़ें।",

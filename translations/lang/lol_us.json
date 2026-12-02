@@ -89,7 +89,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Updaet Waypointer 2 uze dis route",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 caracterz.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Teh share link an download count stay.",
-  "waypointer.screen.publisher_name.field.tooltip": "Forevr. Minecraft naem rulez apply.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, or Al.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, or Al.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "A Minecraft sound ID, liek block.note_block.pling. Blank 4 nun.",

@@ -416,38 +416,39 @@ class CatalogJsonTest {
 
         CatalogPublishRequest establishedPublisher = new CatalogPublishRequest(
                 "WP:test", "Route", "Description",
-                CatalogPublishRequest.Visibility.PUBLIC, "hub", null);
-        assertFalse(CatalogJson.publishBody(establishedPublisher).contains("publisherName"));
+                CatalogPublishRequest.Visibility.PUBLIC, "hub");
+        assertFalse(CatalogJson.publishBody(establishedPublisher).contains("publisherName"),
+                "the author name comes from the linked Minecraft account, never the request");
         assertThrows(IllegalArgumentException.class,
                 () -> CatalogJson.publishBody(new CatalogPublishRequest(
-                        "WP:test", "Route", "Description",
-                        CatalogPublishRequest.Visibility.PUBLIC, "hub", "two words")));
+                        "WP:test", " ", "Description",
+                        CatalogPublishRequest.Visibility.PUBLIC, "hub")));
     }
 
     @Test
     void publishesUnicodeBoundsByCodePointAndKeepsThePayloadByteCap() {
         assertDoesNotThrow(() -> CatalogJson.publishBody(new CatalogPublishRequest(
                 "WP:test", EMOJI.repeat(80), EMOJI.repeat(500),
-                CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester")));
+                CatalogPublishRequest.Visibility.PUBLIC, "hub")));
         assertThrows(IllegalArgumentException.class,
                 () -> CatalogJson.publishBody(new CatalogPublishRequest(
                         "WP:test", EMOJI.repeat(81), "Description",
-                        CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester")));
+                        CatalogPublishRequest.Visibility.PUBLIC, "hub")));
         assertThrows(IllegalArgumentException.class,
                 () -> CatalogJson.publishBody(new CatalogPublishRequest(
                         "WP:test", "Route", EMOJI.repeat(501),
-                        CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester")));
+                        CatalogPublishRequest.Visibility.PUBLIC, "hub")));
 
         int maximumPayloadBytes = 256 * 1024;
         String exactAsciiPayload = "WP:" + "A".repeat(maximumPayloadBytes - 3);
         assertDoesNotThrow(() -> CatalogJson.publishBody(new CatalogPublishRequest(
                 exactAsciiPayload, "Route", "Description",
-                CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester")));
+                CatalogPublishRequest.Visibility.PUBLIC, "hub")));
         String oversizedUtf8Payload = "WP:" + EMOJI.repeat(maximumPayloadBytes / 4);
         assertThrows(IllegalArgumentException.class,
                 () -> CatalogJson.publishBody(new CatalogPublishRequest(
                         oversizedUtf8Payload, "Route", "Description",
-                        CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester")));
+                        CatalogPublishRequest.Visibility.PUBLIC, "hub")));
     }
 
     @Test
@@ -468,7 +469,7 @@ class CatalogJsonTest {
     private static CatalogPublishRequest publishRequest(String description) {
         return new CatalogPublishRequest(
                 "WP:test", "Route", description,
-                CatalogPublishRequest.Visibility.PUBLIC, "hub", "Tester");
+                CatalogPublishRequest.Visibility.PUBLIC, "hub");
     }
 
     private static String pageJson(String route) {

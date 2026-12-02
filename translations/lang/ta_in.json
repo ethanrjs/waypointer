@@ -475,7 +475,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 எழுத்துகள்.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "பகிர்வு இணைப்பும் பதிவிறக்க எண்ணிக்கையும் அப்படியே இருக்கும்.",
   "waypointer.screen.route_reupload.status.ready": "%1$s மற்றும் %2$s பதிவேற்றத் தயார்.",
-  "waypointer.screen.publisher_name.field.tooltip": "நிரந்தரம். Minecraft பெயர் விதிகள் பொருந்தும்.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, அல்லது அனைத்தும்.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, அல்லது அனைத்தும்.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ஒரு Minecraft ஒலி ID, எ.கா. block.note_block.pling. எதுவும் வேண்டாமெனில் காலியாக விடவும்.",

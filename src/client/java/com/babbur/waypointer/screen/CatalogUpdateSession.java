@@ -1,6 +1,7 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogPublication;
+import com.babbur.waypointer.catalog.MinecraftAccountLinker;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
@@ -14,7 +15,7 @@ import java.util.function.Consumer;
 final class CatalogUpdateSession {
     @FunctionalInterface
     interface Operation {
-        CompletableFuture<CatalogPublication> run(Runnable bodySent);
+        CompletableFuture<CatalogPublication> run(MinecraftAccountLinker.Progress progress, Runnable bodySent);
     }
 
     record State(CatalogPublishSession.Phase phase, boolean bodySent, Throwable failure,
@@ -58,11 +59,26 @@ final class CatalogUpdateSession {
         notifyListener();
         CompletableFuture<CatalogPublication> running;
         try {
-            running = operation.run(() -> sent(token));
+            running = operation.run(active -> verifying(token, active), () -> sent(token));
         } catch (RuntimeException thrown) {
             running = CompletableFuture.failedFuture(thrown);
         }
         running.whenComplete((updated, thrown) -> finish(token, updated, thrown));
+    }
+
+    private void verifying(long token, boolean active) {
+        synchronized (this) {
+            if (token != attempt || !phase.busy()) return;
+            if (active) {
+                phase = CatalogPublishSession.Phase.VERIFYING_ACCOUNT;
+                bodySent = false;
+            } else if (phase == CatalogPublishSession.Phase.VERIFYING_ACCOUNT) {
+                phase = CatalogPublishSession.Phase.PUBLISHING;
+            } else {
+                return;
+            }
+        }
+        notifyListener();
     }
 
     private void sent(long token) {

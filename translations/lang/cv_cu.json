@@ -462,7 +462,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Ҫак ҫул йӗрӗпе усӑ курма Waypointer-а ҫӗнет",
   "waypointer.screen.route_publish.field.description.tooltip": "10—500 паллӑ.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Пайлашу каҫӑ тата тиевсен шучӗ юлаҫҫӗ.",
-  "waypointer.screen.publisher_name.field.tooltip": "Яланлӑх. Minecraft ят йӗркисем ӗҫлеҫҫӗ.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0—32 е Пурте.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0—32 е Пурте.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft сасӑ ID-ӗ, сӑмахран block.note_block.pling. Пушӑ пулсан — сасӑсӑр.",

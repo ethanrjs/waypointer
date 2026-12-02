@@ -5,8 +5,7 @@ public record CatalogPublishRequest(
         String title,
         String description,
         Visibility visibility,
-        String zoneId,
-        String publisherName) {
+        String zoneId) {
 
     public enum Visibility {
         PUBLIC("public"),

@@ -32,8 +32,10 @@ class PublishStepperTest {
         assertEquals(PublishStepper.Target.IDLE, PublishStepper.target(null));
         assertEquals(PublishStepper.Target.IDLE, PublishStepper.target(
                 snapshot(CatalogPublishSession.Phase.IDLE, null, false)));
-        assertEquals(PublishStepper.Target.IDLE, PublishStepper.target(
-                snapshot(CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME, null, false)));
+        PublishStepper.Target verifying = PublishStepper.target(
+                snapshot(CatalogPublishSession.Phase.VERIFYING_ACCOUNT, null, false));
+        assertEquals(PublishStepper.Stage.UPLOADING, verifying.stage());
+        assertTrue(verifying.verifying());
         assertEquals(UPLOADING, PublishStepper.target(
                 snapshot(CatalogPublishSession.Phase.LOADING_IDENTITY, null, false)));
         assertEquals(UPLOADING, PublishStepper.target(
@@ -182,6 +184,22 @@ class PublishStepperTest {
         return stepper.view();
     }
 
+    @Test
+    void theUploadStepSaysWhileTheAccountIsBeingVerified() {
+        PublishStepper stepper = new PublishStepper();
+        assertTrue(stepper.update(PublishStepper.target(CatalogPublishSession.Phase.VERIFYING_ACCOUNT, null, false), 0));
+        assertEquals(PublishStepper.Label.VERIFYING, stepper.view().label());
+        assertEquals(ACTIVE, stepper.view().state(PublishStepper.Step.UPLOAD));
+        assertTrue(stepper.update(PublishStepper.target(CatalogPublishSession.Phase.PUBLISHING, null, false), 1));
+        assertEquals(PublishStepper.Label.PUBLISHING, stepper.view().label());
+        assertNull(PublishStepperView.label(PublishStepper.Label.NONE));
+
+        assertFailure(PublishStepper.Step.UPLOAD, PublishStepper.Label.UNVERIFIED,
+                new CompletionException(new com.babbur.waypointer.catalog.MinecraftLinkException(
+                        com.babbur.waypointer.catalog.MinecraftLinkException.Reason.ACCOUNT_REQUIRED, "offline")),
+                false);
+    }
+
     private static void assertFailure(
             PublishStepper.Step step, PublishStepper.Label label, Throwable failure, boolean bodySent) {
         PublishStepper.Target target = PublishStepper.failure(failure, bodySent);
@@ -193,6 +211,6 @@ class PublishStepperTest {
     private static CatalogPublishSession.Snapshot snapshot(
             CatalogPublishSession.Phase phase, Throwable failure, boolean bodySent) {
         return new CatalogPublishSession.Snapshot(
-                phase, null, null, null, failure, false, false, false, bodySent, 1);
+                phase, null, null, null, failure, false, false, bodySent, 1);
     }
 }

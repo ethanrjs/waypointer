@@ -197,7 +197,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Atnaujinkite Waypointer, kad galėtumėte naudoti šį maršrutą",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 simbolių.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Bendrinimo nuoroda ir atsisiuntimų skaičius išlieka.",
-  "waypointer.screen.publisher_name.field.tooltip": "Visam laikui. Taikomos Minecraft vardų taisyklės.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 arba Visi.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 arba Visi.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft garso ID, pvz., block.note_block.pling. Tuščia – be garso.",

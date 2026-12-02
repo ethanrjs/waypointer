@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Nuashonraigh Waypointer chun an bealach seo a úsáid",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 carachtar.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Fanann an nasc comhroinnte agus an líon íoslódálacha.",
-  "waypointer.screen.publisher_name.field.tooltip": "Buan. Tá rialacha ainmneacha Minecraft i bhfeidhm.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, nó Uile.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, nó Uile.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID fuaime Minecraft, mar block.note_block.pling. Fág bán le haghaidh ceann ar bith.",

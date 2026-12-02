@@ -496,7 +496,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 staves.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "The share link and downladen tell stay.",
   "waypointer.screen.route_reupload.status.ready": "%1$s and %2$s ready to send up.",
-  "waypointer.screen.publisher_name.field.tooltip": "Everlasting. Minecraft name laws hold.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "A Minecraft loud ID, like block.note_block.pling. Empty for none.",
   "waypointer.screen.main.move_up.tooltip": "Shift up",
   "waypointer.screen.main.move_down.tooltip": "Shift down",

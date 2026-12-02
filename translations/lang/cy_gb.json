@@ -624,7 +624,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 nod.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Mae'r ddolen rannu a'r cyfrif lawrlwythiadau yn aros.",
   "waypointer.screen.route_reupload.status.ready": "%1$s a %2$s yn barod i'w llwytho i fyny.",
-  "waypointer.screen.publisher_name.field.tooltip": "Parhaol. Mae rheolau enwau Minecraft yn berthnasol.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, neu Pob un.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, neu Pob un.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID sain Minecraft, fel block.note_block.pling. Gadewch yn wag am ddim.",

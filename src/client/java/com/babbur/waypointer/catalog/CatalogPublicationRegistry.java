@@ -15,6 +15,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -89,8 +90,18 @@ public final class CatalogPublicationRegistry {
 
     public CatalogPublication recordUpdate(
             String routeId, String publisherId, CatalogRouteSummary route, String payloadSha256) {
+        return recordUpdate(routeId, List.of(requirePublisherId(publisherId)), route, payloadSha256);
+    }
+
+    /**
+     * Applies a confirmed update to the record filed under any of {@code publisherIds}. The record
+     * takes the route's current publisher and author, so a record from before the Minecraft link
+     * moves to the account here too.
+     */
+    public CatalogPublication recordUpdate(
+            String routeId, Collection<String> publisherIds, CatalogRouteSummary route, String payloadSha256) {
         requireRouteId(routeId);
-        requirePublisherId(publisherId);
+        for (String publisherId : publisherIds) requirePublisherId(publisherId);
         if (route == null) throw new IllegalArgumentException("Route summary is required");
         if (!routeId.equals(route.id())) {
             throw new IllegalArgumentException("The catalog response names a different route");
@@ -107,10 +118,12 @@ public final class CatalogPublicationRegistry {
             for (int index = 0; index < records.size(); index++) {
                 CatalogPublication existing = records.get(index);
                 if (!existing.routeId().equals(routeId)
-                        || !existing.publisherId().equals(publisherId)) continue;
+                        || !publisherIds.contains(existing.publisherId())) continue;
+                String owner = route.publisherId() != null && PUBLISHER_ID.matcher(route.publisherId()).matches()
+                        ? route.publisherId() : existing.publisherId();
                 CatalogPublication updated = new CatalogPublication(
-                        existing.routeId(), existing.publisherId(),
-                        route.authorName() == null || route.authorName().isBlank()
+                        existing.routeId(), owner,
+                        !PublisherNamePolicy.valid(route.authorName())
                                 ? existing.publisherName() : route.authorName(),
                         title, route.description() == null ? "" : route.description(),
                         visibility, zoneId, route.version(), route.codecVersion(),
@@ -126,14 +139,77 @@ public final class CatalogPublicationRegistry {
     }
 
     public boolean remove(String routeId, String publisherId) {
+        return remove(routeId, List.of(requirePublisherId(publisherId)));
+    }
+
+    public boolean remove(String routeId, Collection<String> publisherIds) {
         requireRouteId(routeId);
-        requirePublisherId(publisherId);
+        for (String publisherId : publisherIds) requirePublisherId(publisherId);
         synchronized (IO_LOCK) {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             boolean removed = records.removeIf(record -> record.routeId().equals(routeId)
-                    && record.publisherId().equals(publisherId));
+                    && publisherIds.contains(record.publisherId()));
             if (removed) writeRecords(records);
             return removed;
+        }
+    }
+
+    /**
+     * Folds the catalog's list of the linked account's routes into the records (see
+     * {@link AccountRouteReconciler}); routes published from other computers are added.
+     *
+     * @return how many records changed or were added
+     */
+    public int reconcileAccountRoutes(String devicePublisherId, String accountPublisherId,
+                                      String publisherName, List<CatalogRouteSummary> routes,
+                                      String apiRoot, Instant now) {
+        requirePublisherId(devicePublisherId);
+        requirePublisherId(accountPublisherId);
+        String normalizedApiRoot = requireApiRoot(apiRoot);
+        synchronized (IO_LOCK) {
+            AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(readRecords(),
+                    devicePublisherId, accountPublisherId, publisherName, routes, normalizedApiRoot, now);
+            if (result.changed() > 0) {
+                List<CatalogPublication> records = new ArrayList<>(result.records());
+                if (records.size() > MAX_RECORDS) records.subList(MAX_RECORDS, records.size()).clear();
+                writeRecords(records);
+            }
+            return result.changed();
+        }
+    }
+
+    /**
+     * Brings the records in line with a Minecraft account link, the way the catalog moved the
+     * routes: this device's own records go to {@code deviceRoutesOwner} (the account linked
+     * first), and the linked account's records take its current author name. Records of other
+     * accounts are left alone so they come back when that account is active again.
+     *
+     * @return how many records changed
+     */
+    public int adoptAccount(String devicePublisherId, String deviceRoutesOwner,
+                            String accountPublisherId, String publisherName) {
+        requirePublisherId(devicePublisherId);
+        requirePublisherId(deviceRoutesOwner);
+        requirePublisherId(accountPublisherId);
+        PublisherNamePolicy.requireValid(publisherName);
+        synchronized (IO_LOCK) {
+            List<CatalogPublication> records = new ArrayList<>(readRecords());
+            int changed = 0;
+            for (int index = 0; index < records.size(); index++) {
+                CatalogPublication record = records.get(index);
+                String owner = record.publisherId().equals(devicePublisherId)
+                        && !devicePublisherId.equals(deviceRoutesOwner)
+                        ? deviceRoutesOwner : record.publisherId();
+                String name = owner.equals(accountPublisherId) ? publisherName : record.publisherName();
+                if (owner.equals(record.publisherId()) && name.equals(record.publisherName())) continue;
+                records.set(index, new CatalogPublication(record.routeId(), owner, name, record.title(),
+                        record.description(), record.visibility(), record.zoneId(), record.version(),
+                        record.codecVersion(), record.serverCreatedAt(), record.sharePath(),
+                        record.apiRoot(), record.payloadSha256(), record.recordedAt()));
+                changed++;
+            }
+            if (changed > 0) writeRecords(records);
+            return changed;
         }
     }
 
@@ -218,8 +294,9 @@ public final class CatalogPublicationRegistry {
         String sharePath = string(object, "sharePath");
         if (!sharePath.equals("/r/" + routeId)) throw invalidRegistry(null);
         String apiRoot = requireApiRoot(string(object, "apiRoot"));
-        String payloadSha256 = requireMatch(
-                string(object, "payloadSha256"), "payload hash", PAYLOAD_HASH);
+        // Empty for a route published from another computer: there is no local payload to hash.
+        String payloadSha256 = optionalString(object, "payloadSha256");
+        if (!payloadSha256.isEmpty()) requireMatch(payloadSha256, "payload hash", PAYLOAD_HASH);
         Instant recordedAt = Instant.parse(string(object, "recordedAt"));
         String description = optionalString(object, "description");
         return new CatalogPublication(

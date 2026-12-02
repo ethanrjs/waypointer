@@ -339,7 +339,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "דערהייַנטיק Waypointer צו ניצן די רוטע",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 אותיות.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "דער טייל־לינק און די צאָל דאַונלאָודס בלייַבן.",
-  "waypointer.screen.publisher_name.field.tooltip": "שטענדיק. Minecraft נאָמען־כּללים גילטן.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, אָדער אַלע.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, אָדער אַלע.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "אַ Minecraft קלאַנג־ID, ווי block.note_block.pling. ליידיק פֿאַר קיין.",

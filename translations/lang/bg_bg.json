@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 знака.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Връзката за споделяне и броят изтегляния се запазват.",
   "waypointer.screen.route_reupload.status.ready": "%1$s и %2$s са готови за качване.",
-  "waypointer.screen.publisher_name.field.tooltip": "Постоянно. Важат правилата за имена в Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 или „Всички“.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 или „Всички“.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID на звук в Minecraft, напр. block.note_block.pling. Празно за без звук.",

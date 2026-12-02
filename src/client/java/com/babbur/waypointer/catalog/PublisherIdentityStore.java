@@ -1,6 +1,7 @@
 package com.babbur.waypointer.catalog;
 
 import com.babbur.waypointer.Waypointer;
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
@@ -33,7 +34,10 @@ import java.util.Objects;
 import java.util.Set;
 
 public final class PublisherIdentityStore {
-    private static final int CURRENT_SCHEMA = 2;
+    /** Adds the Minecraft account link; only written once there is one. */
+    private static final int LINKED_SCHEMA = 3;
+    /** Adds the self-chosen publisher name of earlier versions. */
+    private static final int NAMED_SCHEMA = 2;
     private static final int LEGACY_SCHEMA = 1;
     private static final int MAX_FILE_BYTES = 16 * 1024;
     private static final Set<PosixFilePermission> OWNER_ONLY = EnumSet.of(
@@ -89,7 +93,12 @@ public final class PublisherIdentityStore {
         return file;
     }
 
-    public record IdentityStatus(String status, String publisherId, String publisherName) { }
+    public record IdentityStatus(String status, String publisherId, String publisherName,
+                                 MinecraftLink minecraftLink) {
+        public IdentityStatus(String status, String publisherId, String publisherName) {
+            this(status, publisherId, publisherName, null);
+        }
+    }
 
     public record Diagnostics(IdentityStatus profile, IdentityStatus shared, String comparison) { }
 
@@ -110,7 +119,8 @@ public final class PublisherIdentityStore {
         if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return new IdentityStatus("missing", null, null);
         try {
             PublisherIdentity identity = new PublisherIdentityStore(path).readIdentity();
-            return new IdentityStatus("readable; signing key verified", identity.publisherId(), identity.publisherName());
+            return new IdentityStatus("readable; signing key verified", identity.publisherId(),
+                    identity.publisherName(), identity.minecraftLink());
         } catch (RuntimeException failure) {
             return new IdentityStatus("unreadable or invalid", null, null);
         }
@@ -154,25 +164,32 @@ public final class PublisherIdentityStore {
     public PublisherIdentity load() {
         PublisherIdentity local = readIdentity();
         PublisherIdentity shared = sharedIdentity(local);
-        if (shared == null || !shared.publisherId().equals(local.publisherId())
-                || shared.publisherName() == null) return local;
-        if (local.publisherName() != null) {
-            requireMatchingName(local, shared);
-            return local;
-        }
+        if (shared == null || !shared.publisherId().equals(local.publisherId())) return local;
+        if (shared.publisherName() != null) requireMatchingName(local, shared);
+        boolean adoptName = shared.publisherName() != null && local.publisherName() == null;
+        boolean adoptLink = MinecraftLink.newer(shared.minecraftLink(), local.minecraftLink());
+        if (!adoptName && !adoptLink) return local;
         synchronized (CREATION_LOCK) {
             try (FileChannel channel = FileChannel.open(file.getParent().resolve("identity.lock"),
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                  FileLock ignored = channel.lock()) {
                 PublisherIdentity current = readIdentity();
                 if (!current.publisherId().equals(shared.publisherId())) {
-                    throw new CatalogStorageException("Publisher identity changed while synchronizing its name");
+                    throw new CatalogStorageException("Publisher identity changed while synchronizing it");
                 }
-                requireMatchingName(current, shared);
-                if (current.publisherName() == null) writeReplacement(shared);
+                if (shared.publisherName() != null) requireMatchingName(current, shared);
+                PublisherIdentity next = current;
+                if (current.publisherName() == null && shared.publisherName() != null) {
+                    next = next.withPublisherName(shared.publisherName());
+                }
+                if (MinecraftLink.newer(shared.minecraftLink(), current.minecraftLink())) {
+                    next = next.withMinecraftLink(MinecraftLink.merge(
+                            current.minecraftLink(), shared.minecraftLink()));
+                }
+                if (next != current) writeReplacement(next);
                 return readIdentity();
             } catch (IOException failure) {
-                throw new CatalogStorageException("Could not synchronize the publisher name", failure);
+                throw new CatalogStorageException("Could not synchronize the publisher identity", failure);
             }
         }
     }
@@ -191,7 +208,7 @@ public final class PublisherIdentityStore {
             if (size <= 0 || size > MAX_FILE_BYTES) throw invalidIdentity(null);
             JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             int schema = root.get("schema").getAsInt();
-            if ((schema != LEGACY_SCHEMA && schema != CURRENT_SCHEMA)
+            if (schema < LEGACY_SCHEMA || schema > LINKED_SCHEMA
                     || !PublisherIdentity.ALGORITHM.equals(root.get("algorithm").getAsString())) {
                 throw invalidIdentity(null);
             }
@@ -201,12 +218,14 @@ public final class PublisherIdentityStore {
             KeyFactory keyFactory = KeyFactory.getInstance(PublisherIdentity.ALGORITHM);
             PublicKey publicKey = keyFactory.generatePublic(new X509EncodedKeySpec(publicBytes));
             PrivateKey privateKey = keyFactory.generatePrivate(new PKCS8EncodedKeySpec(privateBytes));
-            String publisherName = schema >= CURRENT_SCHEMA && root.has("publisherName")
+            String publisherName = schema >= NAMED_SCHEMA && root.has("publisherName")
                     ? PublisherNamePolicy.requireValid(
                             root.get("publisherName").getAsString())
                     : null;
+            MinecraftLink link = schema >= LINKED_SCHEMA && root.has("minecraftLink")
+                    ? parseLink(root.get("minecraftLink")) : null;
             PublisherIdentity identity = new PublisherIdentity(
-                    publicKey, privateKey, createdAt, publisherName);
+                    publicKey, privateKey, createdAt, publisherName, link);
             byte[] probe = PublisherIdentity.identityProbe();
             if (!identity.verifies(probe, identity.sign(probe))) throw invalidIdentity(null);
             return identity;
@@ -215,12 +234,55 @@ public final class PublisherIdentityStore {
         }
     }
 
-    public PublisherIdentity savePublisherName(PublisherIdentity identity, String name) {
-        return savePublisherName(identity, name, false);
+    /**
+     * Saves the catalog's link to a Minecraft account in this profile and, for the same signing
+     * key, in the shared copy, so every profile on this computer publishes as that account.
+     */
+    public PublisherIdentity saveMinecraftLink(PublisherIdentity identity, MinecraftLink link) {
+        if (identity == null || link == null) throw new IllegalArgumentException("Identity and link are required");
+        synchronized (CREATION_LOCK) {
+            Path parent = file.getParent();
+            if (parent == null) {
+                throw new CatalogStorageException("Publisher identity path has no parent");
+            }
+            try {
+                Files.createDirectories(parent);
+                try (FileChannel channel = FileChannel.open(parent.resolve("identity.lock"),
+                        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
+                        LinkOption.NOFOLLOW_LINKS);
+                     FileLock ignored = channel.lock()) {
+                    PublisherIdentity stored = readIdentity();
+                    if (!stored.publisherId().equals(identity.publisherId())) {
+                        throw new IllegalStateException(
+                                "Publisher identity changed before its Minecraft link was saved");
+                    }
+                    PublisherIdentity linked = stored.withMinecraftLink(
+                            MinecraftLink.merge(stored.minecraftLink(), link));
+                    writeReplacement(linked);
+                    if (sharedFile != null) {
+                        PublisherIdentity sharedIdentity = sharedIdentity(stored);
+                        if (sharedIdentity != null
+                                && sharedIdentity.publisherId().equals(linked.publisherId())) {
+                            try {
+                                new PublisherIdentityStore(sharedFile).saveMinecraftLink(
+                                        sharedIdentity, linked.minecraftLink());
+                            } catch (RuntimeException failure) {
+                                Waypointer.LOGGER.warn("Could not save the Minecraft link in the shared "
+                                        + "publisher identity; this profile keeps it", failure);
+                            }
+                        }
+                    }
+                    return readIdentity();
+                }
+            } catch (IOException failure) {
+                throw new CatalogStorageException("Could not save the Minecraft account link", failure);
+            }
+        }
     }
 
-    PublisherIdentity saveConfirmedPublisherName(CatalogPublishReceipt receipt) {
-        return savePublisherName(receipt.identity(), receipt.expectedPublisherName(), true);
+    /** Saves a self-chosen name the way earlier versions did; kept for reading and syncing old files. */
+    PublisherIdentity savePublisherName(PublisherIdentity identity, String name) {
+        return savePublisherName(identity, name, false);
     }
 
     private PublisherIdentity savePublisherName(
@@ -305,7 +367,7 @@ public final class PublisherIdentityStore {
             CatalogAtomicFile.replace(
                     file, json, "identity-", PublisherIdentityStore::setOwnerOnlyPermissions);
         } catch (IOException failure) {
-            throw new CatalogStorageException("Could not save the publisher name", failure);
+            throw new CatalogStorageException("Could not save the publisher identity", failure);
         }
     }
 
@@ -325,9 +387,48 @@ public final class PublisherIdentityStore {
         }
     }
 
+    /** A damaged link only costs a fresh proof, never the signing key, so it is dropped. */
+    private static MinecraftLink parseLink(JsonElement element) {
+        try {
+            return parseLinkObject(element.getAsJsonObject());
+        } catch (RuntimeException damaged) {
+            Waypointer.LOGGER.warn("Ignoring an unreadable Minecraft account link in identity.json");
+            return null;
+        }
+    }
+
+    private static MinecraftLink parseLinkObject(JsonObject link) {
+        return new MinecraftLink(
+                link.get("accountPublisherId").getAsString(),
+                link.get("minecraftUuid").getAsString(),
+                link.get("minecraftName").getAsString(),
+                link.get("publisherName").getAsString(),
+                link.get("verified").getAsBoolean(),
+                link.get("linkExpiresAt").getAsLong(),
+                Instant.parse(link.get("linkedAt").getAsString()),
+                link.has("deviceRoutesOwner") ? link.get("deviceRoutesOwner").getAsString() : null);
+    }
+
+    private static JsonObject serializeLink(MinecraftLink link) {
+        JsonObject object = new JsonObject();
+        object.addProperty("accountPublisherId", link.accountPublisherId());
+        object.addProperty("minecraftUuid", link.minecraftUuid());
+        object.addProperty("minecraftName", link.minecraftName());
+        object.addProperty("publisherName", link.publisherName());
+        object.addProperty("verified", link.verified());
+        object.addProperty("linkExpiresAt", link.linkExpiresAt());
+        object.addProperty("linkedAt", link.linkedAt().toString());
+        object.addProperty("deviceRoutesOwner", link.deviceRoutesOwner());
+        return object;
+    }
+
+    /**
+     * Files without a link keep the previous schema so an older Waypointer can still read them;
+     * a linked file needs this version to keep its link.
+     */
     private static String serialize(PublisherIdentity identity) {
         JsonObject root = new JsonObject();
-        root.addProperty("schema", CURRENT_SCHEMA);
+        root.addProperty("schema", identity.linked() ? LINKED_SCHEMA : NAMED_SCHEMA);
         root.addProperty("algorithm", PublisherIdentity.ALGORITHM);
         root.addProperty("publicKeySpki",
                 PublisherIdentity.base64Url(identity.publicKeyEncoded()));
@@ -337,6 +438,7 @@ public final class PublisherIdentityStore {
         if (identity.publisherName() != null) {
             root.addProperty("publisherName", identity.publisherName());
         }
+        if (identity.linked()) root.add("minecraftLink", serializeLink(identity.minecraftLink()));
         return root.toString() + System.lineSeparator();
     }
 

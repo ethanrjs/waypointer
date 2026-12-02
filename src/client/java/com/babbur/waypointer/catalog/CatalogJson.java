@@ -11,6 +11,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -175,6 +176,65 @@ final class CatalogJson {
         }
     }
 
+    private static final Pattern SERVER_ID = Pattern.compile("[0-9a-f]{40}");
+
+    static String parseMinecraftChallenge(String json) {
+        JsonObject root = object(JsonParser.parseString(json), "challenge response");
+        String serverId = requiredString(root, "serverId", 40);
+        if (!SERVER_ID.matcher(serverId).matches()) {
+            throw new IllegalArgumentException("serverId has an invalid format");
+        }
+        return serverId;
+    }
+
+    static final int MAX_PUBLISHER_ROUTES = 200;
+
+    /** The account's own routes; entries that do not parse are skipped, duplicates kept once. */
+    static List<CatalogRouteSummary> parsePublisherRoutes(String json) {
+        JsonObject root = object(JsonParser.parseString(json), "publisher routes response");
+        JsonArray values = array(root.get("routes"), "routes");
+        if (values.size() > MAX_PUBLISHER_ROUTES) {
+            throw new IllegalArgumentException("Publisher routes response has too many routes");
+        }
+        List<CatalogRouteSummary> routes = new ArrayList<>(values.size());
+        Set<String> ids = new HashSet<>();
+        for (JsonElement value : values) {
+            try {
+                CatalogRouteSummary route = parseSummary(object(value, "route"));
+                if (ids.add(route.id())) routes.add(route);
+            } catch (IllegalArgumentException ignored) {
+                // One malformed entry must not hide the others.
+            }
+        }
+        return List.copyOf(routes);
+    }
+
+    static String minecraftLinkBody(String serverId, String username) {
+        if (serverId == null || !SERVER_ID.matcher(serverId).matches()) {
+            throw new IllegalArgumentException("serverId has an invalid format");
+        }
+        JsonObject root = new JsonObject();
+        root.addProperty("serverId", serverId);
+        root.addProperty("username", requireLength(username, "username", 32));
+        return root.toString();
+    }
+
+    static MinecraftLink parseMinecraftLink(String json, String username, Instant linkedAt) {
+        JsonObject root = object(JsonParser.parseString(json), "link response");
+        if (!root.has("linkExpiresAt") || !root.get("linkExpiresAt").isJsonPrimitive()) {
+            throw new IllegalArgumentException("linkExpiresAt must be a number");
+        }
+        return new MinecraftLink(
+                requiredString(root, "publisherId", 46),
+                requiredString(root, "minecraftUuid", 32),
+                username,
+                requiredString(root, "publisherName", 16),
+                optionalBoolean(root, "verified", false),
+                optionalNonNegativeLong(root, "linkExpiresAt", 0L),
+                linkedAt,
+                null);
+    }
+
     static String publishBody(CatalogPublishRequest request) {
         JsonObject root = new JsonObject();
         root.addProperty("payload",
@@ -185,10 +245,6 @@ final class CatalogJson {
         root.addProperty("visibility", request.visibility().wireName());
         if (request.zoneId() != null && !request.zoneId().isBlank()) {
             root.addProperty("zoneId", requireLength(request.zoneId(), "zoneId", 64));
-        }
-        if (request.publisherName() != null) {
-            root.addProperty("publisherName",
-                    PublisherNamePolicy.requireValid(request.publisherName()));
         }
         return root.toString();
     }

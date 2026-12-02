@@ -631,7 +631,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 merkkiä.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Jakolinkki ja latausmäärä säilyvät.",
   "waypointer.screen.route_reupload.status.ready": "%1$s ja %2$s valmiina lähetettäväksi.",
-  "waypointer.screen.publisher_name.field.tooltip": "Pysyvä. Minecraftin nimisäännöt pätevät.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 tai Kaikki.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 tai Kaikki.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraftin äänitunnus, kuten block.note_block.pling. Tyhjä = ei ääntä.",

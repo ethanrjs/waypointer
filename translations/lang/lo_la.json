@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "ອັບເດດ Waypointer ເພື່ອໃຊ້ເສັ້ນທາງນີ້",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 ຕົວອັກສອນ.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "ລິ້ງແບ່ງປັນ ແລະ ຈຳນວນດາວໂຫຼດຈະຍັງຄົງຢູ່.",
-  "waypointer.screen.publisher_name.field.tooltip": "ຖາວອນ. ໃຊ້ກົດການຕັ້ງຊື່ຂອງ Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ຫຼື ທັງໝົດ.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ຫຼື ທັງໝົດ.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID ສຽງຂອງ Minecraft ເຊັ່ນ block.note_block.pling. ປ່ອຍວ່າງໄວ້ຖ້າບໍ່ຕ້ອງການ.",

@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Aġġorna Waypointer biex tuża din ir-rotta",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 karattru.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Il-link tal-qsim u l-għadd tad-downloads jibqgħu.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanenti. Japplikaw ir-regoli tal-ismijiet ta' Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, jew Kollha.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, jew Kollha.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID ta' ħoss ta' Minecraft, bħal block.note_block.pling. Vojt għal xejn.",

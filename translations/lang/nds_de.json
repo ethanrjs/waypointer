@@ -53,7 +53,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Bring Waypointer op'n niegen Stand, um disse Route to bruken",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 Teken.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "De Deel-Link un de Download-Tall blievt.",
-  "waypointer.screen.publisher_name.field.tooltip": "För jümmer. De Minecraft-Naamregeln gellt.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 oder All.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 oder All.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "En Minecraft-Sound-ID, as block.note_block.pling. Leddig för keen.",

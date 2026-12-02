@@ -209,8 +209,8 @@ final class PublishedRouteEditScreen extends Screen {
         if (identity == null || !changed() || validation() != null) return;
         CatalogRouteUpdate update = metadataUpdate();
         MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, parent, publication, "edit",
-                bodySent -> CatalogPublicationManager.update(
-                        catalogClient, identity, registry, publication, update, null, bodySent),
+                (progress, bodySent) -> CatalogPublicationManager.update(catalogClient, parent.linker(),
+                        identity, registry, publication, update, null, progress, bodySent),
                 null));
     }
 

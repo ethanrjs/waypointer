@@ -551,7 +551,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 letters.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "The sharing link and the tally of downloads remain.",
   "waypointer.screen.route_reupload.status.ready": "%1$s and %2$s are ready to be sent.",
-  "waypointer.screen.publisher_name.field.tooltip": "Everlasting. Minecraft's laws of naming apply.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, or The Whole.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, or The Whole.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "A Minecraft sound ID, as block.note_block.pling. Leave it blank for none.",

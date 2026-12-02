@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 ตัวอักษร",
   "waypointer.screen.route_reupload.action.upload.tooltip": "ลิงก์แชร์และจำนวนดาวน์โหลดจะคงอยู่",
   "waypointer.screen.route_reupload.status.ready": "%1$s และ %2$s พร้อมอัปโหลด",
-  "waypointer.screen.publisher_name.field.tooltip": "ถาวร ใช้กฎการตั้งชื่อของ Minecraft",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 หรือ ทั้งหมด",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 หรือ ทั้งหมด",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID เสียงของ Minecraft เช่น block.note_block.pling เว้นว่างหากไม่ต้องการเสียง",

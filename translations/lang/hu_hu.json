@@ -281,7 +281,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Az útvonal használatához frissítse a Waypointert",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 karakter.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "A megosztási hivatkozás és a letöltésszám megmarad.",
-  "waypointer.screen.publisher_name.field.tooltip": "Végleges. A Minecraft névszabályai érvényesek.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, vagy Mind.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, vagy Mind.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft hangazonosító, pl. block.note_block.pling. Üresen nincs hang.",

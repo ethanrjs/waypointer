@@ -79,7 +79,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Ажурирајте Waypointer да бисте користили ову руту",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 знакова.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Линк за дељење и број преузимања остају.",
-  "waypointer.screen.publisher_name.field.tooltip": "Трајно. Важе правила за Minecraft имена.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 или „Све“.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 или „Све“.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID Minecraft звука, нпр. block.note_block.pling. Празно за без звука.",

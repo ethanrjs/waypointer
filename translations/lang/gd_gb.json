@@ -56,7 +56,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Ùraich Waypointer gus an t-slighe seo a chleachdadh",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 caractar.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Fanaidh an ceangal co-roinnidh is cunntas nan luchdaidhean a-nuas.",
-  "waypointer.screen.publisher_name.field.tooltip": "Maireannach. Tha riaghailtean ainmean Minecraft an sàs.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, no Na h-uile.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, no Na h-uile.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID fuaime Minecraft, mar block.note_block.pling. Fàg bàn airson gun fhuaim.",

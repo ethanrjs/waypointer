@@ -629,7 +629,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10–500 märki.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Jagamislink ja allalaadimiste arv jäävad alles.",
   "waypointer.screen.route_reupload.status.ready": "%1$s ja %2$s üleslaadimiseks valmis.",
-  "waypointer.screen.publisher_name.field.tooltip": "Püsiv. Kehtivad Minecrafti nimereeglid.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0–32 või Kõik.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0–32 või Kõik.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecrafti heli ID, nt block.note_block.pling. Tühi = heli puudub.",

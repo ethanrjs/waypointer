@@ -168,7 +168,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Fernij Waypointer om dizze rûte te brûken",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 tekens.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "De dielkeppeling en it oantal downloads bliuwe.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanint. De nammeregels fan Minecraft jilde.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, of Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, of Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "In Minecraft-lûd-ID, lykas block.note_block.pling. Leech foar gjin.",

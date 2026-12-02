@@ -1,6 +1,7 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogApiException;
+import com.babbur.waypointer.catalog.MinecraftLinkException;
 
 import java.util.Set;
 import java.util.concurrent.CompletionException;
@@ -9,8 +10,8 @@ import java.util.concurrent.ExecutionException;
 /**
  * Which page of the three-page publish flow is showing, and what its footer buttons do. The
  * publish session stays the source of truth: a running publish always shows the progress page,
- * and a publish that stops short of a result (the publisher-name prompt, an edit) returns to the
- * visibility page where it can be started again.
+ * and a publish that stops short of a result (an edit) returns to the visibility page where it
+ * can be started again.
  */
 final class RoutePublishFlow {
     enum Page { DETAILS, VISIBILITY, PROGRESS }
@@ -48,8 +49,7 @@ final class RoutePublishFlow {
         if (phase != null && phase.busy()) {
             page = Page.PROGRESS;
         } else if (page == Page.PROGRESS && (phase == null
-                || phase == CatalogPublishSession.Phase.IDLE
-                || phase == CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME)) {
+                || phase == CatalogPublishSession.Phase.IDLE)) {
             page = Page.VISIBILITY;
         }
         return page != before;
@@ -117,6 +117,9 @@ final class RoutePublishFlow {
         while ((cause instanceof CompletionException || cause instanceof ExecutionException)
                 && cause.getCause() != null) {
             cause = cause.getCause();
+        }
+        if (cause instanceof MinecraftLinkException link) {
+            return link.reason() == MinecraftLinkException.Reason.WRONG_ACCOUNT ? Recovery.NONE : Recovery.RETRY;
         }
         if (!(cause instanceof CatalogApiException api)) return Recovery.RETRY;
         if (api.status() >= 200 && api.status() < 300) return Recovery.NONE;

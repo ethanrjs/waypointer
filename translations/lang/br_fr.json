@@ -554,7 +554,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Hizivait Waypointer evit implijout an hent-mañ",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 arouezenn.",
   "waypointer.screen.route_reupload.status.ready": "%1$s ha %2$s prest da vezañ kaset.",
-  "waypointer.screen.publisher_name.field.tooltip": "Peurbadus. Reolennoù anvioù Minecraft a dalvez.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, pe An holl.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, pe An holl.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Un ID son Minecraft, evel block.note_block.pling. Goullo evit hini ebet.",

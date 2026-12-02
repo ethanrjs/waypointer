@@ -257,7 +257,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "I-update ang Waypointer para magamit ang rutang ito",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 character.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Mananatili ang share link at bilang ng download.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanente. Sinusunod ang mga patakaran sa pangalan ng Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, o Lahat.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, o Lahat.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Isang sound ID ng Minecraft, gaya ng block.note_block.pling. Iwanang blangko para wala.",

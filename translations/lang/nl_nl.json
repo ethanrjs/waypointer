@@ -626,7 +626,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 tekens.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "De deellink en het aantal downloads blijven behouden.",
   "waypointer.screen.route_reupload.status.ready": "%1$s en %2$s klaar om te uploaden.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanent. De naamregels van Minecraft gelden.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, of Alle.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, of Alle.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Een Minecraft-geluids-ID, zoals block.note_block.pling. Leeg voor geen.",

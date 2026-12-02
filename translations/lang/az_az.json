@@ -620,7 +620,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 simvol.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Paylaşma linki və yükləmə sayı qalır.",
   "waypointer.screen.route_reupload.status.ready": "%1$s və %2$s yükləməyə hazırdır.",
-  "waypointer.screen.publisher_name.field.tooltip": "Daimi. Minecraft ad qaydaları tətbiq olunur.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 və ya Hamısı.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 və ya Hamısı.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft səs ID-si, məsələn block.note_block.pling. Boş: səs yoxdur.",

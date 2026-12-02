@@ -514,7 +514,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Был маршрутты ҡулланыу өсөн Waypointer-ҙы яңыртығыҙ",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 билдә.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Бүлешеү һылтанмаһы һәм йөкләүҙәр һаны һаҡлана.",
-  "waypointer.screen.publisher_name.field.tooltip": "Даими. Minecraft исем ҡағиҙәләре ҡулланыла.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 йәки Барыһы.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 йәки Барыһы.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft тауыш ID-һы, мәҫәлән block.note_block.pling. Буш булһа, тауыш юҡ.",

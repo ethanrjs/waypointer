@@ -178,7 +178,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Përditëso Waypointer për të përdorur këtë rrugë",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 karaktere.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Lidhja e ndarjes dhe numri i shkarkimeve mbeten.",
-  "waypointer.screen.publisher_name.field.tooltip": "E përhershme. Zbatohen rregullat e emrave të Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, ose Të gjitha.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, ose Të gjitha.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Një ID tingulli Minecraft, si block.note_block.pling. Bosh për asnjë.",

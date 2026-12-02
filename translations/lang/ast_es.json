@@ -624,7 +624,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 caráuteres.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "L'enllaz pa compartir y les descargues caltiénense.",
   "waypointer.screen.route_reupload.status.ready": "%1$s y %2$s llistos pa xubir.",
-  "waypointer.screen.publisher_name.field.tooltip": "Permanente. Aplíquense les regles de nomes de Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, o Toos.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, o Toos.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Un ID de soníu de Minecraft, como block.note_block.pling. Baleru pa nengún.",

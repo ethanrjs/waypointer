@@ -630,7 +630,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 znakova.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Link za dijeljenje i broj preuzimanja ostaju.",
   "waypointer.screen.route_reupload.status.ready": "%1$s i %2$s spremno za otpremanje.",
-  "waypointer.screen.publisher_name.field.tooltip": "Trajno. Važe pravila za Minecraft imena.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 ili „Sve“.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 ili „Sve“.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID Minecraft zvuka, npr. block.note_block.pling. Prazno za bez zvuka.",

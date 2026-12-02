@@ -127,7 +127,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Atjauniniet Waypointer, lai izmantotu šo maršrutu",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 rakstzīmes.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Kopīgošanas saite un lejupielāžu skaits saglabājas.",
-  "waypointer.screen.publisher_name.field.tooltip": "Neatgriezeniski. Spēkā Minecraft vārdu noteikumi.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 vai Visi.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 vai Visi.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft skaņas ID, piem., block.note_block.pling. Tukšs – bez skaņas.",

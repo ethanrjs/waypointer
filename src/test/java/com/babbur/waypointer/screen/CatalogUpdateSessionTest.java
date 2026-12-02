@@ -27,7 +27,7 @@ class CatalogUpdateSessionTest {
     void anUpdateWalksUploadReviewAndPublishedLikeAFirstPublish() {
         List<Runnable> signals = new ArrayList<>();
         List<CompletableFuture<CatalogPublication>> requests = new ArrayList<>();
-        CatalogUpdateSession session = new CatalogUpdateSession(bodySent -> {
+        CatalogUpdateSession session = new CatalogUpdateSession((progress, bodySent) -> {
             signals.add(bodySent);
             CompletableFuture<CatalogPublication> request = new CompletableFuture<>();
             requests.add(request);
@@ -67,7 +67,7 @@ class CatalogUpdateSessionTest {
     void failuresOfferTheSameRecoveriesAsAFirstPublishAndRetriesIgnoreStaleSignals() {
         List<Runnable> signals = new ArrayList<>();
         List<CompletableFuture<CatalogPublication>> requests = new ArrayList<>();
-        CatalogUpdateSession session = new CatalogUpdateSession(bodySent -> {
+        CatalogUpdateSession session = new CatalogUpdateSession((progress, bodySent) -> {
             signals.add(bodySent);
             CompletableFuture<CatalogPublication> request = new CompletableFuture<>();
             requests.add(request);
@@ -107,8 +107,51 @@ class CatalogUpdateSessionTest {
     }
 
     @Test
+    void verifyingTheAccountComesFirstAndALinkFailureOffersARetry() {
+        List<com.babbur.waypointer.catalog.MinecraftAccountLinker.Progress> progress = new ArrayList<>();
+        List<Runnable> signals = new ArrayList<>();
+        List<CompletableFuture<CatalogPublication>> requests = new ArrayList<>();
+        CatalogUpdateSession session = new CatalogUpdateSession((verifying, bodySent) -> {
+            progress.add(verifying);
+            signals.add(bodySent);
+            CompletableFuture<CatalogPublication> request = new CompletableFuture<>();
+            requests.add(request);
+            return request;
+        });
+        List<CatalogPublishSession.Phase> seen = new ArrayList<>();
+        session.setListener(state -> seen.add(state.phase()));
+
+        session.start();
+        progress.getFirst().verifying(true);
+        assertEquals(CatalogPublishSession.Phase.VERIFYING_ACCOUNT, session.state().phase());
+        assertTrue(session.state().busy());
+        signals.getFirst().run();
+        assertEquals(CatalogPublishSession.Phase.VERIFYING_ACCOUNT, session.state().phase(),
+                "nothing is uploaded before the account is verified");
+        progress.getFirst().verifying(false);
+        assertEquals(PUBLISHING, session.state().phase());
+        progress.getFirst().verifying(false);
+        signals.getFirst().run();
+        assertEquals(AWAITING_REVIEW, session.state().phase());
+        progress.getFirst().verifying(true);
+        assertEquals(CatalogPublishSession.Phase.VERIFYING_ACCOUNT, session.state().phase(),
+                "a relink after the catalog asked for one shows again");
+        assertFalse(session.state().bodySent());
+        requests.getFirst().completeExceptionally(new com.babbur.waypointer.catalog.MinecraftLinkException(
+                com.babbur.waypointer.catalog.MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, "down"));
+        assertEquals(FAILED, session.state().phase());
+        assertEquals(RoutePublishFlow.Primary.RETRY, CatalogUpdateSession.primary(session.state()));
+        progress.getFirst().verifying(true);
+        assertEquals(FAILED, session.state().phase(), "a finished attempt ignores late progress");
+        assertEquals(RoutePublishFlow.Primary.DONE, CatalogUpdateSession.primary(
+                new CatalogUpdateSession.State(FAILED, false, new com.babbur.waypointer.catalog.MinecraftLinkException(
+                        com.babbur.waypointer.catalog.MinecraftLinkException.Reason.WRONG_ACCOUNT, "other"), null, 2)));
+        assertTrue(seen.contains(CatalogPublishSession.Phase.VERIFYING_ACCOUNT));
+    }
+
+    @Test
     void anOperationThatThrowsBecomesAFailureInsteadOfEscaping() {
-        CatalogUpdateSession session = new CatalogUpdateSession(bodySent -> {
+        CatalogUpdateSession session = new CatalogUpdateSession((progress, bodySent) -> {
             throw new IllegalArgumentException("no routes");
         });
         session.start();

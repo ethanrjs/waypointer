@@ -64,7 +64,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Обновите Waypointer, чтобы использовать этотъ маршрутъ",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 символовъ.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Ссылка и счетчикъ загрузокъ сохранятся.",
-  "waypointer.screen.publisher_name.field.tooltip": "Измѣнить нельзя. Дѣйствуютъ правила именъ Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 или «Всѣ».",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 или «Всѣ».",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID звука Minecraft, напримѣръ block.note_block.pling. Пусто — безъ звука.",

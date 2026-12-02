@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 signoj.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "La kunhaviga ligilo kaj la nombro de elŝutoj restas.",
   "waypointer.screen.route_reupload.status.ready": "%1$s kaj %2$s pretaj por alŝuto.",
-  "waypointer.screen.publisher_name.field.tooltip": "Konstanta. Validas la reguloj por Minecraft-nomoj.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, aŭ Ĉiuj.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, aŭ Ĉiuj.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "Minecraft-sona ID, ekz. block.note_block.pling. Malplena por neniu.",

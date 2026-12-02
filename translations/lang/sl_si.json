@@ -106,7 +106,6 @@
   "waypointer.screen.route_catalog.state.unsupported_line": "Posodobite Waypointer, da uporabite to pot",
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 znakov.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Povezava za deljenje in število prenosov ostaneta.",
-  "waypointer.screen.publisher_name.field.tooltip": "Trajno. Veljajo pravila za imena v Minecraftu.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32 ali »Vsi«.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32 ali »Vsi«.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID zvoka Minecraft, npr. block.note_block.pling. Prazno za brez zvoka.",

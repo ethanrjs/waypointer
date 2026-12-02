@@ -11,6 +11,7 @@ import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogPublishResult;
+import com.babbur.waypointer.catalog.MinecraftLinkException;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteInstaller;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
@@ -329,8 +330,11 @@ public final class ScreenGallery {
         context.waitTicks(2);
         context.takeScreenshot("gallery-publish-visibility-unlisted" + suffix);
 
-        publishState(context, "PUBLISHING", false, null, false);
+        publishState(context, "VERIFYING_ACCOUNT", false, null, false);
         publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-progress-verifying" + suffix);
+        publishState(context, "PUBLISHING", false, null, false);
+        context.waitTicks(3);
         context.takeScreenshot("gallery-publish-progress-uploading" + suffix);
         publishState(context, "AWAITING_REVIEW", true, null, false);
         context.waitTicks(30);
@@ -351,6 +355,14 @@ public final class ScreenGallery {
         publishState(context, "FAILED", true, new java.util.concurrent.TimeoutException(), false);
         context.waitTicks(3);
         context.takeScreenshot("gallery-publish-progress-no-response" + suffix);
+        publishState(context, "FAILED", false, new MinecraftLinkException(
+                MinecraftLinkException.Reason.ACCOUNT_REQUIRED, "gallery"), false);
+        context.waitTicks(3);
+        context.takeScreenshot("gallery-publish-progress-account-required" + suffix);
+        publishState(context, "FAILED", false, new MinecraftLinkException(
+                MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, "gallery"), false);
+        context.waitTicks(3);
+        context.takeScreenshot("gallery-publish-progress-minecraft-unavailable" + suffix);
         context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
     }
 
@@ -770,18 +782,25 @@ public final class ScreenGallery {
         // The progress page, driven by hand: an operation that never completes on its own.
         var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<CatalogPublication>>();
         var sent = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        var verifying = new java.util.concurrent.atomic.AtomicReference<
+                com.babbur.waypointer.catalog.MinecraftAccountLinker.Progress>();
         context.runOnClient(client -> {
             var reupload = MinecraftCompat.screen(client);
             var home = myRoutes(true);
             MinecraftCompat.setScreen(client, new CatalogUpdateProgressScreen(reupload, home, publication,
-                    "gallery", bodySent -> {
+                    "gallery", (progress, bodySent) -> {
                         sent.set(bodySent);
+                        verifying.set(progress);
+                        progress.verifying(true);
                         var future = new java.util.concurrent.CompletableFuture<CatalogPublication>();
                         pending.set(future);
                         return future;
                     }, null));
         });
         layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-update-verifying", scale, width, height));
+        context.runOnClient(client -> verifying.get().verifying(false));
+        context.waitTicks(3);
         context.takeScreenshot(sized("route-update-uploading", scale, width, height));
         context.runOnClient(client -> sent.get().run());
         context.waitTicks(30);
@@ -795,7 +814,7 @@ public final class ScreenGallery {
         context.runOnClient(client -> {
             var reupload = MinecraftCompat.screen(client);
             MinecraftCompat.setScreen(client, new CatalogUpdateProgressScreen(reupload, myRoutes(true), publication,
-                    "gallery", bodySent -> {
+                    "gallery", (progress, bodySent) -> {
                         bodySent.run();
                         return java.util.concurrent.CompletableFuture.completedFuture(publication);
                     }, null));

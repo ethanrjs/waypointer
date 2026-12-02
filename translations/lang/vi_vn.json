@@ -632,7 +632,6 @@
   "waypointer.screen.route_publish.field.description.tooltip": "10-500 ký tự.",
   "waypointer.screen.route_reupload.action.upload.tooltip": "Liên kết chia sẻ và lượt tải được giữ nguyên.",
   "waypointer.screen.route_reupload.status.ready": "%1$s và %2$s sẵn sàng tải lên.",
-  "waypointer.screen.publisher_name.field.tooltip": "Vĩnh viễn. Áp dụng quy tắc tên Minecraft.",
   "waypointer.settings.setting.sequencePreviousWaypointCount.tooltip": "0-32, hoặc Tất cả.",
   "waypointer.settings.setting.sequenceNextWaypointCount.tooltip": "0-32, hoặc Tất cả.",
   "waypointer.settings.setting.etherwarpAlignmentSound.tooltip": "ID âm thanh Minecraft, như block.note_block.pling. Để trống nếu không dùng.",

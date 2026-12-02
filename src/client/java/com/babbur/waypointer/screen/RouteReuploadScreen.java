@@ -194,11 +194,12 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
         CatalogRouteUpdate metadata = parent.metadataUpdate();
         MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, parent.home(), publication,
                 "re-upload",
-                bodySent -> CompletableFuture.supplyAsync(() -> CatalogProtocol.prepareCatalogPayload(chosen))
+                (progress, bodySent) -> CompletableFuture.supplyAsync(
+                                () -> CatalogProtocol.prepareCatalogPayload(chosen))
                         .thenCompose(prepared -> CatalogPublicationManager.update(
-                                catalogClient, identity, registry, publication,
+                                catalogClient, parent.home().linker(), identity, registry, publication,
                                 replacementUpdate(metadata, prepared.payload(), zoneId),
-                                prepared.payloadSha256(), bodySent)),
+                                prepared.payloadSha256(), progress, bodySent)),
                 updated -> {
                     var sources = PublishedSources.active();
                     if (sources != null) {

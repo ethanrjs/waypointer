@@ -19,6 +19,11 @@ public record CatalogPublication(
         String payloadSha256,
         Instant recordedAt) {
 
+    /** Known only from the catalog's list for the account: published from another computer. */
+    public boolean fromAnotherDevice() {
+        return payloadSha256 == null || payloadSha256.isEmpty();
+    }
+
     public String shareUrl() {
         URI api = URI.create(apiRoot);
         URI origin = URI.create(api.getScheme() + "://" + api.getAuthority() + "/");

@@ -19,6 +19,7 @@ import java.util.concurrent.Future;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -316,6 +317,69 @@ class PublisherIdentityStoreTest {
 
         assertEquals(created.publisherId(), named.publisherId());
         assertEquals("LegacyName", store.load().publisherName());
+    }
+
+    @Test
+    void aMinecraftLinkRoundTripsInTheLinkedSchemaAndOlderSchemasStillLoad() throws Exception {
+        Path file = temporaryDirectory.resolve("publisher/identity.json");
+        PublisherIdentityStore store = new PublisherIdentityStore(file);
+        PublisherIdentity created = store.loadOrCreate();
+        assertTrue(Files.readString(file).contains("\"schema\":2"), "unlinked files stay readable by older versions");
+        assertFalse(created.linked());
+        assertEquals(created.publisherId(), created.accountPublisherId());
+
+        MinecraftLink link = TestMinecraftLinks.link(TestMinecraftLinks.ACCOUNT);
+        PublisherIdentity linked = store.saveMinecraftLink(created, link);
+        String json = Files.readString(file);
+        PublisherIdentity reloaded = new PublisherIdentityStore(file).load();
+
+        assertTrue(json.contains("\"schema\":3"));
+        assertFalse(json.toLowerCase(java.util.Locale.ROOT).contains("token"));
+        assertEquals(link, reloaded.minecraftLink());
+        assertEquals(TestMinecraftLinks.ACCOUNT, linked.accountPublisherId());
+        assertEquals(created.publisherId(), reloaded.publisherId(), "the device key is unchanged");
+        assertEquals(TestMinecraftLinks.ACCOUNT, store.inspect().profile().minecraftLink().accountPublisherId());
+
+        // A damaged link costs only a fresh proof, never the signing key.
+        Files.writeString(file, json.replace("\"minecraftUuid\":\"", "\"minecraftUuid\":\"zz"));
+        PublisherIdentity damaged = new PublisherIdentityStore(file).load();
+        assertEquals(created.publisherId(), damaged.publisherId());
+        assertNull(damaged.minecraftLink());
+
+        Files.writeString(file, json.replace("\"schema\":3", "\"schema\":4"));
+        assertThrows(CatalogStorageException.class, () -> new PublisherIdentityStore(file).load());
+        assertThrows(IllegalStateException.class, () -> store.saveMinecraftLink(
+                PublisherIdentity.generate(java.time.Instant.EPOCH), link));
+    }
+
+    @Test
+    void theNewestLinkIsSharedBetweenProfilesAndKeepsTheFirstRoutesOwner() throws Exception {
+        Path shared = temporaryDirectory.resolve("computer/identity.json");
+        PublisherIdentityStore first = PublisherIdentityStore.forProfile(
+                temporaryDirectory.resolve("a/identity.json"), shared);
+        PublisherIdentityStore second = PublisherIdentityStore.forProfile(
+                temporaryDirectory.resolve("b/identity.json"), shared);
+        PublisherIdentity identity = first.loadOrCreate();
+        assertEquals(identity.publisherId(), second.loadOrCreate().publisherId());
+
+        first.saveMinecraftLink(identity, TestMinecraftLinks.link(TestMinecraftLinks.ACCOUNT));
+        assertEquals(TestMinecraftLinks.ACCOUNT, second.load().accountPublisherId(),
+                "another launcher profile picks up the link");
+        assertEquals(TestMinecraftLinks.ACCOUNT,
+                new PublisherIdentityStore(temporaryDirectory.resolve("b/identity.json")).load().accountPublisherId());
+
+        MinecraftLink newer = new MinecraftLink(TestMinecraftLinks.OTHER_ACCOUNT,
+                MinecraftLink.uuidHex(TestMinecraftLinks.OTHER_PROFILE), "Someone_2", "Someone_2", true,
+                TestMinecraftLinks.NOW.plusSeconds(3600).getEpochSecond(), TestMinecraftLinks.NOW, null);
+        PublisherIdentity switched = second.saveMinecraftLink(second.load(), newer);
+        assertEquals(TestMinecraftLinks.OTHER_ACCOUNT, switched.accountPublisherId());
+        assertEquals(TestMinecraftLinks.ACCOUNT, switched.minecraftLink().deviceRoutesOwner());
+        PublisherIdentity firstAgain = first.load();
+        assertEquals(TestMinecraftLinks.OTHER_ACCOUNT, firstAgain.accountPublisherId());
+        assertEquals(TestMinecraftLinks.ACCOUNT, firstAgain.minecraftLink().deviceRoutesOwner());
+        assertTrue(MinecraftLink.newer(newer, TestMinecraftLinks.link(TestMinecraftLinks.ACCOUNT)));
+        assertFalse(MinecraftLink.newer(null, newer));
+        assertEquals(newer, MinecraftLink.merge(newer, null));
     }
 
     @Test
