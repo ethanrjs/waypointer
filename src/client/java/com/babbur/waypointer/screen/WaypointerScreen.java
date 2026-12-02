@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.render.HudCaching;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
@@ -1320,8 +1321,9 @@ public final class WaypointerScreen extends Screen {
             items.add(ContextMenuOverlay.Item.of(
                     Component.translatable("waypointer.screen.main.menu.copy_route_id"),
                     routeId, () -> {
-                        if (minecraft != null) minecraft.keyboardHandler.setClipboard(routeId);
-                        flashMainNotice(Component.translatable("waypointer.screen.main.copied_id", routeId));
+                        flashMainNotice(SafeClipboard.set(routeId)
+                                ? Component.translatable("waypointer.screen.main.copied_id", routeId)
+                                : Component.translatable("waypointer.common.copy_failed"));
                     }).withIcon(Icons.Icon.SHARE));
         }
         items.add(canMoveRouteZone(group)

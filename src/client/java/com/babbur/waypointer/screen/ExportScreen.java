@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.WaypointerClient;
@@ -535,17 +536,21 @@ public final class ExportScreen extends Screen {
     }
 
     private void copyToClipboard(Button button) {
-        minecraft.keyboardHandler.setClipboard(encoded);
+        boolean copied = SafeClipboard.set(encoded);
         copyFeedbackUntil = System.currentTimeMillis() + COPIED_FEEDBACK_MS;
-        copyButton.setMessage(GuiTokens.colored(
-                Component.translatable("waypointer.common.copied"), GuiTokens.SUCCESS));
+        copyButton.setMessage(copyFeedback(copied));
     }
 
     private void copyAsCodeBlock(Button button) {
-        minecraft.keyboardHandler.setClipboard(ExportPolicy.codeBlockPayload(encoded));
+        boolean copied = SafeClipboard.set(ExportPolicy.codeBlockPayload(encoded));
         copyCodeBlockFeedbackUntil = System.currentTimeMillis() + COPIED_FEEDBACK_MS;
-        copyCodeBlockButton.setMessage(GuiTokens.colored(
-                Component.translatable("waypointer.common.copied"), GuiTokens.SUCCESS));
+        copyCodeBlockButton.setMessage(copyFeedback(copied));
+    }
+
+    static Component copyFeedback(boolean copied) {
+        return copied
+                ? GuiTokens.colored(Component.translatable("waypointer.common.copied"), GuiTokens.SUCCESS)
+                : GuiTokens.colored(Component.translatable("waypointer.common.copy_failed"), GuiTokens.DANGER);
     }
 
     private void updateCopyFeedback() {

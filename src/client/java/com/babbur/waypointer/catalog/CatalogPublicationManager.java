@@ -42,6 +42,17 @@ public final class CatalogPublicationManager {
             CatalogPublication publication,
             CatalogRouteUpdate update,
             String payloadSha256) {
+        return update(client, identity, registry, publication, update, payloadSha256, null);
+    }
+
+    public static CompletableFuture<CatalogPublication> update(
+            RouteCatalogClient client,
+            PublisherIdentity identity,
+            CatalogPublicationRegistry registry,
+            CatalogPublication publication,
+            CatalogRouteUpdate update,
+            String payloadSha256,
+            Runnable bodySent) {
         if (client == null || identity == null || registry == null || publication == null
                 || update == null) {
             throw new IllegalArgumentException("Publication update dependencies are required");
@@ -54,7 +65,7 @@ public final class CatalogPublicationManager {
             throw new IllegalArgumentException(
                     "The publication belongs to a different catalog service");
         }
-        return client.updateRoute(publication.routeId(), update, identity)
+        return client.updateRoute(publication.routeId(), update, identity, bodySent)
                 .thenApply(route -> {
                     try {
                         CatalogPublication updated = registry.recordUpdate(

@@ -12,12 +12,16 @@ import java.net.http.HttpRequest;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Flow;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -246,6 +250,58 @@ class RouteCatalogClientTest {
     }
 
     @Test
+    void preparedPublishSignalsOnceTheUnchangedBodyHasBeenTaken() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        CatalogProtocol.PreparedCatalogPayload prepared =
+                CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
+        CatalogPublishRequest request = new CatalogPublishRequest(
+                prepared.payload(), "Route", "Description",
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Tester");
+        RecordingTransport plain = publishTransport(identity, "Tester");
+        client(plain).publishPreparedRoute(request, identity, prepared).join();
+        RecordingTransport signalled = publishTransport(identity, "Tester");
+        AtomicInteger sent = new AtomicInteger();
+
+        client(signalled).publishPreparedRoute(request, identity, prepared, sent::incrementAndGet).join();
+
+        assertEquals(0, sent.get(), "nothing has read the body yet");
+        byte[] body = bodyOf(signalled.request);
+        assertEquals(1, sent.get());
+        assertArrayEquals(bodyOf(plain.request), body);
+        assertEquals(body.length, signalled.request.bodyPublisher().orElseThrow().contentLength());
+        assertValidSignature(signalled.request, identity, "POST", "/api/routes", body);
+        bodyOf(signalled.request);
+        assertEquals(1, sent.get(), "a resent body does not signal twice");
+    }
+
+    @Test
+    void sentSignalWaitsForTheLastBufferAndSurvivesAFailingCallback() {
+        AtomicInteger sent = new AtomicInteger();
+        List<String> events = new ArrayList<>();
+        HttpRequest.BodyPublisher publisher = new SentSignalBodyPublisher(
+                HttpRequest.BodyPublishers.ofByteArray(new byte[]{1, 2, 3}),
+                () -> {
+                    events.add("signal");
+                    sent.incrementAndGet();
+                    throw new IllegalStateException("display went away");
+                });
+        AtomicReference<Flow.Subscription> subscription = new AtomicReference<>();
+        publisher.subscribe(new Flow.Subscriber<ByteBuffer>() {
+            @Override public void onSubscribe(Flow.Subscription value) { subscription.set(value); }
+            @Override public void onNext(ByteBuffer item) { events.add("bytes:" + item.remaining()); }
+            @Override public void onError(Throwable error) { events.add("error"); }
+            @Override public void onComplete() { events.add("complete"); }
+        });
+        assertEquals(List.of(), events);
+
+        subscription.get().request(1);
+
+        assertEquals(List.of("bytes:3", "complete", "signal"), events);
+        assertEquals(1, sent.get());
+        assertEquals(3, publisher.contentLength());
+    }
+
+    @Test
     void preparedAndUntrustedPublishRejectChangedBytesBeforeNetworkAccess() {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         CatalogProtocol.PreparedCatalogPayload prepared =
@@ -327,6 +383,35 @@ class RouteCatalogClientTest {
         assertTrue(new String(bodyOf(wrongRoute.request), StandardCharsets.UTF_8).contains("\"zoneId\":\"hub\""));
         assertThrows(IllegalArgumentException.class, () ->
                 client.updateRoute(ID, CatalogRouteUpdate.metadata(null, null, null), identity));
+    }
+
+    @Test
+    void updateSignalsOnceTheUnchangedPatchBodyHasBeenTaken() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        String json = """
+                {"route":{
+                  "id":"%s","title":"Renamed","description":"A longer description text.",
+                  "authorName":"Tester","publisherId":"%s","visibility":"public",
+                  "zoneId":"hub","zoneLabel":"Hub","waypointCount":1,"groupCount":1,
+                  "codecVersion":9,"version":3,"sharePath":"/r/%s"
+                }}
+                """.formatted(ID, identity.publisherId(), ID);
+        CatalogRouteUpdate update = CatalogRouteUpdate.metadata(
+                "Renamed", "A longer description text.", CatalogPublishRequest.Visibility.PUBLIC);
+        RecordingTransport plain = new RecordingTransport(new RouteCatalogClient.Response(
+                200, "application/json", json.getBytes(StandardCharsets.UTF_8)));
+        RecordingTransport signalled = new RecordingTransport(new RouteCatalogClient.Response(
+                200, "application/json", json.getBytes(StandardCharsets.UTF_8)));
+        AtomicInteger sent = new AtomicInteger();
+
+        client(plain).updateRoute(ID, update, identity).join();
+        client(signalled).updateRoute(ID, update, identity, sent::incrementAndGet).join();
+
+        assertEquals(0, sent.get());
+        byte[] body = bodyOf(signalled.request);
+        assertEquals(1, sent.get());
+        assertArrayEquals(bodyOf(plain.request), body);
+        assertValidSignature(signalled.request, identity, "PATCH", "/api/routes/" + ID, body);
     }
 
     @Test

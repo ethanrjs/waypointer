@@ -117,4 +117,25 @@ class OverlayPipelinesTest {
             assertTrue(shader.contains("fragColor = color;"));
         }
     }
+
+    @Test
+    void boxEdgeOutlinesKeepThinningWithDistanceWithoutAMinimumWidth() throws IOException {
+        for (String name : new String[]{"lines.vsh", "antialiased_lines.vsh"}) {
+            String shader = shaderSource(name);
+            assertTrue(shader.contains("width = min(width, blockPixels * 0.1);"), name);
+            assertFalse(shader.contains("max(1.25"), name);
+        }
+        // Aliased edges can't draw under a pixel, so a thinner one shows as a fainter pixel-wide edge.
+        String crisp = shaderSource("lines.vsh");
+        assertTrue(crisp.contains("coverage = min(width, 1.0);"));
+        assertTrue(crisp.contains("width = max(width, 1.0);"));
+        assertTrue(crisp.contains("vertexColor = vec4(Color.rgb, Color.a * coverage);"));
+    }
+
+    private String shaderSource(String name) throws IOException {
+        try (var stream = getClass().getResourceAsStream("/assets/waypointer/shaders/core/" + name)) {
+            assertNotNull(stream, name);
+            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
 }

@@ -60,7 +60,7 @@ class CodecScannerTest {
 
     @Test
     void surfacesCommittedButSemanticallyInvalidKindThreeAsInvalid() {
-        String malformed = committedExplicitDefaultConfig();
+        String malformed = committedInvalidBooleanConfig();
         assertThrows(IllegalArgumentException.class, () -> UniversalShareCodec.decode(malformed));
 
         List<CodecScanner.Match> matches = CodecScanner.scan(malformed);
@@ -345,9 +345,9 @@ class CodecScannerTest {
         return "WP:12^)a&p|zWy@Ie3A~~MMKlKe'Zj]MZxf4}+H4U'P]yT%bJR:o{g_?i&4_&U>zNl6q%6$Ar=4=Juwb_=kgD!%'";
     }
 
-    private static String committedExplicitDefaultConfig() {
+    private static String committedInvalidBooleanConfig() {
 
-        byte[] semantic = {0x3A, 0x08, 0x01};
+        byte[] semantic = {0x3A, 0x08, 0x02};
         int crc = 0xFFFF;
         for (byte b : semantic) {
             crc ^= (b & 0xFF) << 8;

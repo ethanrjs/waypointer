@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
@@ -1363,7 +1364,7 @@ public final class SettingsScreen extends Screen {
     private void copyConfigCode(Button b) {
         try {
             String code = UniversalShareCodec.encodeConfig(config);
-            minecraft.keyboardHandler.setClipboard(code);
+            if (!SafeClipboard.set(code)) throw new IllegalStateException("Clipboard write failed");
             setConfigCodeStatus(GuiTokens.colored(Component.translatable(
                     "waypointer.screen.settings.config.copied"), GuiTokens.SUCCESS));
         } catch (RuntimeException t) {

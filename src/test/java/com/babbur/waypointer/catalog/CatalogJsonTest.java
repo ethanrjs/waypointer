@@ -136,6 +136,7 @@ class CatalogJsonTest {
         CatalogRouteTooNewException tooNew = assertThrows(CatalogRouteTooNewException.class,
                 () -> CatalogRouteInstaller.prepare(details));
         assertEquals("1.14.0", tooNew.requiredModVersion());
+        assertEquals(details.summary().id(), tooNew.route().id(), "the screen can still show the route");
 
         route.addProperty("payload", "WP2:a new prefix too");
         assertEquals("1.14.0", assertThrows(CatalogRouteTooNewException.class,

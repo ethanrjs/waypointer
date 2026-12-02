@@ -15,9 +15,11 @@ class RoutePublishUiStateTest {
                 snapshot(CatalogPublishSession.Phase.LOADING_IDENTITY, null, null, 1), true);
         RoutePublishUiState.Controls publishing = RoutePublishUiState.controls(
                 snapshot(CatalogPublishSession.Phase.PUBLISHING, null, null, 1), true);
+        RoutePublishUiState.Controls reviewing = RoutePublishUiState.controls(
+                snapshot(CatalogPublishSession.Phase.AWAITING_REVIEW, null, null, 1), true);
 
         for (RoutePublishUiState.Controls controls : new RoutePublishUiState.Controls[]{
-                loading, publishing}) {
+                loading, publishing, reviewing}) {
             assertFalse(controls.editable());
             assertFalse(controls.publishEnabled());
             assertFalse(controls.backEnabled());
@@ -88,7 +90,7 @@ class RoutePublishUiStateTest {
             long attempt) {
         return new CatalogPublishSession.Snapshot(
                 phase, null, result, payload, null,
-                false, false, false, attempt);
+                false, false, false, false, attempt);
     }
 
     private static CatalogPublishResult result() {

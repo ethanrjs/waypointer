@@ -2,6 +2,7 @@ package com.babbur.waypointer.core;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.TreeMap;
 
 public record WaypointStyle(Map<String, String> values) {
     public static final WaypointStyle EMPTY = new WaypointStyle(Map.of());
@@ -16,7 +17,10 @@ public record WaypointStyle(Map<String, String> values) {
             if (key != null && value != null && key.length() <= 80 && value.length() <= limit
                     && clean.size() < 128) clean.put(key, value);
         });
-        values = Map.copyOf(clean);
+        // Map.copyOf's iteration order varies per launch, and V11 codes carry styles in that order,
+        // which 1.15.0 receivers require to match their own. Inserting in sorted order keeps that
+        // distribution unchanged but makes equal styles iterate identically within a launch.
+        values = Map.copyOf(new TreeMap<>(clean));
     }
     public boolean isEmpty() { return values.isEmpty(); }
     public WaypointStyle with(String property, Object value) {

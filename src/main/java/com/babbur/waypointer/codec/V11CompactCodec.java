@@ -184,6 +184,10 @@ final class V11CompactCodec {
         JsonObject root = V11Codec.toJson(groups, label, folders);
         JsonArray routes = root.getAsJsonArray("routes");
         for (JsonElement route : routes) withManualColors(route.getAsJsonObject());
+        return encodeShare(root);
+    }
+
+    static byte[] encodeShare(JsonObject root) throws IOException {
         V11Coder coder = start(V11Coder.encoder(CONTEXTS, MIXERS));
         new Grammar(coder).share(root);
         byte[] payload = coder.finish();
@@ -204,8 +208,12 @@ final class V11CompactCodec {
         } catch (RuntimeException invalid) {
             throw new IOException("invalid v11 compact routes: " + invalid.getMessage(), invalid);
         }
-        byte[] again = encode(decoded.groups(), decoded.label(), decoded.metadata().folders());
-        if (!java.util.Arrays.equals(again, semantic)) throw new IOException("non-canonical v11 compact body");
+        // Style objects travel as JSON text in the encoder's map iteration order, which differs
+        // between JVMs, so the body is checked against the share it decoded to rather than against
+        // the routes rebuilt from it: the key order is taken from the body, every bit must match.
+        if (!java.util.Arrays.equals(encodeShare(root), semantic)) {
+            throw new IOException("non-canonical v11 compact body");
+        }
         return decoded;
     }
 

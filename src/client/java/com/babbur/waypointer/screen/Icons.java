@@ -21,7 +21,8 @@ public final class Icons {
         FOLDER, FOLDER_OPEN, CHECK, EYE, EYE_OFF, PLUS, TRASH, PENCIL, UNDO, REDO,
         INFO, GEAR, GLOBE, UPLOAD, DOWNLOAD, EXPORT, PIN, TARGET,
         RESET, BRUSH, CLOCK, SPARKLE, STAR, SKULL, MARKER, PREV_NEXT, TRACER, BEACON, ROUTE,
-        CHAT, SHARE, MAIL, CLOSE, DOT, BADGE_GEM, BADGE_CHECK, WARNING;
+        CHAT, SHARE, MAIL, CLOSE, DOT, BADGE_GEM, BADGE_CHECK, WARNING, SEARCH,
+        ARROW_LEFT, ARROW_RIGHT;
 
         float u() { return (ordinal() % COLUMNS) * (float) SIZE; }
 
@@ -45,6 +46,20 @@ public final class Icons {
     public static void drawCentered(GuiGraphicsExtractor g, Icon icon,
                                     int x, int y, int width, int height, int argb) {
         draw(g, icon, x + (width - SIZE) / 2, y + (height - SIZE) / 2, argb);
+    }
+
+    /** Whole-number scales only, so every atlas pixel stays a crisp square. */
+    public static void drawScaled(GuiGraphicsExtractor g, Icon icon, int x, int y, int scale, int argb) {
+        if (scale <= 1) {
+            draw(g, icon, x, y, argb);
+            return;
+        }
+        var pose = g.pose();
+        pose.pushMatrix();
+        pose.translate(x, y);
+        pose.scale(scale, scale);
+        draw(g, icon, 0, 0, argb);
+        pose.popMatrix();
     }
 
     public static Icon forDungeonType(DungeonWaypointType type) {

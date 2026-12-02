@@ -54,7 +54,7 @@ void main() {
         // No wider than a share of its block, so a far box keeps its shape. Each end goes by its
         // own depth, so every edge is equally wide at the corner they share.
         float blockPixels = abs(ProjMat[1][1]) * ScreenSize.y * 0.5 / max(here.w, NEAR);
-        width = min(width, max(1.25, blockPixels * 0.1));
+        width = min(width, blockPixels * 0.1);
         vec2 span = (other.xy / other.w - here.xy / here.w) * 0.5 * ScreenSize;
         if (atEnd) span = -span;
         lineLength = length(span);

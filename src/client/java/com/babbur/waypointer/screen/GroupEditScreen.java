@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.WaypointerClient;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -2142,9 +2143,13 @@ public final class GroupEditScreen extends Screen {
             items.add(ContextMenuOverlay.Item.of(
                     Component.translatable("waypointer.screen.group_edit.menu.copy_id"),
                     waypointId, () -> {
-                        if (minecraft != null) minecraft.keyboardHandler.setClipboard(waypointId);
-                        copiedWaypointId = waypointId;
-                        copiedWaypointIdUntil = System.currentTimeMillis() + 2500L;
+                        if (SafeClipboard.set(waypointId)) {
+                            copiedWaypointId = waypointId;
+                            copiedWaypointIdUntil = System.currentTimeMillis() + 2500L;
+                        } else {
+                            lookNotice = Component.translatable("waypointer.common.copy_failed");
+                            lookNoticeUntil = System.currentTimeMillis() + 2500L;
+                        }
                     }));
         }
         items.add(ContextMenuOverlay.Item.of(

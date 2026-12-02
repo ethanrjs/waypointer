@@ -60,6 +60,80 @@ public final class GuiTokens {
         }
     }
 
+    public static int withAlpha(int argb, int alpha) {
+        return (alpha << 24) | (argb & 0xFFFFFF);
+    }
+
+    /** A one-pixel, square-cornered outline inside {@code [x1, x2) x [y1, y2)}. */
+    public static void drawOutline(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int color) {
+        g.fill(x1, y1, x2, y1 + 1, color);
+        g.fill(x1, y2 - 1, x2, y2, color);
+        g.fill(x1, y1 + 1, x1 + 1, y2 - 1, color);
+        g.fill(x2 - 1, y1 + 1, x2, y2 - 1, color);
+    }
+
+    public static final int CHIP_H = 11;
+    private static final int CHIP_PAD = 4;
+
+    public static int chipWidth(Font font, String label) {
+        return font.width(label) + CHIP_PAD * 2;
+    }
+
+    /**
+     * A compact status badge (Public, Changed, Installed...): tinted fill, outline and text in
+     * one status colour. Returns its width.
+     */
+    public static int drawChip(GuiGraphicsExtractor g, Font font, String label, int x, int y, int color) {
+        int w = chipWidth(font, label);
+        g.fill(x + 1, y + 1, x + w - 1, y + CHIP_H - 1, withAlpha(color, 0x26));
+        drawOutline(g, x, y, x + w, y + CHIP_H, withAlpha(color, 0xC0));
+        g.text(font, label, x + CHIP_PAD, y + 2, color, false);
+        return w;
+    }
+
+    /** Empty or waiting content (a map, a list): a quiet frame with an icon and one line. */
+    public static void drawPlaceholder(GuiGraphicsExtractor g, Font font, int x1, int y1, int x2, int y2,
+                                       Icons.Icon icon, Component message, int color) {
+        g.fill(x1, y1, x2, y2, 0x40000000);
+        drawOutline(g, x1, y1, x2, y2, BORDER);
+        int scale = y2 - y1 >= 72 && x2 - x1 >= 96 ? 2 : 1;
+        int iconSize = Icons.SIZE * scale;
+        boolean showIcon = icon != null && y2 - y1 >= iconSize + 24;
+        String text = message == null ? "" : ellipsize(font, message.getString(), Math.max(10, x2 - x1 - GAP * 2));
+        int blockH = (showIcon ? iconSize + GAP_TIGHT + 2 : 0) + (text.isEmpty() ? 0 : 9);
+        int y = y1 + (y2 - y1 - blockH) / 2;
+        if (showIcon) {
+            Icons.drawScaled(g, icon, x1 + (x2 - x1 - iconSize) / 2, y, scale, withAlpha(color, 0xC0));
+            y += iconSize + GAP_TIGHT + 2;
+        }
+        if (!text.isEmpty()) g.text(font, text, x1 + (x2 - x1 - font.width(text)) / 2, y, color, false);
+    }
+
+    /**
+     * A callout: a coloured edge, a faint tint, an icon and wrapped text. Returns its height, or 0
+     * when {@code maxLines} leaves no room.
+     */
+    public static int drawNotice(GuiGraphicsExtractor g, Font font, int x, int y, int width,
+                                 Icons.Icon icon, Component text, int color, int maxLines) {
+        int textX = x + GAP + (icon == null ? 0 : Icons.SIZE + GAP_TIGHT);
+        var lines = font.split(text, Math.max(10, x + width - GAP - textX));
+        int count = Math.min(lines.size(), maxLines);
+        if (count <= 0) return 0;
+        int h = Math.max(Icons.SIZE + GAP_TIGHT * 2, count * 10 + GAP_TIGHT * 2 + 1);
+        g.fill(x, y, x + width, y + h, withAlpha(color, 0x18));
+        g.fill(x, y, x + 2, y + h, color);
+        if (icon != null) Icons.draw(g, icon, x + GAP, y + (h - Icons.SIZE) / 2, color);
+        int textY = y + (h - count * 10) / 2 + 1;
+        for (int i = 0; i < count; i++) g.text(font, lines.get(i), textX, textY + i * 10, color, false);
+        return h;
+    }
+
+    /** A destructive action: red label and icon, so it never reads like its neighbours. */
+    public static Button dangerButton(int x, int y, int width, int height, Component message,
+                                      Button.OnPress onPress) {
+        return styledButton(x, y, width, height, colored(message, DANGER), onPress, null, Icons.Icon.TRASH);
+    }
+
     public static float menuOpacity() {
         var config = WaypointerClient.config();
         return config == null ? 1.0f : (float) config.menuOpacity();
@@ -88,6 +162,19 @@ public final class GuiTokens {
         return font.plainSubstrByWidth(text, room).stripTrailing() + dots;
     }
 
+    /** Bold text is wider than plain text, so a bold title is shortened by its own width. */
+    public static Component boldEllipsized(Font font, String text, int maxWidth) {
+        Component full = Component.literal(text).withStyle(net.minecraft.ChatFormatting.BOLD);
+        if (font.width(full) <= maxWidth) return full;
+        String cut = text;
+        while (!cut.isEmpty()) {
+            cut = cut.substring(0, cut.offsetByCodePoints(cut.length(), -1)).stripTrailing();
+            Component shorter = Component.literal(cut + "...").withStyle(net.minecraft.ChatFormatting.BOLD);
+            if (font.width(shorter) <= maxWidth) return shorter;
+        }
+        return Component.empty();
+    }
+
     public static MutableComponent colored(Component message, int argb) {
         return message.copy().withStyle(
                 style -> style.withColor(TextColor.fromRgb(argb & 0xFFFFFF)));
@@ -99,6 +186,7 @@ public final class GuiTokens {
 
         private Icons.Icon icon;
         private boolean iconOnly;
+        private boolean iconAfterLabel;
 
         public StyledButton(int x, int y, int width, int height,
                             Component message, OnPress onPress) {
@@ -114,8 +202,23 @@ public final class GuiTokens {
             return icon;
         }
 
+        /** Draws the icon after the label, for forward actions such as Next. */
+        public StyledButton iconAfterLabel() {
+            this.iconAfterLabel = true;
+            return this;
+        }
+
         public void setIconOnly(boolean iconOnly) {
             this.iconOnly = iconOnly && icon != null;
+        }
+
+        /** When the label cannot fit, shows just the icon and moves the label into a tooltip. */
+        public StyledButton fitLabel(Font font) {
+            if (icon != null && font.width(getMessage()) + 10 > getWidth()) {
+                setIconOnly(true);
+                setTooltip(Tooltip.create(getMessage()));
+            }
+            return this;
         }
 
         boolean showsIcon(Font font, String label) {
@@ -147,11 +250,13 @@ public final class GuiTokens {
             String clipped = font.plainSubstrByWidth(label, Math.max(0, getWidth() - 10 - iconW - gap));
             int contentW = iconW + gap + font.width(clipped);
             int contentX = x1 + (getWidth() - contentW) / 2;
+            int textX = iconAfterLabel ? contentX : contentX + iconW + gap;
             if (showIcon) {
                 int iconColor = !active ? TEXT_MUTED : highlighted ? ACCENT : styledText;
-                Icons.draw(g, icon, contentX, y1 + (getHeight() - Icons.SIZE) / 2, iconColor);
+                int iconX = iconAfterLabel ? contentX + font.width(clipped) + gap : contentX;
+                Icons.draw(g, icon, iconX, y1 + (getHeight() - Icons.SIZE) / 2, iconColor);
             }
-            g.text(font, clipped, contentX + iconW + gap, opticalTextY(y1, getHeight()), color, false);
+            g.text(font, clipped, textX, opticalTextY(y1, getHeight()), color, false);
         }
     }
 

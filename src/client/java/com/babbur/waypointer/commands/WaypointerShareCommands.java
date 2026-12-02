@@ -13,6 +13,7 @@ import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.codec.WaypointImporter;
 import com.babbur.waypointer.color.RouteColorPolicy;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.debug.ConfigChangeHistory;
 import com.babbur.waypointer.core.ActiveGroupManager;
@@ -42,11 +43,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 import static com.babbur.waypointer.commands.CommandHelpers.*;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
 final class WaypointerShareCommands {
+
+    static final String COPY_PENDING_COMMAND = "/waypointer export copypending";
+    private static volatile String pendingCopy;
 
     private static final int IMPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
 
@@ -240,7 +245,7 @@ final class WaypointerShareCommands {
             line.append(Component.literal(" ")).append(Component.translatableWithFallback(
                     "waypointer.command.export.copy", "Copy")
                     .withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
-                            .withClickEvent(new ClickEvent.CopyToClipboard(payload))));
+                            .withClickEvent(manualCopyAction(payload))));
         }
     }
 
@@ -305,7 +310,7 @@ final class WaypointerShareCommands {
         } else {
             line.append(Component.translatable("waypointer.command.export.copy")
                     .withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
-                            .withClickEvent(new ClickEvent.CopyToClipboard(payload))));
+                            .withClickEvent(manualCopyAction(payload))));
         }
         return line;
     }
@@ -707,15 +712,37 @@ final class WaypointerShareCommands {
     }
 
     static boolean setClipboard(String text) {
-        try {
-            Minecraft mc = Minecraft.getInstance();
-            if (mc == null || mc.keyboardHandler == null) return false;
-            mc.keyboardHandler.setClipboard(text);
-            return true;
-        } catch (RuntimeException t) {
-            Waypointer.LOGGER.warn("Clipboard write failed", t);
-            return false;
+        return SafeClipboard.set(text);
+    }
+
+    /**
+     * Chat "Copy" link shown when the automatic copy failed. Vanilla's {@code CopyToClipboard} click
+     * runs vanilla's clipboard call, which crashes 26.3 for 64 KiB or more of UTF-8, so larger codes
+     * are kept here and re-copied through {@link SafeClipboard} by {@link #COPY_PENDING_COMMAND}.
+     */
+    static ClickEvent manualCopyAction(String payload) {
+        if (SafeClipboard.fitsVanillaClipboard(payload)) return new ClickEvent.CopyToClipboard(payload);
+        pendingCopy = payload;
+        return new ClickEvent.RunCommand(COPY_PENDING_COMMAND);
+    }
+
+    int runCopyPendingExport(FabricClientCommandSource src) {
+        return runCopyPendingExport(src, WaypointerShareCommands::setClipboard);
+    }
+
+    static int runCopyPendingExport(FabricClientCommandSource src, Predicate<String> clipboard) {
+        String payload = pendingCopy;
+        if (payload == null) {
+            error(src, Component.translatable("waypointer.command.export.copy_pending.none"));
+            return 0;
         }
+        if (!clipboard.test(payload)) {
+            error(src, Component.translatable("waypointer.common.copy_failed"));
+            return 0;
+        }
+        pendingCopy = null;
+        info(src, Component.translatable("waypointer.command.export.copied").withStyle(ChatFormatting.GRAY));
+        return 1;
     }
 
     static String getClipboard() {

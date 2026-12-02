@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
@@ -36,7 +37,7 @@ class CatalogPublishSessionTest {
         PublisherIdentity named = namedIdentity("bundle", "Tester_1");
         AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
         CatalogPublishSession session = new CatalogPublishSession(route(), () -> named,
-                (request, identity, prepared) -> {
+                (request, identity, prepared, bodySent) -> {
                     sent.set(request);
                     return CompletableFuture.completedFuture(completion(identity));
                 }, Runnable::run);
@@ -64,7 +65,7 @@ class CatalogPublishSessionTest {
                 new CompletableFuture<>();
         AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
         CatalogPublishSession session = new CatalogPublishSession(
-                route(), () -> anonymous, (request, ignoredIdentity, prepared) -> {
+                route(), () -> anonymous, (request, ignoredIdentity, prepared, bodySent) -> {
                     sent.set(request);
                     assertEquals(request.payload(), prepared.payload());
                     return network;
@@ -100,7 +101,7 @@ class CatalogPublishSessionTest {
         PublisherIdentity named = namedIdentity("existing", "Tester_1");
         CatalogPublishSession session = new CatalogPublishSession(
                 route(), () -> named,
-                (request, identity, prepared) -> CompletableFuture.completedFuture(
+                (request, identity, prepared, bodySent) -> CompletableFuture.completedFuture(
                         completion(identity)), Runnable::run);
         completeForm(session.form());
 
@@ -121,7 +122,7 @@ class CatalogPublishSessionTest {
         PublisherIdentity named = namedIdentity("named", "Tester_1");
         AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
         CatalogPublishSession session = new CatalogPublishSession(
-                route(), () -> named, (request, identity, prepared) -> {
+                route(), () -> named, (request, identity, prepared, bodySent) -> {
                     sent.set(request);
                     return CompletableFuture.completedFuture(completion(identity));
                 }, Runnable::run);
@@ -148,7 +149,7 @@ class CatalogPublishSessionTest {
         AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
         AtomicInteger publishes = new AtomicInteger();
         CatalogPublishSession session = new CatalogPublishSession(
-                route(), () -> named, (request, identity, prepared) -> {
+                route(), () -> named, (request, identity, prepared, bodySent) -> {
                     sent.set(request);
                     if (publishes.incrementAndGet() == 1) {
                         return CompletableFuture.failedFuture(
@@ -188,7 +189,7 @@ class CatalogPublishSessionTest {
         AtomicInteger publishes = new AtomicInteger();
         AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
         CatalogPublishSession session = new CatalogPublishSession(route(), () -> named,
-                (request, signer, prepared) -> {
+                (request, signer, prepared, bodySent) -> {
                     sent.set(request);
                     assertEquals(named.publicKeyBase64(), signer.publicKeyBase64());
                     if (publishes.incrementAndGet() <= 2) {
@@ -242,10 +243,86 @@ class CatalogPublishSessionTest {
     }
 
     @Test
+    void sentBodyMovesThePublishToReviewAndIsRememberedOnFailure() {
+        PublisherIdentity named = namedIdentity("review", "Tester_1");
+        CompletableFuture<CatalogPublishLifecycle.Completion> network = new CompletableFuture<>();
+        AtomicReference<Runnable> sentSignal = new AtomicReference<>();
+        CatalogPublishSession session = new CatalogPublishSession(route(), () -> named,
+                (request, identity, prepared, bodySent) -> {
+                    sentSignal.set(bodySent);
+                    return network;
+                }, Runnable::run);
+        completeForm(session.form());
+        AtomicReference<CatalogPublishSession.Phase> notified = new AtomicReference<>();
+        session.addListener(snapshot -> notified.set(snapshot.phase()));
+
+        session.beginPublish();
+        assertEquals(CatalogPublishSession.Phase.PUBLISHING, session.snapshot().phase());
+        assertFalse(session.snapshot().bodySent());
+
+        sentSignal.get().run();
+        assertEquals(CatalogPublishSession.Phase.AWAITING_REVIEW, session.snapshot().phase());
+        assertEquals(CatalogPublishSession.Phase.AWAITING_REVIEW, notified.get());
+        assertTrue(session.snapshot().bodySent());
+        assertTrue(session.snapshot().phase().busy());
+        assertFalse(RoutePublishUiState.controls(session.snapshot(), true).backEnabled());
+
+        network.completeExceptionally(CatalogApiExceptions.withCode(
+                422, "content_flagged", "The route text was flagged."));
+        CatalogPublishSession.Snapshot failed = session.snapshot();
+        assertEquals(CatalogPublishSession.Phase.FAILED, failed.phase());
+        assertTrue(failed.bodySent(), "the stepper needs to know the review was reached");
+        assertEquals(PublishStepper.Step.REVIEW, PublishStepper.target(failed).failedAt());
+
+        sentSignal.get().run();
+        assertEquals(CatalogPublishSession.Phase.FAILED, session.snapshot().phase());
+
+        session.form().setTitle("Edited route");
+        assertFalse(session.snapshot().bodySent());
+    }
+
+    @Test
+    void aSentSignalFromAnEarlierAttemptCannotMoveTheNextOne() {
+        PublisherIdentity named = namedIdentity("stale", "Tester_1");
+        List<Runnable> signals = new ArrayList<>();
+        List<CompletableFuture<CatalogPublishLifecycle.Completion>> requests = new ArrayList<>();
+        CatalogPublishSession session = new CatalogPublishSession(route(), () -> named,
+                (request, identity, prepared, bodySent) -> {
+                    signals.add(bodySent);
+                    CompletableFuture<CatalogPublishLifecycle.Completion> network =
+                            new CompletableFuture<>();
+                    requests.add(network);
+                    return network;
+                }, Runnable::run);
+        completeForm(session.form());
+
+        session.beginPublish();
+        requests.getFirst().completeExceptionally(new IllegalStateException("connection reset"));
+        CatalogPublishSession.Snapshot firstFailure = session.snapshot();
+        assertEquals(CatalogPublishSession.Phase.FAILED, firstFailure.phase());
+        assertFalse(firstFailure.bodySent());
+        assertEquals(PublishStepper.Step.UPLOAD, PublishStepper.target(firstFailure).failedAt());
+
+        session.beginPublish();
+        assertEquals(2, signals.size());
+        signals.getFirst().run();
+        assertEquals(CatalogPublishSession.Phase.PUBLISHING, session.snapshot().phase(),
+                "the first request's late signal belongs to an abandoned attempt");
+        assertFalse(session.snapshot().bodySent());
+
+        signals.getLast().run();
+        assertEquals(CatalogPublishSession.Phase.AWAITING_REVIEW, session.snapshot().phase());
+        requests.getLast().complete(completion(named));
+        assertEquals(CatalogPublishSession.Phase.SUCCEEDED, session.snapshot().phase());
+        assertEquals(PublishStepper.Stage.PUBLISHED,
+                PublishStepper.target(session.snapshot()).stage());
+    }
+
+    @Test
     void loadFailureBecomesAStableTerminalState() {
         CatalogPublishSession session = new CatalogPublishSession(
                 route(), () -> { throw new IllegalStateException("identity unavailable"); },
-                (request, identity, prepared) -> {
+                (request, identity, prepared, bodySent) -> {
                     throw new AssertionError("publish must not run");
                 }, Runnable::run);
         completeForm(session.form());

@@ -14,6 +14,7 @@ import com.babbur.waypointer.location.LocationTracker;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.codec.DecodeDebug;
 import com.babbur.waypointer.codec.RouteLibraryCodec;
@@ -26,6 +27,7 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.debug.ConfigChangeHistory;
 import com.babbur.waypointer.debug.DebugEventLog;
 import com.babbur.waypointer.debug.DebugLogTail;
+import com.babbur.waypointer.debug.DebugReportClipboard;
 import com.babbur.waypointer.debug.DebugReportExport;
 import com.babbur.waypointer.debug.DebugReportAnonymizer;
 import com.babbur.waypointer.debug.DebugSignals;
@@ -53,6 +55,8 @@ import com.babbur.waypointer.dungeon.DungeonStateTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.client.gui.components.toasts.ToastManager;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -142,6 +146,7 @@ public final class DebugInspectScreen extends Screen {
 
     private Button copyButton;
     private long copyFeedbackUntil;
+    private String copyFeedbackKey = "waypointer.screen.debug.copied";
     private long rendererCaptureRequestedAt;
     private boolean awaitingFreshRendererCapture;
     private boolean feedbackCapture;
@@ -221,7 +226,7 @@ public final class DebugInspectScreen extends Screen {
                 this::loadCombinedReport));
         String copyLabel = Component.translatable(
                 copyFeedbackUntil > System.currentTimeMillis()
-                        ? "waypointer.screen.debug.copied"
+                        ? copyFeedbackKey
                         : "waypointer.screen.debug.copy_report").getString();
         left.add(new GuiTokens.ButtonSpec(copyLabel, this::openCopyConfirmation));
         GuiTokens.ButtonSpec back = new GuiTokens.ButtonSpec(
@@ -230,10 +235,7 @@ public final class DebugInspectScreen extends Screen {
         int footerY = height - FOOTER_H;
         GuiTokens.layoutFooter(width, footerY, left, back,
                 b -> {
-            if (Component.translatable("waypointer.screen.debug.copy_report").getString()
-                            .contentEquals(b.getMessage().getString())
-                    || Component.translatable("waypointer.screen.debug.copied").getString()
-                            .contentEquals(b.getMessage().getString())) {
+            if (copyLabel.contentEquals(b.getMessage().getString())) {
                 copyButton = b;
             }
             addRenderableWidget(b);
@@ -1290,12 +1292,65 @@ public final class DebugInspectScreen extends Screen {
 
     private void copyReportToClipboard(DebugReportExport.Options options) {
         if (rows.isEmpty()) return;
-        String report = DebugReportExport.format(exportSections(), options);
-        minecraft.keyboardHandler.setClipboard(report);
-        copyFeedbackUntil = System.currentTimeMillis() + FEEDBACK_MS;
-        if (copyButton != null) {
-            copyButton.setMessage(Component.translatable("waypointer.screen.debug.copied"));
+        DebugReportClipboard.Result result;
+        try {
+            String report = DebugReportExport.format(exportSections(), options);
+            result = DebugReportClipboard.copy(report, SafeClipboard::write);
+        } catch (Throwable t) {
+            result = new DebugReportClipboard.Result(DebugReportClipboard.Status.FAILED, null, null, t);
         }
+        if (result.failure() != null) {
+            Waypointer.LOGGER.warn("Copying the troubleshooting report failed", result.failure());
+        }
+        if (result.saved()) {
+            Waypointer.LOGGER.info("Saved the full troubleshooting report to {}", result.savedFile());
+        }
+        showCopyResult(result);
+    }
+
+    private void showCopyResult(DebugReportClipboard.Result result) {
+        copyFeedbackKey = copyFeedbackKey(result.status());
+        copyFeedbackUntil = System.currentTimeMillis()
+                + (result.status() == DebugReportClipboard.Status.COPIED ? FEEDBACK_MS : FEEDBACK_MS * 4);
+        if (copyButton != null) copyButton.setMessage(Component.translatable(copyFeedbackKey));
+        Component[] toast = copyResultToast(result);
+        if (toast == null) return;
+        try {
+            ToastManager toasts = MinecraftCompat.toastManager(minecraft);
+            if (toasts != null) {
+                SystemToast.addOrUpdate(toasts, SystemToast.SystemToastId.PERIODIC_NOTIFICATION,
+                        toast[0], toast[1]);
+            }
+        } catch (RuntimeException e) {
+            Waypointer.LOGGER.warn("Could not show the report copy notice", e);
+        }
+    }
+
+    static String copyFeedbackKey(DebugReportClipboard.Status status) {
+        return switch (status) {
+            case COPIED -> "waypointer.screen.debug.copied";
+            case COPIED_SHORTENED -> "waypointer.screen.debug.copied_shortened";
+            case FAILED -> "waypointer.screen.debug.copy_failed";
+        };
+    }
+
+    /** Returns {title, body}, or {@code null} when the button label alone is enough. */
+    static Component[] copyResultToast(DebugReportClipboard.Result result) {
+        return switch (result.status()) {
+            case COPIED -> null;
+            case COPIED_SHORTENED -> new Component[] {
+                    Component.translatable("waypointer.screen.debug.copy_toast.shortened.title"),
+                    result.saved()
+                            ? Component.translatable("waypointer.screen.debug.copy_toast.shortened.saved",
+                                    result.displayPath())
+                            : Component.translatable("waypointer.screen.debug.copy_toast.shortened.unsaved")};
+            case FAILED -> new Component[] {
+                    Component.translatable("waypointer.screen.debug.copy_toast.failed.title"),
+                    result.saved()
+                            ? Component.translatable("waypointer.screen.debug.copy_toast.failed.saved",
+                                    result.displayPath())
+                            : Component.translatable("waypointer.screen.debug.copy_toast.failed.unsaved")};
+        };
     }
 
     private List<DebugReportExport.Section> exportSections() {

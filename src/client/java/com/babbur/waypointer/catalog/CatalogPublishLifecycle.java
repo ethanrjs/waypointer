@@ -14,11 +14,24 @@ public final class CatalogPublishLifecycle {
             CatalogProtocol.PreparedCatalogPayload prepared,
             PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry) {
+        return publishPreparedAndPersist(client, request, identity, prepared,
+                identityStore, publicationRegistry, null);
+    }
+
+    /** {@code bodySent} may be null; see {@link RouteCatalogClient} for when it runs. */
+    public static CompletableFuture<Completion> publishPreparedAndPersist(
+            RouteCatalogClient client,
+            CatalogPublishRequest request,
+            PublisherIdentity identity,
+            CatalogProtocol.PreparedCatalogPayload prepared,
+            PublisherIdentityStore identityStore,
+            CatalogPublicationRegistry publicationRegistry,
+            Runnable bodySent) {
         if (client == null || request == null || identity == null || prepared == null
                 || identityStore == null || publicationRegistry == null) {
             throw new IllegalArgumentException("Publish lifecycle dependencies are required");
         }
-        return client.publishPreparedRoute(request, identity, prepared)
+        return client.publishPreparedRoute(request, identity, prepared, bodySent)
                 .thenApply(receipt -> persist(
                         receipt, identityStore, publicationRegistry,
                         client.apiRoot(), Instant.now()));

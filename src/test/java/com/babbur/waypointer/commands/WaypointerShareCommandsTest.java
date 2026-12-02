@@ -5,6 +5,7 @@ import com.babbur.waypointer.codec.RouteLibraryCodec;
 import com.babbur.waypointer.codec.RouteLibraryMetadata;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.codec.WaypointCodec;
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointerConfigCodec;
 import com.babbur.waypointer.core.ActiveGroupManager;
@@ -368,6 +369,36 @@ class WaypointerShareCommandsTest {
                 .anyMatch(component -> component.getContents() instanceof TranslatableContents translated
                         && translated.getKey().equals(
                         "waypointer.command.export.without_names")));
+    }
+
+    @Test
+    void manualCopyLinkNeverHandsVanillaAPayloadItCannotCopy() {
+        String small = "WP:" + "A".repeat(1_000);
+        assertEquals(new ClickEvent.CopyToClipboard(small), WaypointerShareCommands.manualCopyAction(small));
+
+        String large = "WP:" + "A".repeat(SafeClipboard.VANILLA_SAFE_BYTES);
+        Component message = WaypointerShareCommands.exportSuccessMessage(
+                1, large, WaypointCodec.Options.WITH_NAMES, false);
+        ClickEvent click = message.getSiblings().stream()
+                .map(component -> component.getStyle().getClickEvent())
+                .filter(event -> event != null)
+                .findFirst()
+                .orElseThrow();
+        assertEquals(new ClickEvent.RunCommand(WaypointerShareCommands.COPY_PENDING_COMMAND), click);
+
+        CommandMessages failed = new CommandMessages();
+        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(failed.source(), text -> false));
+        assertEquals(List.of("waypointer.common.copy_failed"), failed.errorKeys());
+
+        List<String> copied = new ArrayList<>();
+        CommandMessages ok = new CommandMessages();
+        assertEquals(1, WaypointerShareCommands.runCopyPendingExport(ok.source(), copied::add));
+        assertEquals(List.of(large), copied);
+        assertEquals(List.of("waypointer.command.export.copied"), ok.feedbackKeys());
+
+        CommandMessages none = new CommandMessages();
+        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(none.source(), copied::add));
+        assertEquals(List.of("waypointer.command.export.copy_pending.none"), none.errorKeys());
     }
 
     @Test

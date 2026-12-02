@@ -203,6 +203,8 @@ public final class WaypointerCommands {
                                 .executes(ctx -> shareCommands.runExportConfig(ctx.getSource())))
                         .then(literal("dungeon")
                                 .executes(ctx -> shareCommands.runExportDungeon(ctx.getSource())))
+                        .then(literal("copypending")
+                                .executes(ctx -> shareCommands.runCopyPendingExport(ctx.getSource())))
                         .then(literal("bare")
                                 .executes(ctx -> shareCommands.runExport(
                                         ctx.getSource(), WaypointCodec.Options.BARE_COORDINATES)))

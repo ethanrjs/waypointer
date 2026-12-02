@@ -1,7 +1,6 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.WaypointerClient;
-import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationManager;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
@@ -10,12 +9,10 @@ import com.babbur.waypointer.catalog.CatalogRouteUpdate;
 import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
-import net.minecraft.client.Minecraft;
+import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -23,21 +20,32 @@ import static com.babbur.waypointer.screen.CatalogPublishFormModel.DESCRIPTION_M
 import static com.babbur.waypointer.screen.CatalogPublishFormModel.DESCRIPTION_MIN;
 import static com.babbur.waypointer.screen.CatalogPublishFormModel.TITLE_MAX;
 import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
+import static com.babbur.waypointer.screen.GuiTokens.BORDER;
 import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
+import static com.babbur.waypointer.screen.GuiTokens.DANGER;
 import static com.babbur.waypointer.screen.GuiTokens.GAP;
+import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
 import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
 import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
 import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
 import static com.babbur.waypointer.screen.GuiTokens.TEXT;
 import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.colored;
-import static com.babbur.waypointer.screen.GuiTokens.styledButton;
+import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
 
+/** Edits a published route's name, description and visibility, laid out like the publish flow. */
 final class PublishedRouteEditScreen extends Screen {
-    private static final int PANEL_W = 440;
-    private static final int PANEL_MARGIN = 12;
-    private static final int LABEL_H = 12;
-    private static final int DESCRIPTION_H = 70;
+    private static final int CONTENT_W = 392;
+    private static final int MARGIN = 16;
+    private static final int LINE_H = 10;
+    private static final int LABEL_H = LINE_H + GAP_TIGHT;
+    private static final int FIELD_GAP = 12;
+    private static final int TIGHT_FIELD_GAP = 6;
+    private static final int DESCRIPTION_H = 64;
+    private static final int MIN_DESCRIPTION_H = 26;
+    private static final int TILE_H = 72;
+    private static final int MIN_TILE_H = 34;
+    private static final int TIGHT_HEIGHT = 340;
+    private static final int COUNTER_AT_PERCENT = 75;
 
     private final PublishedRoutesScreen parent;
     private final RouteCatalogClient catalogClient;
@@ -48,26 +56,15 @@ final class PublishedRouteEditScreen extends Screen {
     private String title;
     private String description;
     private CatalogPublishRequest.Visibility visibility;
-    private boolean saving;
-    private boolean screenActive;
     private boolean normalizingDescription;
-    private Component status = Component.empty();
-    private int statusColor = TEXT_DIM;
 
     private EditBox titleBox;
     private MultiLineEditBox descriptionBox;
-    private Button unlistedButton;
-    private Button publicButton;
-    private Button saveButton;
-    private Button updateButton;
-    private Button backButton;
-    private int panelX;
-    private int panelY;
-    private int panelW;
-    private int panelH;
-    private int contentX;
-    private int contentW;
-    private int statusY;
+    private PublishChoiceTile publicTile;
+    private PublishChoiceTile unlistedTile;
+    private GuiTokens.StyledButton saveButton;
+    private int panelX, panelY, panelW, panelH, contentX, contentW;
+    private int titleY, bodyTop, fieldGap, descriptionH, tilesY, tileH, statusY, footerY;
 
     PublishedRouteEditScreen(
             PublishedRoutesScreen parent, RouteCatalogClient catalogClient,
@@ -86,36 +83,27 @@ final class PublishedRouteEditScreen extends Screen {
 
     @Override
     protected void init() {
-        screenActive = true;
-        panelW = Math.min(PANEL_W, Math.max(240, width - PANEL_MARGIN * 2));
-        panelH = Math.min(300, Math.max(220, height - PANEL_MARGIN * 2));
-        panelX = Math.max(0, (width - panelW) / 2);
-        panelY = Math.max(0, (height - panelH) / 2);
-        contentX = panelX + PAD_OUTER;
-        contentW = Math.max(1, panelW - PAD_OUTER * 2);
-        int footerY = panelY + panelH - PAD_OUTER - BTN_H;
-        statusY = footerY - 14;
-
-        int y = panelY + 34 + LABEL_H;
+        layout();
+        int y = bodyTop + LABEL_H;
         titleBox = new EditBox(font, contentX, y, contentW, BTN_H,
                 Component.translatable("waypointer.screen.route_publish.field.title"));
         titleBox.setMaxLength(TITLE_MAX);
         titleBox.setValue(title);
-        titleBox.setTooltip(null);
-        titleBox.setResponder(value -> { title = value == null ? "" : value; refreshButtons(); });
+        titleBox.setResponder(value -> {
+            title = value == null ? "" : value;
+            refreshButtons();
+        });
         addRenderableWidget(titleBox);
-        y += BTN_H + GAP + LABEL_H;
+        y += BTN_H + fieldGap + LABEL_H;
 
         descriptionBox = MultiLineEditBox.builder()
                 .setX(contentX)
                 .setY(y)
                 .setPlaceholder(Component.translatable(
                         "waypointer.screen.route_publish.field.description.hint", DESCRIPTION_MIN))
-                .build(font, contentW, DESCRIPTION_H,
+                .build(font, contentW, descriptionH,
                         Component.translatable("waypointer.screen.route_publish.field.description"));
         descriptionBox.setValue(description);
-        descriptionBox.setTooltip(Tooltip.create(Component.translatable(
-                "waypointer.screen.route_publish.field.description.tooltip")));
         descriptionBox.setValueListener(value -> {
             if (normalizingDescription) return;
             String normalized = CatalogPublishFormModel.normalizeDescriptionInput(value);
@@ -128,40 +116,64 @@ final class PublishedRouteEditScreen extends Screen {
             refreshButtons();
         });
         addRenderableWidget(descriptionBox);
-        y += DESCRIPTION_H + GAP;
 
-        int half = (contentW - GAP_TIGHT) / 2;
-        unlistedButton = styledButton(contentX, y, half, BTN_H,
-                Component.translatable("waypointer.screen.route_publish.visibility.unlisted"),
-                button -> chooseVisibility(CatalogPublishRequest.Visibility.UNLISTED),
-                null);
-        publicButton = styledButton(contentX + half + GAP_TIGHT, y, half, BTN_H,
+        int tileW = (contentW - GAP) / 2;
+        publicTile = new PublishChoiceTile(contentX, tilesY, tileW, tileH, Icons.Icon.GLOBE,
                 Component.translatable("waypointer.screen.route_publish.visibility.public"),
-                button -> chooseVisibility(CatalogPublishRequest.Visibility.PUBLIC),
-                null);
-        addRenderableWidget(unlistedButton);
-        addRenderableWidget(publicButton);
+                Component.translatable("waypointer.screen.route_publish.visibility.public.description"),
+                () -> visibility == CatalogPublishRequest.Visibility.PUBLIC,
+                () -> chooseVisibility(CatalogPublishRequest.Visibility.PUBLIC));
+        unlistedTile = new PublishChoiceTile(contentX + contentW - tileW, tilesY, tileW, tileH,
+                Icons.Icon.EYE_OFF,
+                Component.translatable("waypointer.screen.route_publish.visibility.unlisted"),
+                Component.translatable("waypointer.screen.route_publish.visibility.unlisted.description"),
+                () -> visibility == CatalogPublishRequest.Visibility.UNLISTED,
+                () -> chooseVisibility(CatalogPublishRequest.Visibility.UNLISTED));
+        addRenderableWidget(publicTile);
+        addRenderableWidget(unlistedTile);
 
-        backButton = styledButton(contentX, footerY, 64, BTN_H,
-                Component.translatable("gui.back"), button -> onClose(), null);
-        addRenderableWidget(backButton);
-        int saveW = Math.min(120, Math.max(64, contentW / 3));
-        saveButton = styledButton(contentX + contentW - saveW, footerY, saveW, BTN_H,
-                Component.translatable("waypointer.screen.route_edit.action.save"),
-                button -> save(),
-                null);
-        addRenderableWidget(saveButton);
-        updateButton = styledButton(contentX + 64 + GAP, footerY,
-                Math.max(1, contentW - 64 - saveW - GAP * 2), BTN_H,
-                Component.translatable("waypointer.screen.route_edit.action.update"),
+        int columnW = Math.max(1, (contentW - GAP * 2) / 3);
+        addRenderableWidget(GuiTokens.styledButton(contentX, footerY, columnW, BTN_H,
+                Component.translatable("gui.back"), button -> onClose(), null, Icons.Icon.ARROW_LEFT));
+        addRenderableWidget(((GuiTokens.StyledButton) GuiTokens.styledButton(contentX + columnW + GAP, footerY,
+                columnW, BTN_H, Component.translatable("waypointer.screen.route_edit.action.update"),
                 button -> new RouteReuploadScreen(this, WaypointerClient.config(), catalogClient,
-                        identity, registry, publication).openPicker(minecraft), null);
-        addRenderableWidget(updateButton);
+                        identity, registry, publication).openPicker(minecraft), null, Icons.Icon.ROUTE))
+                .fitLabel(font));
+        saveButton = new GuiTokens.StyledButton(contentX + (columnW + GAP) * 2, footerY, columnW, BTN_H,
+                GuiTokens.colored(Component.translatable("waypointer.screen.route_edit.action.save"), ACCENT),
+                button -> save());
+        saveButton.icon(Icons.Icon.CHECK).fitLabel(font);
+        addRenderableWidget(saveButton);
         refreshButtons();
     }
 
+    private void layout() {
+        boolean tight = height < TIGHT_HEIGHT;
+        int margin = tight ? GAP : MARGIN;
+        int pad = tight ? GAP : PAD_OUTER;
+        fieldGap = tight ? TIGHT_FIELD_GAP : FIELD_GAP;
+        contentW = Math.min(CONTENT_W, Math.max(176, width - (margin + pad) * 2));
+        int headerGap = tight ? GAP : GAP_SECTION;
+        int chrome = pad * 2 + LINE_H * 2 + headerGap + GAP + LINE_H + GAP + BTN_H;
+        int fixed = LABEL_H + BTN_H + fieldGap + LABEL_H + fieldGap + LABEL_H;
+        panelW = contentW + pad * 2;
+        panelH = Math.min(Math.max(0, height - margin * 2), chrome + fixed + DESCRIPTION_H + TILE_H);
+        panelX = Math.max(0, (width - panelW) / 2);
+        panelY = Math.max(0, (height - panelH) / 2);
+        contentX = panelX + pad;
+        titleY = panelY + pad;
+        bodyTop = titleY + LINE_H * 2 + headerGap;
+        footerY = panelY + panelH - pad - BTN_H;
+        statusY = footerY - GAP - LINE_H;
+        int flex = Math.max(0, statusY - GAP - bodyTop - fixed);
+        // The description keeps its room first; the visibility tiles take what is left.
+        descriptionH = Math.max(MIN_DESCRIPTION_H, Math.min(DESCRIPTION_H, flex - MIN_TILE_H));
+        tileH = Math.max(MIN_TILE_H, Math.min(TILE_H, flex - descriptionH));
+        tilesY = bodyTop + LABEL_H + BTN_H + fieldGap + LABEL_H + descriptionH + fieldGap + LABEL_H;
+    }
+
     private void chooseVisibility(CatalogPublishRequest.Visibility next) {
-        if (saving) return;
         visibility = next;
         refreshButtons();
     }
@@ -190,65 +202,16 @@ final class PublishedRouteEditScreen extends Screen {
     }
 
     private void refreshButtons() {
-        boolean unlisted = visibility == CatalogPublishRequest.Visibility.UNLISTED;
-        if (unlistedButton != null) {
-            unlistedButton.setMessage(colored(Component.translatable(
-                    "waypointer.screen.route_publish.visibility.unlisted"), unlisted ? ACCENT : TEXT_DIM));
-            unlistedButton.active = !saving;
-        }
-        if (publicButton != null) {
-            publicButton.setMessage(colored(Component.translatable(
-                    "waypointer.screen.route_publish.visibility.public"), unlisted ? TEXT_DIM : ACCENT));
-            publicButton.active = !saving;
-        }
-        if (saveButton != null) {
-            saveButton.active = !saving && changed() && validation() == null;
-            saveButton.setMessage(Component.translatable(saving
-                    ? "waypointer.screen.route_edit.action.saving"
-                    : "waypointer.screen.route_edit.action.save"));
-        }
-        if (updateButton != null) updateButton.active = !saving && identity != null && validation() == null;
-        if (backButton != null) backButton.active = !saving;
-        if (titleBox != null) titleBox.setEditable(!saving);
-        if (!saving) {
-            Component problem = validation();
-            if (problem != null && changed()) {
-                status = problem;
-                statusColor = TEXT_DIM;
-            } else if (statusColor != GuiTokens.DANGER) {
-                status = Component.empty();
-            }
-        }
+        if (saveButton != null) saveButton.active = changed() && validation() == null && identity != null;
     }
 
     private void save() {
-        if (saving || identity == null || !changed()) return;
-        Component problem = validation();
-        if (problem != null) {
-            status = problem;
-            statusColor = GuiTokens.DANGER;
-            return;
-        }
-        saving = true;
-        status = Component.translatable("waypointer.screen.route_edit.status.saving");
-        statusColor = TEXT_DIM;
-        refreshButtons();
+        if (identity == null || !changed() || validation() != null) return;
         CatalogRouteUpdate update = metadataUpdate();
-        CatalogPublicationManager.update(catalogClient, identity, registry, publication, update, null)
-                .whenComplete((updated, failure) -> runOnClient(() -> {
-                    if (failure != null) CatalogFailures.record("edit", publication.routeId(), failure);
-                    if (!screenActive || minecraft == null) return;
-                    saving = false;
-                    if (failure != null) {
-                        status = RoutePublishScreen.friendlyFailure(failure);
-                        statusColor = GuiTokens.DANGER;
-                        refreshButtons();
-                        return;
-                    }
-                    parent.refreshFromRegistry(Component.translatable(
-                            "waypointer.screen.route_edit.status.saved", updated.version()), GuiTokens.SUCCESS);
-                    MinecraftCompat.setScreen(minecraft, parent);
-                }));
+        MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, parent, publication, "edit",
+                bodySent -> CatalogPublicationManager.update(
+                        catalogClient, identity, registry, publication, update, null, bodySent),
+                null));
     }
 
     CatalogRouteUpdate metadataUpdate() {
@@ -258,49 +221,62 @@ final class PublishedRouteEditScreen extends Screen {
                 visibility == publication.visibility() ? null : visibility);
     }
 
-    void finishUpdate(Minecraft client, CatalogPublication updated) {
-        parent.refreshFromRegistry(Component.translatable(
-                "waypointer.screen.route_reupload.status.uploaded", updated.version()), GuiTokens.SUCCESS);
-        MinecraftCompat.setScreen(client, parent);
+    PublishedRoutesScreen home() {
+        return parent;
     }
 
     @Override
-    public void extractRenderState(
-            GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
+    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
         graphics.fill(0, 0, width, height, 0x80000000);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
-        graphics.text(font, font.plainSubstrByWidth(getTitle().getString(), contentW),
-                contentX, panelY + PAD_OUTER, TEXT, false);
-        graphics.text(font, Component.translatable("waypointer.screen.route_publish.field.title"),
-                contentX, panelY + 34, TEXT_DIM, false);
-        graphics.text(font, Component.translatable("waypointer.screen.route_publish.field.description"),
-                contentX, panelY + 34 + LABEL_H + BTN_H + GAP, TEXT_DIM, false);
-        if (!status.getString().isBlank()) {
-            graphics.text(font, font.plainSubstrByWidth(status.getString(), contentW),
-                    contentX, statusY, statusColor, false);
+        graphics.text(font, GuiTokens.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
+        graphics.text(font, GuiTokens.ellipsize(font, publication.title(), contentW),
+                contentX, titleY + LINE_H + 1, TEXT_MUTED, false);
+        int dividerY = bodyTop - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
+        graphics.fill(contentX, dividerY, contentX + contentW, dividerY + 1, BORDER);
+
+        drawLabel(graphics, Component.translatable("waypointer.screen.route_publish.field.title"),
+                bodyTop, title, 0, TITLE_MAX);
+        drawLabel(graphics, Component.translatable("waypointer.screen.route_publish.field.description"),
+                bodyTop + LABEL_H + BTN_H + fieldGap, description, DESCRIPTION_MIN, DESCRIPTION_MAX);
+        drawLabel(graphics, Component.translatable("waypointer.screen.route_publish.field.visibility"),
+                tilesY - LABEL_H, null, 0, 0);
+
+        Component problem = changed() ? validation() : null;
+        Component status = problem != null ? problem : changed() ? null
+                : Component.translatable("waypointer.screen.route_edit.status.unchanged");
+        if (status != null) {
+            graphics.text(font, GuiTokens.ellipsize(font, status.getString(), contentW), contentX, statusY,
+                    problem != null ? DANGER : TEXT_MUTED, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
 
-    @Override
-    public void onClose() {
-        if (saving) return;
-        MinecraftCompat.setScreen(minecraft, parent);
+    private void drawLabel(GuiGraphicsExtractor graphics, Component label, int y,
+                           String value, int minimum, int maximum) {
+        int labelMaxW = contentW;
+        int used = value == null ? 0 : value.codePointCount(0, value.length());
+        int limit = used < minimum ? minimum
+                : maximum > 0 && used * 100 >= maximum * COUNTER_AT_PERCENT ? maximum : 0;
+        if (limit > 0) {
+            String counter = Component.translatable("waypointer.screen.route_publish.field.counter",
+                    LocalizedNumberFormatter.active().integer(used),
+                    LocalizedNumberFormatter.active().integer(limit)).getString();
+            int counterW = font.width(counter);
+            graphics.text(font, counter, contentX + contentW - counterW, y,
+                    limit == maximum && used >= maximum ? DANGER : TEXT_MUTED, false);
+            labelMaxW = Math.max(0, contentW - counterW - GAP);
+        }
+        graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), contentX, y, TEXT_DIM, false);
     }
 
     @Override
-    public void removed() {
-        screenActive = false;
-        super.removed();
+    public void onClose() {
+        MinecraftCompat.setScreen(minecraft, parent);
     }
 
     @Override
     public boolean isPauseScreen() {
         return false;
-    }
-
-    private void runOnClient(Runnable action) {
-        Minecraft client = minecraft == null ? Minecraft.getInstance() : minecraft;
-        client.execute(action);
     }
 }

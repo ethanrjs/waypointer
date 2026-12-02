@@ -24,10 +24,15 @@ void main() {
     // its shape, and squared off at both ends, so corners meet.
     bool boxEdge = LineWidth < 0.0;
     float width = LineWidth;
+    float coverage = 1.0;
     if (boxEdge) {
         width = (-LineWidth - floor(-LineWidth / 64.0) * 64.0) * 0.25;
         float blockPixels = abs(ProjMat[1][1]) * ScreenSize.y * 0.5 / max(start.w, 0.05);
-        width = min(width, max(1.25, blockPixels * 0.1));
+        width = min(width, blockPixels * 0.1);
+        // Narrower than a pixel, an aliased edge would break into gaps: it stays a pixel wide and
+        // fades by the share of that pixel it covers.
+        coverage = min(width, 1.0);
+        width = max(width, 1.0);
     }
     float side = gl_VertexIndex % 2 == 0 ? 1.0 : -1.0;
     gl_Position = start;
@@ -36,5 +41,5 @@ void main() {
         float end = gl_VertexIndex % 4 < 2 ? -1.0 : 1.0;
         gl_Position.xy += direction * (end * width) / ScreenSize * start.w;
     }
-    vertexColor = Color;
+    vertexColor = vec4(Color.rgb, Color.a * coverage);
 }

@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.WaypointerClient;
@@ -12,7 +13,6 @@ import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -23,13 +23,13 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
 
+import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
 import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
 import static com.babbur.waypointer.screen.GuiTokens.BORDER;
 import static com.babbur.waypointer.screen.GuiTokens.GAP;
@@ -40,7 +40,6 @@ import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
 import static com.babbur.waypointer.screen.GuiTokens.TEXT;
 import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
 import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
-import static com.babbur.waypointer.screen.GuiTokens.styledButton;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_KP_ENTER;
 
@@ -49,18 +48,21 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private static final int LINE_H = 10;
     private static final int LABEL_H = LINE_H + GAP_TIGHT;
     private static final int FIELD_GAP = 12;
-    private static final int FIELD_STRIDE = LABEL_H + BTN_H + FIELD_GAP;
+    private static final int TIGHT_FIELD_GAP = 6;
     private static final int DESCRIPTION_H = 64;
     private static final int MIN_DESCRIPTION_H = 26;
-    private static final int FORM_FIELDS_H = FIELD_STRIDE + LABEL_H + DESCRIPTION_H + FIELD_GAP
-            + LABEL_H + BTN_H;
-    private int descriptionH = DESCRIPTION_H;
+    private static final int LIST_ROW_H = PublishRouteList.ROW_H;
+    private static final int LIST_PAD = PublishRouteList.PAD;
+    private static final int MAX_LIST_ROWS = 4;
+    private static final int CHOICE_H = 128;
+    private static final int MIN_CHOICE_H = 56;
 
     private static final int TIGHT_HEIGHT = 340;
 
     private static final int FORM_W_TARGET = 392;
     private static final int FORM_W_MIN = 176;
     private static final int STATUS_LINES = 2;
+    private static final int PROGRESS_STATUS_LINES = 3;
     private static final int COUNTER_AT_PERCENT = 75;
 
     private static final int TITLE_MAX = CatalogPublishFormModel.TITLE_MAX;
@@ -69,6 +71,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     private static final int STATUS_OK = GuiTokens.SUCCESS;
     private static final int STATUS_ERROR = GuiTokens.DANGER;
+
 
     private enum StatusKind { INFO, BUSY, OK, ERROR }
 
@@ -80,6 +83,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private final CatalogPublicationRegistry publicationRegistry;
     private final CatalogPublishSession session;
     private final CatalogPublishFormModel form;
+    private final RoutePublishFlow flow = new RoutePublishFlow();
+    private final PublishStepper stepper = new PublishStepper();
 
     private CatalogPublishSession.Snapshot publishState;
     private boolean normalizingDescription;
@@ -92,13 +97,13 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     private EditBox titleBox;
     private MultiLineEditBox descriptionBox;
-    private Button unlistedButton;
-    private Button publicButton;
-    private Button publishButton;
-    private Button backButton;
-    private Button copyButton;
-    private Button manageButton;
     private Button addRoutesButton;
+    private PublishChoiceTile publicTile;
+    private PublishChoiceTile unlistedTile;
+    private Button copyButton;
+    private Button backButton;
+    private Button manageButton;
+    private Button primaryButton;
 
     private int panelX;
     private int panelY;
@@ -107,22 +112,27 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private int contentX;
     private int contentW;
     private int titleY;
-    private int subtitleY;
-    private int formX;
-    private int formY;
-    private int formW;
+    private int pagesY;
+    private int bodyTop;
+    private int bodyBottom;
+    private int fieldGap;
+    private int descriptionH = DESCRIPTION_H;
+    private int routesY;
+    private int listY;
+    private int listRows;
     private int paintNoticeY;
-    private int statusX;
+    private boolean showPaintNotice;
+    private int choiceY;
+    private int choiceH;
+    private int choicePromptY;
+    private PublishStepper.Size stepperSize = PublishStepper.Size.LARGE;
+    private int stepperY;
+    private int progressStatusY;
+    private int progressStatusLines;
     private int statusY;
-    private int statusMaxW;
     private int statusLines;
     private int footerY;
-    private int copyY;
-    private int backW;
-    private int copyW;
-    private int manageW;
-    private int publishW;
-    private boolean showPaintNotice;
+    private int columnW;
 
     public RoutePublishScreen(
             Screen parent, WaypointerConfig config, WaypointGroup group,
@@ -170,23 +180,124 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     protected void init() {
         screenActive = true;
         initializing = true;
+        titleBox = null;
+        descriptionBox = null;
+        addRoutesButton = null;
+        publicTile = null;
+        unlistedTile = null;
+        copyButton = null;
         applySessionState(session.snapshot());
 
         computeLayout();
+        switch (flow.page()) {
+            case DETAILS -> buildDetails();
+            case VISIBILITY -> buildVisibility();
+            case PROGRESS -> buildProgress();
+        }
+        buildFooter();
 
-        int y = formY + LABEL_H;
-        titleBox = editBox(y, TITLE_MAX, form.title(),
-                Component.translatable("waypointer.screen.route_publish.field.title"), null);
+        initializing = false;
+        removeSessionListener.run();
+        removeSessionListener = session.addListener(this::sessionChanged);
+        refreshControlState();
+        setInitialFocus(switch (flow.page()) {
+            case DETAILS -> titleBox.getValue().isEmpty() ? titleBox : primaryButton;
+            case VISIBILITY -> form.visibility() == CatalogPublishRequest.Visibility.PUBLIC
+                    ? publicTile : unlistedTile;
+            case PROGRESS -> copyButton != null && copyButton.visible ? copyButton : primaryButton;
+        });
+    }
+
+    private void computeLayout() {
+        boolean tight = height < TIGHT_HEIGHT;
+        int margin = tight ? GAP : PANEL_MARGIN;
+        int pad = tight ? GAP : PAD_OUTER;
+        fieldGap = tight ? TIGHT_FIELD_GAP : FIELD_GAP;
+        statusLines = tight ? 1 : STATUS_LINES;
+        showPaintNotice = form.groups().stream().anyMatch(RoutePublishScreen::customPaintOmitted);
+
+        contentW = Math.min(FORM_W_TARGET, Math.max(FORM_W_MIN, width - (margin + pad) * 2));
+        columnW = Math.max(1, (contentW - GAP * 2) / 3);
+
+        int headerGap = tight ? GAP : GAP_SECTION;
+        int chromeH = pad * 2 + LINE_H * 2 + headerGap + GAP + statusLines * LINE_H + GAP + BTN_H;
+        int wantedRows = Math.min(form.groups().size(), MAX_LIST_ROWS);
+        int desiredBody = detailsFixedHeight() + DESCRIPTION_H + wantedRows * LIST_ROW_H;
+
+        // Every page shares the details page's panel, so moving between pages never jumps.
+        panelW = contentW + pad * 2;
+        panelH = Math.min(Math.max(0, height - margin * 2), chromeH + desiredBody);
+        panelX = Math.max(0, (width - panelW) / 2);
+        panelY = Math.max(0, (height - panelH) / 2);
+        contentX = panelX + pad;
+        titleY = panelY + pad;
+        pagesY = titleY + LINE_H + 1;
+        bodyTop = pagesY + LINE_H + headerGap;
+        footerY = panelY + panelH - pad - BTN_H;
+        statusY = footerY - GAP - statusLines * LINE_H;
+        bodyBottom = statusY - GAP;
+
+        layoutDetails(wantedRows);
+        layoutVisibility();
+        layoutProgress(tight);
+    }
+
+    private int detailsFixedHeight() {
+        return LABEL_H + BTN_H + fieldGap + LABEL_H + fieldGap + BTN_H + GAP_TIGHT + LIST_PAD * 2
+                + (showPaintNotice ? GAP_TIGHT + LINE_H : 0);
+    }
+
+    private void layoutDetails(int wantedRows) {
+        int flex = bodyBottom - bodyTop - detailsFixedHeight();
+        if (showPaintNotice && flex < MIN_DESCRIPTION_H + LIST_ROW_H) {
+            showPaintNotice = false;
+            flex = bodyBottom - bodyTop - detailsFixedHeight();
+        }
+        descriptionH = Math.max(MIN_DESCRIPTION_H,
+                Math.min(DESCRIPTION_H, flex - wantedRows * LIST_ROW_H));
+        listRows = Math.max(1, Math.min(form.groups().size(), (flex - descriptionH) / LIST_ROW_H));
+        routesY = bodyTop + LABEL_H + BTN_H + fieldGap + LABEL_H + descriptionH + fieldGap;
+        listY = routesY + BTN_H + GAP_TIGHT;
+        paintNoticeY = listY + LIST_PAD * 2 + listRows * LIST_ROW_H + GAP_TIGHT;
+    }
+
+    private void layoutVisibility() {
+        // The question and its two answers sit together, centred in the page body.
+        int available = bodyBottom - bodyTop - LABEL_H;
+        choiceH = Math.max(Math.min(MIN_CHOICE_H, available), Math.min(CHOICE_H, available));
+        choiceY = bodyTop + LABEL_H + Math.max(0, (available - choiceH) / 2);
+        choicePromptY = choiceY - LABEL_H;
+    }
+
+    private void layoutProgress(boolean tight) {
+        // The progress page has no separate status line: its messages sit under the steps.
+        int top = bodyTop;
+        int bottom = footerY - GAP;
+        progressStatusLines = tight ? STATUS_LINES : PROGRESS_STATUS_LINES;
+        int extras = GAP + progressStatusLines * LINE_H + GAP + BTN_H;
+        stepperSize = PublishStepper.Size.fitting(contentW, bottom - top - extras);
+        int block = stepperSize.height() + extras;
+        stepperY = top + Math.max(0, (bottom - top - block) / 2);
+        progressStatusY = stepperY + stepperSize.height() + GAP;
+    }
+
+    private void buildDetails() {
+        int y = bodyTop + LABEL_H;
+        titleBox = new EditBox(font, contentX, y, contentW, BTN_H,
+                Component.translatable("waypointer.screen.route_publish.field.title"));
+        titleBox.setMaxLength(TITLE_MAX);
+        titleBox.setValue(form.title());
         titleBox.setResponder(value -> {
             if (initializing) return;
             form.setTitle(value);
         });
-        y += FIELD_STRIDE;
+        addRenderableWidget(titleBox);
+        y += BTN_H + fieldGap + LABEL_H;
 
         descriptionBox = MultiLineEditBox.builder()
-                .setX(formX)
+                .setX(contentX)
                 .setY(y)
-                .build(font, formW, descriptionH,
+                .build(font, contentW, descriptionH,
                         Component.translatable(
                                 "waypointer.screen.route_publish.field.description"));
         descriptionBox.setValue(form.description());
@@ -201,145 +312,153 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             form.setDescription(normalized);
         });
         addRenderableWidget(descriptionBox);
-        y += LABEL_H + descriptionH + FIELD_GAP;
-
-        buildVisibilityChoice(y);
-        buildFooter();
-
-        initializing = false;
-        removeSessionListener.run();
-        removeSessionListener = session.addListener(this::sessionChanged);
-        refreshControlState();
-        setInitialFocus(titleBox.getValue().isEmpty() ? titleBox : publishButton);
-    }
-
-    private void computeLayout() {
-        boolean tight = height < TIGHT_HEIGHT;
-        int margin = tight ? GAP : PANEL_MARGIN;
-        int pad = tight ? GAP : PAD_OUTER;
-        showPaintNotice = form.groups().stream().anyMatch(RoutePublishScreen::customPaintOmitted);
-        statusLines = tight ? 1 : STATUS_LINES;
-
-        int availableW = Math.max(FORM_W_MIN, width - (margin + pad) * 2);
-        formW = Math.min(FORM_W_TARGET, availableW);
-        contentW = formW;
-
-        measureFooter();
-
-        int headerH = LINE_H * 2;
-        int headerGap = tight ? GAP : GAP_SECTION;
-        int chromeH = pad * 2 + headerH + headerGap + GAP + statusLines * LINE_H + GAP + BTN_H;
-        int bodyH = formHeight();
-
-        panelW = contentW + pad * 2;
-        panelH = Math.min(Math.max(0, height - margin * 2), chromeH + bodyH);
-        panelX = Math.max(0, (width - panelW) / 2);
-        panelY = Math.max(0, (height - panelH) / 2);
-
-        contentX = panelX + pad;
-        formX = contentX;
-        titleY = panelY + pad;
-        subtitleY = titleY + LINE_H;
-        formY = subtitleY + LINE_H + headerGap;
-
-        footerY = panelY + panelH - pad - BTN_H;
-        copyY = titleY - 1;
-        statusX = contentX;
-        statusMaxW = contentW;
-        statusY = footerY - GAP - statusLines * LINE_H;
-        int bodyBottom = statusY - GAP;
-
-        descriptionH = DESCRIPTION_H;
-        int overflow = formY + formFieldsHeight() - bodyBottom;
-        if (overflow > 0) descriptionH = Math.max(MIN_DESCRIPTION_H, DESCRIPTION_H - overflow);
-        if (formY + formHeight() > bodyBottom) showPaintNotice = false;
-        paintNoticeY = formY + formFieldsHeight();
-    }
-
-    private int formFieldsHeight() {
-        return FORM_FIELDS_H - DESCRIPTION_H + descriptionH;
-    }
-
-    private int formHeight() {
-        return formFieldsHeight()
-                + (showPaintNotice ? LINE_H : 0);
-    }
-
-    private void measureFooter() {
-        int columnWidth = Math.max(1, (contentW - GAP * 2) / 3);
-        backW = columnWidth;
-        manageW = columnWidth;
-        publishW = columnWidth;
-        copyW = columnWidth;
-    }
-
-    private EditBox editBox(
-            int y, int maximum, String value, Component name, Component tooltip) {
-        EditBox box = new EditBox(font, formX, y, formW, BTN_H, name);
-        box.setMaxLength(maximum);
-        box.setValue(value);
-        if (tooltip != null) box.setTooltip(Tooltip.create(tooltip));
-        addRenderableWidget(box);
-        return box;
-    }
-
-    private void buildVisibilityChoice(int y) {
-        int leftW = (formW - GAP_TIGHT) / 2;
-        int rightX = formX + leftW + GAP_TIGHT;
-        int rightW = formX + formW - rightX;
-        unlistedButton = styledButton(formX, y, leftW, BTN_H,
-                visibilityOption(CatalogPublishRequest.Visibility.UNLISTED),
-                button -> chooseVisibility(CatalogPublishRequest.Visibility.UNLISTED),
-                null);
-        publicButton = styledButton(rightX, y, rightW, BTN_H,
-                visibilityOption(CatalogPublishRequest.Visibility.PUBLIC),
-                button -> chooseVisibility(CatalogPublishRequest.Visibility.PUBLIC),
-                null);
-        addRenderableWidget(unlistedButton);
-        addRenderableWidget(publicButton);
-    }
-
-    private void buildFooter() {
-        int gridWidth = backW + manageW + publishW + GAP * 2;
-        int gridX = contentX + Math.max(0, (contentW - gridWidth) / 2);
-        backButton = styledButton(gridX, footerY, backW, BTN_H,
-                Component.translatable("gui.back"), button -> onClose(), null);
-        backButton.active = canNavigateBack(publishState.phase());
-        addRenderableWidget(backButton);
-        int manageX = gridX + backW + GAP;
-        manageButton = styledButton(manageX, footerY, manageW, BTN_H,
-                Component.translatable("waypointer.screen.route_publish.action.manage"),
-                button -> PublishedRoutesScreen.open(
-                        this, catalogClient, identityStore, publicationRegistry),
-                null);
-        addRenderableWidget(manageButton);
 
         Component addLabel = Component.translatable(
                 form.group().routeKind() == WaypointGroup.RouteKind.DUNGEON
                         ? "waypointer.screen.route_publish.action.add_room_routes"
                         : "waypointer.screen.route_publish.action.add_routes");
-        int addW = Math.min(contentW / 2, font.width(addLabel) + GAP_SECTION);
-        addRoutesButton = styledButton(contentX + contentW - addW, copyY, addW, BTN_H,
-                addLabel, button -> addMoreRoutes(), null);
+        int addW = Math.min(contentW / 2, GuiTokens.iconButtonWidth(font, addLabel, Icons.Icon.PLUS));
+        addRoutesButton = GuiTokens.styledButton(contentX + contentW - addW, routesY, addW, BTN_H,
+                addLabel, button -> addMoreRoutes(), null, Icons.Icon.PLUS);
         addRenderableWidget(addRoutesButton);
+    }
 
-        copyW = Math.min(contentW / 2, font.width(copyLabel()) + GAP_SECTION);
-        copyButton = styledButton(contentX + contentW - copyW, copyY, copyW, BTN_H,
-                copyLabel(), button -> copyPublishedCode(),
-                null);
+    private void buildVisibility() {
+        int tileW = (contentW - GAP) / 2;
+        // Public is the default and sits on the left.
+        publicTile = new PublishChoiceTile(contentX, choiceY, tileW, choiceH, Icons.Icon.GLOBE,
+                Component.translatable("waypointer.screen.route_publish.visibility.public"),
+                Component.translatable("waypointer.screen.route_publish.visibility.public.description"),
+                () -> form.visibility() == CatalogPublishRequest.Visibility.PUBLIC,
+                () -> chooseVisibility(CatalogPublishRequest.Visibility.PUBLIC));
+        unlistedTile = new PublishChoiceTile(contentX + contentW - tileW, choiceY, tileW, choiceH,
+                Icons.Icon.EYE_OFF,
+                Component.translatable("waypointer.screen.route_publish.visibility.unlisted"),
+                Component.translatable("waypointer.screen.route_publish.visibility.unlisted.description"),
+                () -> form.visibility() == CatalogPublishRequest.Visibility.UNLISTED,
+                () -> chooseVisibility(CatalogPublishRequest.Visibility.UNLISTED));
+        addRenderableWidget(publicTile);
+        addRenderableWidget(unlistedTile);
+    }
+
+    private void buildProgress() {
+        Component label = Component.translatable("waypointer.screen.route_publish.action.copy");
+        int copyW = Math.min(contentW, GuiTokens.iconButtonWidth(font, label, Icons.Icon.SHARE));
+        copyButton = GuiTokens.styledButton(contentX + (contentW - copyW) / 2,
+                progressStatusY + progressStatusLines * LINE_H + GAP,
+                copyW, BTN_H, label, button -> copyPublishedCode(), null, Icons.Icon.SHARE);
         addRenderableWidget(copyButton);
+    }
 
+    private void buildFooter() {
+        int gridX = contentX + Math.max(0, (contentW - (columnW * 3 + GAP * 2)) / 2);
+        backButton = new GuiTokens.StyledButton(gridX, footerY, columnW, BTN_H,
+                Component.translatable("gui.back"), button -> pressBack());
+        addRenderableWidget(backButton);
+        manageButton = GuiTokens.styledButton(gridX + columnW + GAP, footerY, columnW, BTN_H,
+                Component.translatable("waypointer.screen.route_publish.action.manage"),
+                button -> PublishedRoutesScreen.open(
+                        this, catalogClient, identityStore, publicationRegistry),
+                null, Icons.Icon.ROUTE);
+        addRenderableWidget(manageButton);
         // Only a warning earns a tooltip here: custom paint is left out of published routes.
         Component publishTooltip = form.groups().stream().anyMatch(RoutePublishScreen::customPaintOmitted)
                 ? paintOmittedNotice() : null;
-        publishButton = styledButton(manageX + manageW + GAP, footerY, publishW, BTN_H,
-                publishButtonLabel(), button -> publish(),
-                publishTooltip == null ? null : Tooltip.create(publishTooltip));
-        addRenderableWidget(publishButton);
+        primaryButton = new GuiTokens.StyledButton(gridX + (columnW + GAP) * 2, footerY, columnW,
+                BTN_H, Component.empty(), button -> pressPrimary());
+        if (publishTooltip != null && flow.page() == RoutePublishFlow.Page.VISIBILITY) {
+            primaryButton.setTooltip(Tooltip.create(publishTooltip));
+        }
+        addRenderableWidget(primaryButton);
     }
 
-    private static Component copyLabel() {
-        return Component.translatable("waypointer.screen.route_publish.action.copy");
+    private RoutePublishFlow.Footer footer() {
+        return RoutePublishFlow.footer(flow.page(), publishState, form.valid());
+    }
+
+    private void pressBack() {
+        RoutePublishFlow.Footer footer = footer();
+        if (footer.backEnabled()) follow(footer.back());
+    }
+
+    private void follow(RoutePublishFlow.Back back) {
+        if (back == null) return;
+        if (back == RoutePublishFlow.Back.CLOSE) {
+            if (canNavigateBack(publishState.phase())) MinecraftCompat.setScreen(minecraft, parent);
+            return;
+        }
+        showPage(RoutePublishFlow.target(back));
+    }
+
+    private void showPage(RoutePublishFlow.Page page) {
+        if (page == null || page == flow.page()) return;
+        flow.goTo(page);
+        rebuildWidgets();
+    }
+
+    private void pressPrimary() {
+        RoutePublishFlow.Footer footer = footer();
+        if (!footer.primaryEnabled()) return;
+        switch (footer.primary()) {
+            case NEXT -> {
+                if (flow.next(form.valid())) rebuildWidgets();
+            }
+            case PUBLISH, PUBLISH_AGAIN, RETRY -> publish();
+            case BUSY -> {
+            }
+            case DONE -> follow(RoutePublishFlow.Back.CLOSE);
+            case EDIT_DETAILS -> showPage(RoutePublishFlow.Page.DETAILS);
+            case CHANGE_VISIBILITY -> showPage(RoutePublishFlow.Page.VISIBILITY);
+        }
+    }
+
+    private void publish() {
+        switch (RoutePublishUiState.primaryAction(publishState.phase())) {
+            case NONE -> {
+            }
+            case REQUEST_PUBLISHER_NAME -> {
+                publisherPromptAttempt = -1L;
+                showPublisherNamePrompt(publishState);
+            }
+            case BEGIN_PUBLISH -> session.beginPublish();
+        }
+    }
+
+    private Component primaryLabel(RoutePublishFlow.Primary primary) {
+        return switch (primary) {
+            case NEXT -> Component.translatable("waypointer.screen.route_publish.action.next");
+            case PUBLISH -> Component.translatable("waypointer.screen.route_publish.action.publish");
+            case PUBLISH_AGAIN -> Component.translatable(
+                    "waypointer.screen.route_publish.action.publish_again");
+            case BUSY -> busyLabel();
+            case DONE -> Component.translatable("gui.done");
+            case RETRY -> Component.translatable("waypointer.screen.route_publish.action.retry");
+            case EDIT_DETAILS -> Component.translatable(
+                    "waypointer.screen.route_publish.action.edit_details");
+            case CHANGE_VISIBILITY -> Component.translatable(
+                    "waypointer.screen.route_publish.action.change_visibility");
+        };
+    }
+
+    private static Icons.Icon primaryIcon(RoutePublishFlow.Primary primary) {
+        return switch (primary) {
+            case NEXT -> Icons.Icon.ARROW_RIGHT;
+            case PUBLISH, PUBLISH_AGAIN, BUSY -> Icons.Icon.UPLOAD;
+            case DONE -> Icons.Icon.CHECK;
+            case RETRY -> Icons.Icon.RESET;
+            case EDIT_DETAILS -> Icons.Icon.PENCIL;
+            case CHANGE_VISIBILITY -> Icons.Icon.GLOBE;
+        };
+    }
+
+    private Component busyLabel() {
+        Component reviewing = Component.translatable(
+                "waypointer.screen.route_publish.action.waiting_for_review");
+        // A narrow footer keeps the shorter label; the step row still says which wait it is.
+        boolean showReviewing = stepper.shownStage() == PublishStepper.Stage.REVIEWING
+                && (font == null || font.width(reviewing) + 10 <= columnW);
+        return showReviewing ? reviewing
+                : Component.translatable("waypointer.screen.route_publish.action.publishing");
     }
 
     private void addMoreRoutes() {
@@ -391,43 +510,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     }
 
     private void chooseVisibility(CatalogPublishRequest.Visibility next) {
-        if (form.visibility() == next) return;
+        if (publishState.phase().busy()) return;
         form.setVisibility(next);
-        unlistedButton.setMessage(
-                visibilityOption(CatalogPublishRequest.Visibility.UNLISTED));
-        publicButton.setMessage(visibilityOption(CatalogPublishRequest.Visibility.PUBLIC));
         refreshControlState();
-    }
-
-    private Component visibilityOption(CatalogPublishRequest.Visibility option) {
-        boolean chosen = form.visibility() == option;
-        MutableComponent label = Component.translatable(
-                option == CatalogPublishRequest.Visibility.PUBLIC
-                        ? "waypointer.screen.route_publish.visibility.public"
-                        : "waypointer.screen.route_publish.visibility.unlisted");
-        return chosen ? GuiTokens.colored(label, GuiTokens.ACCENT) : label;
-    }
-
-    private Component publishButtonLabel() {
-        if (publishState.phase().busy()) {
-            return GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.route_publish.action.publishing"), GuiTokens.ACCENT);
-        }
-        return GuiTokens.colored(Component.translatable(publishState.result() == null
-                ? "waypointer.screen.route_publish.action.publish"
-                : "waypointer.screen.route_publish.action.publish_again"), GuiTokens.ACCENT);
-    }
-
-    private void publish() {
-        switch (RoutePublishUiState.primaryAction(publishState.phase())) {
-            case NONE -> {
-            }
-            case REQUEST_PUBLISHER_NAME -> {
-                publisherPromptAttempt = -1L;
-                showPublisherNamePrompt(publishState);
-            }
-            case BEGIN_PUBLISH -> session.beginPublish();
-        }
     }
 
     private void sessionChanged(CatalogPublishSession.Snapshot ignored) {
@@ -438,6 +523,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         boolean resultLayoutChanged = RoutePublishUiState.resultLayoutChanged(
                 publishState, next);
         publishState = next;
+        stepper.update(PublishStepper.target(next), nowMillis());
+        boolean pageChanged = flow.sync(next.phase());
         switch (next.phase()) {
             case IDLE -> {
                 statusText = Component.empty();
@@ -447,13 +534,15 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                 statusText = next.failure() == null ? Component.empty() : friendlyFailure(next.failure());
                 statusKind = next.failure() == null ? StatusKind.INFO : StatusKind.ERROR;
             }
-            case LOADING_IDENTITY, PUBLISHING -> {
-                statusText = Component.translatable(
-                        "waypointer.screen.route_publish.status.preparing");
+            case LOADING_IDENTITY, PUBLISHING, AWAITING_REVIEW -> {
+                statusText = busyStatus();
                 statusKind = StatusKind.BUSY;
             }
             case FAILED -> {
-                statusText = friendlyFailure(next.failure());
+                // After the body left, silence does not mean the route was turned away.
+                statusText = PublishStepper.target(next).failure() == PublishStepper.Label.NO_RESPONSE
+                        ? Component.translatable("waypointer.screen.route_publish.error.no_response")
+                        : friendlyFailure(next.failure());
                 statusKind = StatusKind.ERROR;
             }
             case SUCCEEDED -> applyPublishedStatus(next);
@@ -461,8 +550,10 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         if (!initializing && screenActive && minecraft != null
                 && MinecraftCompat.screen(minecraft) == this) {
             if (next.phase() == CatalogPublishSession.Phase.NEEDS_PUBLISHER_NAME) {
+                if (pageChanged) rebuildWidgets();
                 showPublisherNamePrompt(next);
-            } else if (resultLayoutChanged) {
+            } else if (pageChanged
+                    || (resultLayoutChanged && flow.page() == RoutePublishFlow.Page.PROGRESS)) {
                 rebuildWidgets();
             } else {
                 refreshControlState();
@@ -470,11 +561,30 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         }
     }
 
+    private Component busyStatus() {
+        return Component.translatable(stepper.shownStage() == PublishStepper.Stage.REVIEWING
+                ? "waypointer.screen.route_publish.status.reviewing"
+                : "waypointer.screen.route_publish.status.preparing");
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (!stepper.update(PublishStepper.target(publishState), nowMillis())) return;
+        if (publishState.phase().busy()) statusText = busyStatus();
+        refreshControlState();
+    }
+
+    private static long nowMillis() {
+        return System.nanoTime() / 1_000_000L;
+    }
+
+    /** The "Published" step already says the route went out; only extra news gets a line. */
     private void applyPublishedStatus(CatalogPublishSession.Snapshot next) {
+        statusKind = StatusKind.OK;
         if (next.copied()) {
             statusText = Component.translatable(
                     "waypointer.screen.route_publish.status.copied");
-            statusKind = StatusKind.OK;
         } else if (next.publicationSaveFailed()) {
             statusText = Component.translatable(
                     "waypointer.screen.route_publish.status.record_not_saved");
@@ -484,11 +594,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                     "waypointer.screen.route_publish.status.name_not_saved");
             statusKind = StatusKind.ERROR;
         } else {
-            statusText = Component.translatable(
-                    "waypointer.screen.route_publish.status.published",
-                    LocalizedNumberFormatter.active().integer(
-                            next.result().route().version()));
-            statusKind = StatusKind.OK;
+            statusText = Component.empty();
         }
     }
 
@@ -513,12 +619,13 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         String code = publishState.result() != null && publishState.result().route() != null
                 ? UniversalShareCodec.encodeCatalogReference(publishState.result().route().id())
                 : publishState.publishedPayload();
-        minecraft.keyboardHandler.setClipboard(code);
-        session.markCopied();
-    }
-
-    private boolean validInput() {
-        return form.valid();
+        if (SafeClipboard.set(code)) {
+            session.markCopied();
+        } else {
+            statusText = Component.translatable("waypointer.common.copy_failed");
+            statusKind = StatusKind.ERROR;
+            refreshControlState();
+        }
     }
 
     private Component validationHint() {
@@ -548,26 +655,33 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     private void refreshControlState() {
         RoutePublishUiState.Controls controls = RoutePublishUiState.controls(
-                publishState, validInput());
-        if (publishButton != null) {
-            publishButton.active = controls.publishEnabled();
-            publishButton.setMessage(publishButtonLabel());
-        }
+                publishState, form.valid());
+        RoutePublishFlow.Footer footer = footer();
         if (backButton != null) {
-            backButton.active = controls.backEnabled();
+            boolean edit = footer.back() == RoutePublishFlow.Back.EDIT_DETAILS;
+            backButton.setMessage(Component.translatable(edit
+                    ? "waypointer.screen.route_publish.action.edit_details" : "gui.back"));
+            ((GuiTokens.StyledButton) backButton).icon(edit ? Icons.Icon.PENCIL : Icons.Icon.ARROW_LEFT);
+            backButton.active = footer.backEnabled();
+        }
+        if (primaryButton != null) {
+            GuiTokens.StyledButton primary = (GuiTokens.StyledButton) primaryButton;
+            primary.icon(primaryIcon(footer.primary()));
+            if (footer.primary() == RoutePublishFlow.Primary.NEXT) primary.iconAfterLabel();
+            primaryButton.setMessage(GuiTokens.colored(primaryLabel(footer.primary()), ACCENT));
+            primaryButton.active = footer.primaryEnabled();
         }
         if (manageButton != null) manageButton.active = controls.manageEnabled();
-        if (addRoutesButton != null) {
-            addRoutesButton.active = controls.editable();
-            addRoutesButton.visible = !controls.copyVisible();
-        }
+        if (addRoutesButton != null) addRoutesButton.active = controls.editable();
         if (titleBox != null) titleBox.active = controls.editable();
         if (descriptionBox != null) descriptionBox.active = controls.editable();
-        if (unlistedButton != null) unlistedButton.active = controls.editable();
-        if (publicButton != null) publicButton.active = controls.editable();
+        if (publicTile != null) publicTile.active = controls.editable();
+        if (unlistedTile != null) unlistedTile.active = controls.editable();
         if (copyButton != null) {
             copyButton.visible = controls.copyVisible();
             copyButton.active = controls.copyEnabled();
+            int lines = progressStatusLineCount();
+            copyButton.setY(progressStatusY + lines * LINE_H + (lines > 0 ? GAP : 0));
         }
     }
 
@@ -577,52 +691,97 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         graphics.fill(0, 0, width, height, 0x80000000);
         graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
 
-        graphics.text(font, font.plainSubstrByWidth(getTitle().getString(), headerTextWidth()),
+        graphics.text(font, font.plainSubstrByWidth(getTitle().getString(), contentW),
                 contentX, titleY, TEXT, false);
-        renderRouteSummary(graphics);
-        int dividerY = formY - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
+        renderPageIndicator(graphics);
+        int dividerY = bodyTop - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
         graphics.fill(contentX, dividerY, contentX + contentW, dividerY + 1, BORDER);
 
-        drawFieldLabel(graphics,
-                Component.translatable("waypointer.screen.route_publish.field.title"),
-                formY, form.title(), 0, TITLE_MAX);
-        drawFieldLabel(graphics,
-                Component.translatable("waypointer.screen.route_publish.field.description"),
-                formY + FIELD_STRIDE, form.description(), DESCRIPTION_MIN, DESCRIPTION_MAX);
-        drawFieldLabel(graphics,
-                Component.translatable("waypointer.screen.route_publish.field.visibility"),
-                formY + FIELD_STRIDE + LABEL_H + descriptionH + FIELD_GAP, null, 0, 0);
+        switch (flow.page()) {
+            case DETAILS -> renderDetails(graphics);
+            case VISIBILITY -> drawLabel(graphics, Component.translatable(
+                    "waypointer.screen.route_publish.visibility.prompt"), choicePromptY, null, 0, 0);
+            case PROGRESS -> renderProgress(graphics);
+        }
+        if (flow.page() != RoutePublishFlow.Page.PROGRESS) renderStatus(graphics);
+        super.extractRenderState(graphics, mouseX, mouseY, partial);
+    }
+
+    private void renderPageIndicator(GuiGraphicsExtractor graphics) {
+        RoutePublishFlow.Page[] pages = RoutePublishFlow.Page.values();
+        String separator = "  ·  ";
+        String[] names = new String[pages.length];
+        String[] numbers = new String[pages.length];
+        int full = font.width(separator) * (pages.length - 1);
+        for (int i = 0; i < pages.length; i++) {
+            numbers[i] = LocalizedNumberFormatter.active().integer(i + 1);
+            names[i] = pageName(pages[i]).getString();
+            full += font.width(numbers[i] + " " + names[i]);
+        }
+        // When the full trail does not fit, only the current page keeps its name.
+        boolean compact = full > contentW;
+        int x = contentX;
+        int current = flow.page().ordinal();
+        for (int i = 0; i < pages.length; i++) {
+            String text = compact && i != current ? numbers[i] : numbers[i] + " " + names[i];
+            int color = i == current ? ACCENT : i < current ? TEXT_DIM : TEXT_MUTED;
+            graphics.text(font, text, x, pagesY, color, false);
+            if (i == current) {
+                graphics.fill(x, pagesY + 10, x + font.width(text), pagesY + 11, ACCENT);
+            }
+            x += font.width(text);
+            if (i + 1 < pages.length) {
+                graphics.text(font, separator, x, pagesY, TEXT_MUTED, false);
+                x += font.width(separator);
+            }
+        }
+    }
+
+    private static Component pageName(RoutePublishFlow.Page page) {
+        return switch (page) {
+            case DETAILS -> Component.translatable("waypointer.screen.route_publish.page.details");
+            case VISIBILITY -> Component.translatable("waypointer.screen.route_publish.page.visibility");
+            case PROGRESS -> Component.translatable("waypointer.screen.route_publish.page.publish");
+        };
+    }
+
+    private void renderDetails(GuiGraphicsExtractor graphics) {
+        drawLabel(graphics, Component.translatable("waypointer.screen.route_publish.field.title"),
+                bodyTop, form.title(), 0, TITLE_MAX);
+        drawLabel(graphics, Component.translatable("waypointer.screen.route_publish.field.description"),
+                bodyTop + LABEL_H + BTN_H + fieldGap, form.description(), DESCRIPTION_MIN, DESCRIPTION_MAX);
 
         if (showPaintNotice) {
-            graphics.text(font, font.plainSubstrByWidth(
-                            paintOmittedNotice().getString(), formW),
-                    formX, paintNoticeY, GuiTokens.WARNING, false);
+            graphics.text(font, font.plainSubstrByWidth(paintOmittedNotice().getString(), contentW),
+                    contentX, paintNoticeY, GuiTokens.WARNING, false);
         }
-        renderStatus(graphics);
-        super.extractRenderState(graphics, mouseX, mouseY, partial);
-        renderVisibilitySelection(graphics);
+        List<WaypointGroup> routes = form.groups();
+        int labelRight = addRoutesButton == null ? contentW : addRoutesButton.getX() - contentX - GAP;
+        String heading = Component.translatable("waypointer.screen.route_publish.field.routes",
+                LocalizedNumberFormatter.active().integer(routes.size())).getString();
+        graphics.text(font, font.plainSubstrByWidth(heading, Math.max(0, labelRight)),
+                contentX, GuiTokens.opticalTextY(routesY, BTN_H), TEXT_DIM, false);
+
+        PublishRouteList.draw(graphics, font, routes, contentX, listY, contentW, listRows);
     }
 
-    private int headerTextWidth() {
-        Button beside = copyButton != null && copyButton.visible ? copyButton : addRoutesButton;
-        int buttonW = beside == null || !beside.visible ? 0 : beside.getWidth() + GAP;
-        return Math.max(0, contentW - buttonW);
+    private void renderProgress(GuiGraphicsExtractor graphics) {
+        PublishStepperView.draw(graphics, font, stepper.view(), stepperSize, contentX, contentW, stepperY);
+        if (progressStatusLineCount() == 0) return;
+        PublishStepperView.drawMessage(graphics, font, statusText,
+                statusKind == StatusKind.OK ? STATUS_OK : STATUS_ERROR,
+                contentX, contentW, progressStatusY, progressStatusLines);
     }
 
-    private void renderVisibilitySelection(GuiGraphicsExtractor graphics) {
-        Button selected = form.visibility() == CatalogPublishRequest.Visibility.PUBLIC
-                ? publicButton : unlistedButton;
-        if (selected == null || !selected.visible) return;
-        graphics.fill(selected.getX() + 1,
-                selected.getY() + selected.getHeight() - 2,
-                selected.getX() + selected.getWidth() - 1,
-                selected.getY() + selected.getHeight() - 1,
-                GuiTokens.ACCENT);
+    /** Only outcomes carry a message here; the step labels already narrate progress. */
+    private int progressStatusLineCount() {
+        if (statusKind != StatusKind.OK && statusKind != StatusKind.ERROR) return 0;
+        return PublishStepperView.messageLines(font, statusText, contentW, progressStatusLines);
     }
 
-    private void drawFieldLabel(GuiGraphicsExtractor graphics, Component label, int y,
-                                String value, int minimum, int maximum) {
-        int labelMaxW = formW;
+    private void drawLabel(GuiGraphicsExtractor graphics, Component label, int y,
+                           String value, int minimum, int maximum) {
+        int labelMaxW = contentW;
         int used = value == null ? 0 : value.codePointCount(0, value.length());
         int limit = used < minimum ? minimum
                 : maximum > 0 && used * 100 >= maximum * COUNTER_AT_PERCENT ? maximum : 0;
@@ -632,28 +791,29 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                     LocalizedNumberFormatter.active().integer(used),
                     LocalizedNumberFormatter.active().integer(limit)).getString();
             int counterW = font.width(counter);
-            graphics.text(font, counter, formX + formW - counterW, y,
+            graphics.text(font, counter, contentX + contentW - counterW, y,
                     limit == maximum && used >= maximum ? STATUS_ERROR : TEXT_MUTED, false);
-            labelMaxW = Math.max(0, formW - counterW - GAP);
+            labelMaxW = Math.max(0, contentW - counterW - GAP);
         }
-        graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), formX, y,
+        graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), contentX, y,
                 TEXT_DIM, false);
     }
 
     private void renderStatus(GuiGraphicsExtractor graphics) {
-        Component validation = fieldProblem(form.validation()) ? null : validationHint();
+        boolean details = flow.page() == RoutePublishFlow.Page.DETAILS;
+        Component validation = !details || fieldProblem(form.validation()) ? null : validationHint();
         boolean showsValidation = statusText.getString().isBlank() && validation != null;
         Component message = showsValidation ? validation : statusText;
         if (message == null || message.getString().isEmpty()) return;
 
         int color = showsValidation ? STATUS_ERROR : statusColor();
-        int textX = statusX;
+        int textX = contentX;
         String marker = showsValidation ? "!" : statusMarker();
         if (!marker.isEmpty()) {
             graphics.text(font, marker, textX, statusY, color, false);
             textX += font.width(marker) + GAP_TIGHT;
         }
-        int wrapW = Math.max(20, statusX + statusMaxW - textX);
+        int wrapW = Math.max(20, contentX + contentW - textX);
         List<FormattedCharSequence> lines = font.split(message, wrapW);
         int shown = Math.min(lines.size(), statusLines);
         for (int i = 0; i < shown; i++) {
@@ -689,26 +849,11 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         return trimmed.isEmpty() ? displayRouteName(group) : trimmed;
     }
 
-    private void renderRouteSummary(GuiGraphicsExtractor graphics) {
-        boolean dungeon = form.group().routeKind() == WaypointGroup.RouteKind.DUNGEON;
-        long zoneCount = dungeon ? DungeonRoomRouteLibrary.secretRoomCount(form.groups())
-                : form.groups().stream().map(WaypointGroup::zoneId).distinct().count();
-        String zone = Component.translatable(dungeon
-                        ? "waypointer.screen.route_publish.dungeon_bundle_summary"
-                        : "waypointer.screen.route_publish.bundle_summary",
-                Counts.of("route", form.groups().size()), Counts.of(dungeon ? "room" : "zone", zoneCount))
-                .getString();
-        String count = waypointCount(form.groups().stream().mapToLong(WaypointGroup::size).sum()).getString();
-        String summary = zone + " · " + count;
-        graphics.text(font, font.plainSubstrByWidth(summary, headerTextWidth()),
-                contentX, subtitleY, TEXT_MUTED, false);
-    }
-
     @Override
     public boolean keyPressed(KeyEvent event) {
         boolean enter = event.key() == KEY_ENTER || event.key() == KEY_KP_ENTER;
-        if (enter && publishButton != null && publishButton.active && !anyEditBoxFocused()) {
-            publish();
+        if (enter && primaryButton != null && primaryButton.active && !anyEditBoxFocused()) {
+            pressPrimary();
             return true;
         }
         return super.keyPressed(event);
@@ -721,8 +866,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     @Override
     public void onClose() {
-        if (!canNavigateBack(publishState.phase())) return;
-        MinecraftCompat.setScreen(minecraft, parent);
+        follow(RoutePublishFlow.escape(flow.page(), publishState));
     }
 
     static boolean canNavigateBack(CatalogPublishSession.Phase phase) {
@@ -838,13 +982,6 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             return Component.translatable(key);
         }
         return Component.translatable("waypointer.screen.route_publish.error.failed");
-    }
-
-    private static Component waypointCount(long value) {
-        return Component.translatable(value == 1
-                        ? "waypointer.screen.route_publish.waypoint_count.one"
-                        : "waypointer.screen.route_publish.waypoint_count.many",
-                LocalizedNumberFormatter.active().integer(value));
     }
 
     static boolean descriptionLengthValid(String description) {

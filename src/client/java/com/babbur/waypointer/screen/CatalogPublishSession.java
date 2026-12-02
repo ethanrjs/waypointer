@@ -42,6 +42,7 @@ final class CatalogPublishSession {
     private boolean nameSaveFailed;
     private boolean publicationSaveFailed;
     private boolean copied;
+    private boolean bodySent;
     private long attempt;
 
     CatalogPublishSession(
@@ -60,10 +61,10 @@ final class CatalogPublishSession {
             Executor worker) {
         this(group, identityStore::loadOrCreate,
                 () -> Files.isRegularFile(identityStore.file()) ? identityStore.load() : null,
-                (request, identity, prepared) ->
+                (request, identity, prepared, bodySent) ->
                         CatalogPublishLifecycle.publishPreparedAndPersist(
                                 client, request, identity, prepared,
-                                identityStore, publicationRegistry),
+                                identityStore, publicationRegistry, bodySent),
                 worker);
         Objects.requireNonNull(client, "client");
         Objects.requireNonNull(identityStore, "identityStore");
@@ -180,6 +181,7 @@ final class CatalogPublishSession {
             if (token != attempt || !form.valid()) return;
             phase = Phase.PUBLISHING;
             failure = null;
+            bodySent = false;
             routes = form.groups().stream().map(WaypointGroup::exportSnapshot).toList();
             zoneId = form.zoneId();
             title = form.normalizedTitle();
@@ -196,7 +198,8 @@ final class CatalogPublishSession {
                     CatalogPublishRequest request = new CatalogPublishRequest(
                             prepared.payload(), title, description, visibility,
                             zoneId, claimedName);
-                    return publisher.publish(request, signer, prepared)
+                    return publisher.publish(request, signer, prepared,
+                                    () -> bodySent(token))
                             .thenApply(completion -> new Published(
                                     completion, prepared.payload()));
                 })
@@ -204,10 +207,20 @@ final class CatalogPublishSession {
                         token, published, publishFailure));
     }
 
+    private void bodySent(long token) {
+        synchronized (this) {
+            if (token != attempt || phase != Phase.PUBLISHING) return;
+            bodySent = true;
+            phase = Phase.AWAITING_REVIEW;
+        }
+        notifyListeners(snapshot());
+    }
+
     private void finishPublish(
             long token, Published published, Throwable publishFailure) {
         synchronized (this) {
-            if (token != attempt || phase != Phase.PUBLISHING) return;
+            if (token != attempt
+                    || (phase != Phase.PUBLISHING && phase != Phase.AWAITING_REVIEW)) return;
             if (publishFailure != null) {
                 if (publisherNameNeedsEntry(publishFailure) && identity != null) {
                     ++attempt;
@@ -278,12 +291,13 @@ final class CatalogPublishSession {
         nameSaveFailed = false;
         publicationSaveFailed = false;
         copied = false;
+        bodySent = false;
     }
 
     private Snapshot snapshotLocked() {
         return new Snapshot(
                 phase, identity, result, publishedPayload, failure,
-                nameSaveFailed, publicationSaveFailed, copied, attempt);
+                nameSaveFailed, publicationSaveFailed, copied, bodySent, attempt);
     }
 
     private void notifyListeners(Snapshot snapshot) {
@@ -295,11 +309,13 @@ final class CatalogPublishSession {
         LOADING_IDENTITY,
         NEEDS_PUBLISHER_NAME,
         PUBLISHING,
+        /** The request body has left the client; the catalog reviews it before answering. */
+        AWAITING_REVIEW,
         SUCCEEDED,
         FAILED;
 
         boolean busy() {
-            return this == LOADING_IDENTITY || this == PUBLISHING;
+            return this == LOADING_IDENTITY || this == PUBLISHING || this == AWAITING_REVIEW;
         }
     }
 
@@ -312,6 +328,7 @@ final class CatalogPublishSession {
             boolean nameSaveFailed,
             boolean publicationSaveFailed,
             boolean copied,
+            boolean bodySent,
             long attempt) {
     }
 
@@ -324,6 +341,7 @@ final class CatalogPublishSession {
         CompletableFuture<CatalogPublishLifecycle.Completion> publish(
                 CatalogPublishRequest request,
                 PublisherIdentity identity,
-                CatalogProtocol.PreparedCatalogPayload prepared);
+                CatalogProtocol.PreparedCatalogPayload prepared,
+                Runnable bodySent);
     }
 }

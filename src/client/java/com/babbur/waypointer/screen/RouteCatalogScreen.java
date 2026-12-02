@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.catalog.CatalogFailures;
@@ -94,7 +95,7 @@ public final class RouteCatalogScreen extends Screen {
     private static final int ROW_PITCH = ROW_H;
     private static final int WIDE_BREAKPOINT = 420;
     private static final int LOAD_MORE_W = 108;
-    private static final int BACK_W = 64;
+    private static final int BACK_W = 72;
     private static final int PRIMARY_W = 84;
     private static final int SCROLLBAR_W = 3;
     private static final int SCROLLBAR_INSET = 2;
@@ -392,7 +393,7 @@ public final class RouteCatalogScreen extends Screen {
         int copyW = GuiTokens.iconButtonWidth(font, copyLabel, Icons.Icon.SHARE);
         int installW = Math.max(PRIMARY_W, GuiTokens.iconButtonWidth(font, installButtonLabel(), Icons.Icon.DOWNLOAD));
         addRenderableWidget(styledButton(contentX, footerY, BACK_W, BTN_H,
-                Component.translatable("gui.back"), button -> onBack(), null));
+                Component.translatable("gui.back"), button -> onBack(), null, Icons.Icon.ARROW_LEFT));
         boolean actionsShown = wideLayout || showingDetail;
         copyCodeButton = styledButton(contentRight - installW - GAP - copyW, footerY,
                 copyW, BTN_H, copyLabel, button -> copySelectedCode(),
@@ -1113,9 +1114,11 @@ public final class RouteCatalogScreen extends Screen {
     private void copySelectedCode() {
         CatalogRouteSummary selected = selectedRoute();
         if (selected == null || minecraft == null) return;
-        minecraft.keyboardHandler.setClipboard(UniversalShareCodec.encodeCatalogReference(selected.id()));
-        statusText = Component.translatable("waypointer.screen.published_routes.status.copied_code");
-        statusColor = STATUS_OK;
+        boolean copied = SafeClipboard.set(UniversalShareCodec.encodeCatalogReference(selected.id()));
+        statusText = Component.translatable(copied
+                ? "waypointer.screen.published_routes.status.copied_code"
+                : "waypointer.common.copy_failed");
+        statusColor = copied ? STATUS_OK : STATUS_ERROR;
     }
 
     private void installSelectedRoute() {
@@ -1334,21 +1337,21 @@ public final class RouteCatalogScreen extends Screen {
 
     private void renderListState(GuiGraphicsExtractor graphics) {
         if (listLoading && !appending) {
-            drawCentered(graphics,
-                    Component.translatable("waypointer.screen.route_catalog.status.loading"),
-                    listX, listY, listW, routeRowsHeight(), TEXT_DIM);
+            GuiTokens.drawPlaceholder(graphics, font, listX, listY, listX + listW, listY + routeRowsHeight(),
+                    Icons.Icon.CLOCK, Component.translatable("waypointer.screen.route_catalog.status.loading"),
+                    TEXT_DIM);
             return;
         }
         if (!browser.routes().isEmpty()) return;
 
         if (lastLoadFailed) {
-            drawCentered(graphics, Component.translatable(
-                            "waypointer.screen.route_catalog.empty.error"),
-                    listX, listY, listW, listH, TEXT_MUTED);
+            GuiTokens.drawPlaceholder(graphics, font, listX, listY, listX + listW, listY + listH,
+                    Icons.Icon.WARNING, Component.translatable("waypointer.screen.route_catalog.empty.error"),
+                    GuiTokens.DANGER);
             return;
         }
-        Component empty = Component.translatable(emptyListKey());
-        drawCentered(graphics, empty, listX, listY, listW, listH, TEXT_DIM);
+        GuiTokens.drawPlaceholder(graphics, font, listX, listY, listX + listW, listY + listH,
+                Icons.Icon.SEARCH, Component.translatable(emptyListKey()), TEXT_DIM);
     }
 
     private void drawCentered(GuiGraphicsExtractor graphics, Component text,
@@ -1388,11 +1391,13 @@ public final class RouteCatalogScreen extends Screen {
         int available = Math.max(20, right - x);
         int bottom = detailY + detailH - pad;
         if (route == null) {
-            drawCentered(graphics,
+            // With nothing in the list there is nothing to select; the list explains why.
+            if (!listLoading && browser.routes().isEmpty()) return null;
+            GuiTokens.drawPlaceholder(graphics, font, detailX, detailY, detailX + detailW, detailY + detailH,
+                    listLoading ? Icons.Icon.CLOCK : Icons.Icon.ROUTE,
                     Component.translatable(listLoading
                             ? "waypointer.screen.route_catalog.details.loading"
-                            : "waypointer.screen.route_catalog.details.select"),
-                    detailX, detailY, detailW, detailH, TEXT_DIM);
+                            : "waypointer.screen.route_catalog.details.select"), TEXT_DIM);
             return null;
         }
 
@@ -1404,8 +1409,7 @@ public final class RouteCatalogScreen extends Screen {
         available = Math.max(20, right - x);
         boolean miningCult = route.hasTag(CatalogRouteSummary.TAG_MINING_CULT);
         int badgeW = miningCult ? CatalogRouteRowButton.miningCultWidth(font) + GAP : 0;
-        Component title = Component.literal(GuiTokens.ellipsize(font, route.title(), available - badgeW))
-                .withStyle(ChatFormatting.BOLD);
+        Component title = GuiTokens.boldEllipsized(font, route.title(), available - badgeW);
         graphics.text(font, title, x, y, TEXT, false);
         if (miningCult) {
             int pillX = right - badgeW + GAP;
@@ -1425,19 +1429,24 @@ public final class RouteCatalogScreen extends Screen {
 
         CatalogInstallState state = installState(route);
         Component stateLine = installStateLine(state, route);
-        int stateH = stateLine == null ? 0 : DETAIL_LINE_H + GAP_TIGHT;
+        int stateH = stateLine == null ? 0 : Icons.SIZE + GAP_TIGHT * 2 + GAP;
 
-        int descriptionMin = DETAIL_LINE_H * 3;
-        int mapH = Math.max(0, Math.min(220, Math.max(56, (bottom - y - stateH) * 55 / 100)));
-        if (bottom - y - stateH - mapH - GAP < descriptionMin) mapH = Math.max(0, bottom - y - stateH - GAP - descriptionMin);
+        // The map takes whatever the description does not need, so short descriptions no longer
+        // leave the lower half of the panel empty and long ones keep at least three lines.
+        int descriptionLines = font.split(Component.literal(route.description().isBlank() ? " "
+                : route.description()), Math.max(1, available - GAP)).size();
+        int descriptionNeed = DETAIL_LINE_H * Math.max(3, Math.min(descriptionLines, 8));
+        int mapH = Math.max(0, Math.min(300, bottom - y - stateH - GAP - descriptionNeed));
         CatalogRoutePreview.Point hovered = null;
-        if (mapH >= 40) {
+        if (mapH >= 48) {
             hovered = renderPreview(graphics, route, x, y, right, y + mapH, mouseX, mouseY);
             y += mapH + GAP;
         }
         if (stateLine != null) {
-            graphics.text(font, GuiTokens.ellipsize(font, stateLine.getString(), available), x, y,
-                    needsAttention(state.action()) ? GuiTokens.WARNING : GuiTokens.SUCCESS, false);
+            boolean attention = needsAttention(state.action());
+            GuiTokens.drawNotice(graphics, font, x, y, right - x,
+                    attention ? Icons.Icon.WARNING : Icons.Icon.CHECK, stateLine,
+                    attention ? GuiTokens.WARNING : GuiTokens.SUCCESS, 1);
             y += stateH;
         }
 
@@ -1456,15 +1465,7 @@ public final class RouteCatalogScreen extends Screen {
                                                     int x1, int y1, int x2, int y2, int mouseX, int mouseY) {
         CatalogRoutePreview preview = previews.get(CatalogSessionCache.previewKey(route));
         if (preview != null) return preview.render(graphics, font, x1, y1, x2, y2, mouseX, mouseY);
-        graphics.fill(x1, y1, x2, y2, 0x40000000);
-        graphics.fill(x1, y1, x2, y1 + 1, BORDER);
-        graphics.fill(x1, y2 - 1, x2, y2, BORDER);
-        graphics.fill(x1, y1, x1 + 1, y2, BORDER);
-        graphics.fill(x2 - 1, y1, x2, y2, BORDER);
-        Component message = Component.translatable(previewFailures.contains(route.id())
-                ? "waypointer.screen.route_catalog.preview.unavailable"
-                : "waypointer.screen.route_catalog.preview.loading");
-        drawCentered(graphics, message, x1, y1, x2 - x1, y2 - y1, TEXT_MUTED);
+        CatalogRoutePreview.drawPlaceholder(graphics, font, x1, y1, x2, y2, previewFailures.contains(route.id()));
         return null;
     }
 
@@ -1781,6 +1782,9 @@ public final class RouteCatalogScreen extends Screen {
     }
 
     private Component installButtonLabel() {
+        if (detailLoading) {
+            return Component.translatable("waypointer.screen.catalog_install.action.installing");
+        }
         CatalogRouteSummary selected = selectedRoute();
         CatalogInstallState.Action action = selected == null ? CatalogInstallState.Action.INSTALL
                 : installState(selected).action();

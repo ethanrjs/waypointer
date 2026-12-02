@@ -136,28 +136,43 @@ public final class RouteCatalogClient {
             CatalogPublishRequest publish, PublisherIdentity identity) {
         requirePublishArguments(publish, identity);
         return publishValidated(publish, identity,
-                CatalogProtocol.validatePublishRequest(publish, identity));
+                CatalogProtocol.validatePublishRequest(publish, identity), null);
     }
 
     CompletableFuture<CatalogPublishReceipt> publishPreparedRoute(
             CatalogPublishRequest publish,
             PublisherIdentity identity,
             CatalogProtocol.PreparedCatalogPayload prepared) {
+        return publishPreparedRoute(publish, identity, prepared, null);
+    }
+
+    /**
+     * {@code bodySent} runs at most once, on an HTTP thread, when the whole request body has
+     * been handed to the network; the catalog's review happens after that, before it answers.
+     */
+    CompletableFuture<CatalogPublishReceipt> publishPreparedRoute(
+            CatalogPublishRequest publish,
+            PublisherIdentity identity,
+            CatalogProtocol.PreparedCatalogPayload prepared,
+            Runnable bodySent) {
         requirePublishArguments(publish, identity);
         return publishValidated(publish, identity,
                 CatalogProtocol.validatePreparedPublishRequest(
-                        publish, identity, prepared));
+                        publish, identity, prepared), bodySent);
     }
 
     private CompletableFuture<CatalogPublishReceipt> publishValidated(
             CatalogPublishRequest publish,
             PublisherIdentity identity,
-            CatalogProtocol.PublishExpectation expectation) {
+            CatalogProtocol.PublishExpectation expectation,
+            Runnable bodySent) {
         String json = CatalogJson.publishBody(publish);
         byte[] body = json.getBytes(StandardCharsets.UTF_8);
+        HttpRequest.BodyPublisher bodyPublisher = HttpRequest.BodyPublishers.ofByteArray(body);
         HttpRequest.Builder builder = request("routes")
                 .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofByteArray(body));
+                .POST(bodySent == null ? bodyPublisher
+                        : new SentSignalBodyPublisher(bodyPublisher, bodySent));
         for (Map.Entry<String, String> header : CatalogRequestSigner.sign(
                 identity, signatureAudience, "POST", "/api/routes", body).entrySet()) {
             builder.header(header.getKey(), header.getValue());
@@ -197,6 +212,12 @@ public final class RouteCatalogClient {
 
     public CompletableFuture<CatalogRouteSummary> updateRoute(
             String routeId, CatalogRouteUpdate update, PublisherIdentity identity) {
+        return updateRoute(routeId, update, identity, null);
+    }
+
+    /** Like a publish, {@code bodySent} runs at most once when the body has left the client. */
+    public CompletableFuture<CatalogRouteSummary> updateRoute(
+            String routeId, CatalogRouteUpdate update, PublisherIdentity identity, Runnable bodySent) {
         requireRouteId(routeId);
         if (identity == null) {
             throw new IllegalArgumentException("Publisher identity is required");
@@ -208,7 +229,8 @@ public final class RouteCatalogClient {
         String path = "/api/routes/" + routeId;
         HttpRequest.Builder builder = request("routes/" + routeId)
                 .header("Content-Type", "application/json")
-                .method("PATCH", HttpRequest.BodyPublishers.ofByteArray(body));
+                .method("PATCH", bodySent == null ? HttpRequest.BodyPublishers.ofByteArray(body)
+                        : new SentSignalBodyPublisher(HttpRequest.BodyPublishers.ofByteArray(body), bodySent));
         addSignature(builder, identity, "PATCH", path, body);
         return sendJson(builder.build(), MAX_LIST_BYTES, 200)
                 .thenApply(json -> {

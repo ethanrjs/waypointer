@@ -14,7 +14,7 @@ public final class CatalogCodec {
 
     public static String encode(List<WaypointGroup> groups) {
         String v9 = WaypointCodec.encodeCatalog(groups);
-        if (sameRoutes(groups, WaypointCodec.decodeCanonicalV9(v9))) return v9;
+        if (installsAsSameRoutes(groups, v9)) return v9;
         return V11Codec.encodeBest(groups, WaypointCodec.Options.FULL_FIDELITY, RouteLibraryMetadata.empty());
     }
 
@@ -26,8 +26,15 @@ public final class CatalogCodec {
         return V11Codec.decode(payload);
     }
 
-    private static boolean sameRoutes(List<WaypointGroup> groups, WaypointCodec.Decoded v9) {
-        return shown(groups, "").equals(shown(v9.groups(), v9.label()));
+    /** A v9 payload the install check refuses is never published; v11 carries those routes. */
+    static boolean installsAsSameRoutes(List<WaypointGroup> groups, String v9) {
+        WaypointCodec.Decoded decoded;
+        try {
+            decoded = WaypointCodec.decodeCanonicalV9(v9);
+        } catch (RuntimeException refused) {
+            return false;
+        }
+        return shown(groups, "").equals(shown(decoded.groups(), decoded.label()));
     }
 
     private static String shown(List<WaypointGroup> groups, String label) {

@@ -225,6 +225,18 @@ final class CatalogRoutePreview {
         pose.popMatrix();
     }
 
+    /**
+     * The map's frame and grid with an icon and one line in place of the route, while it loads
+     * or when the catalog has no preview for it.
+     */
+    static void drawPlaceholder(GuiGraphicsExtractor g, Font font, int x1, int y1, int x2, int y2, boolean failed) {
+        GuiTokens.drawPlaceholder(g, font, x1, y1, x2, y2, failed ? Icons.Icon.EYE_OFF : Icons.Icon.CLOCK,
+                Component.translatable(failed
+                        ? "waypointer.screen.route_catalog.preview.unavailable"
+                        : "waypointer.screen.route_catalog.preview.loading"), TEXT_MUTED);
+        drawGrid(g, x1, y1, x2, y2);
+    }
+
     private static void drawGrid(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2) {
         int step = 16;
         for (int x = x1 + step; x < x2 - 1; x += step) g.fill(x, y1 + 1, x + 1, y2 - 1, 0x0CFFFFFF);

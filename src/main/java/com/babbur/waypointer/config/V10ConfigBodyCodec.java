@@ -31,7 +31,13 @@ public final class V10ConfigBodyCodec {
     private V10ConfigBodyCodec() {}
 
     public static byte[] encode(WaypointerConfig config) throws IOException {
-        List<WireField> fields = encodeWireFields(config);
+        // Settings loaded from disk skip the setters' clamping, which a receiver applies; send
+        // the values it will end up with so receivers that still compare field by field accept them.
+        return writeBody(encodeWireFields(
+                WaypointerConfigCodec.decodeTaggedFields(toLegacyFields(encodeWireFields(config)))));
+    }
+
+    private static byte[] writeBody(List<WireField> fields) {
         if (fields.size() > MAX_FIELDS) {
             throw new IllegalArgumentException("v10 config exceeds field-count limit");
         }
@@ -101,12 +107,7 @@ public final class V10ConfigBodyCodec {
             }
         }
 
-        WaypointerConfig decoded = WaypointerConfigCodec.decodeTaggedFields(toLegacyFields(knownFields));
-        List<WireField> normalized = encodeWireFields(decoded);
-        if (!fieldListsEqual(knownFields, normalized)) {
-            throw new IOException("v10 config contains an explicit default or normalized field value");
-        }
-        return decoded;
+        return WaypointerConfigCodec.decodeTaggedFields(toLegacyFields(knownFields));
     }
 
     private static int lengthClass(int length) {
@@ -116,16 +117,6 @@ public final class V10ConfigBodyCodec {
             case 8 -> LENGTH_EIGHT;
             default -> LENGTH_EXPLICIT;
         };
-    }
-
-    private static boolean fieldListsEqual(List<WireField> left, List<WireField> right) {
-        if (left.size() != right.size()) return false;
-        for (int index = 0; index < left.size(); index++) {
-            WireField a = left.get(index);
-            WireField b = right.get(index);
-            if (a.tag() != b.tag() || !Arrays.equals(a.value(), b.value())) return false;
-        }
-        return true;
     }
 
     private static List<WireField> encodeWireFields(WaypointerConfig config) throws IOException {

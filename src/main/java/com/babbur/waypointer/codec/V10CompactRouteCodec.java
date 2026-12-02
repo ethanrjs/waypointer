@@ -147,14 +147,18 @@ final class V10CompactRouteCodec {
             throw new IOException("reserved v10 kind-1 gradient id");
         }
         int subtype = control & CONTROL_SUBTYPE_MASK;
-        WaypointGroup group = switch (subtype) {
-            case SUBTYPE_FULL -> decodeFull(semantic, control);
-            case SUBTYPE_NO_NAMES -> decodeNoNames(semantic, control);
-            default -> throw new IOException("unsupported v10 kind-1 subtype " + subtype);
-        };
-        byte[] canonical = subtype == SUBTYPE_FULL
-                ? encodeFullSemantic(group, WaypointCodec.Options.FULL_FIDELITY)
-                : canonicalNoNamesSemantic(group);
+        WaypointGroup group;
+        byte[] canonical;
+        if (subtype == SUBTYPE_FULL) {
+            group = decodeFull(semantic, control);
+            canonical = encodeFullSemantic(group, WaypointCodec.Options.FULL_FIDELITY);
+        } else {
+            NoNamesBody body = decodeNoNames(semantic, control);
+            group = body.group();
+            // The encoder picks Rice or quotient coordinates by deflated text length, which
+            // differs between zlib builds (issue #199); the body is canonical within its own form.
+            canonical = encodeNoNamesSemantic(group, body.coordinates());
+        }
         if (!Arrays.equals(semantic, canonical)) {
             throw new IOException("non-canonical v10 kind-1 semantic body");
         }
@@ -177,7 +181,7 @@ final class V10CompactRouteCodec {
         return output.toByteArray();
     }
 
-    private static byte[] encodeNoNamesSemantic(
+    static byte[] encodeNoNamesSemantic(
             WaypointGroup group, byte[] coordinates) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.write(SEMANTIC_HEADER);
@@ -319,13 +323,6 @@ final class V10CompactRouteCodec {
         return best;
     }
 
-    private static byte[] canonicalNoNamesSemantic(WaypointGroup group) throws IOException {
-        V10Transport.Outbound candidate = selectNoNamesCandidate(group);
-        return candidate.mode() == V10Transport.MODE_DIRECT
-                ? V10Transport.unseal(candidate.mode(), candidate.payload())
-                : V10Transport.inflateAndVerify(candidate.payload());
-    }
-
     private static byte[] stripKind2Header(byte[] semantic) {
         if (semantic.length == 0 || (semantic[0] & 0xFF) != V10BareRouteCodec.SEMANTIC_HEADER) {
             throw new IllegalArgumentException("invalid v10 kind-2 coordinate semantic");
@@ -345,7 +342,9 @@ final class V10CompactRouteCodec {
         return group;
     }
 
-    private static WaypointGroup decodeNoNames(byte[] semantic, int control) throws IOException {
+    private record NoNamesBody(WaypointGroup group, byte[] coordinates) {}
+
+    private static NoNamesBody decodeNoNames(byte[] semantic, int control) throws IOException {
         DataInputStream input = new DataInputStream(new ByteArrayInputStream(
                 semantic, 2, semantic.length - 2));
         String zoneId = readZone(input);
@@ -365,7 +364,7 @@ final class V10CompactRouteCodec {
         restoreMetadata(input, group, control);
         if (input.available() > 0) restorePrecisePositions(input, group);
         if (input.read() != -1) throw new IOException("trailing v10 kind-1 no-names bytes");
-        return group;
+        return new NoNamesBody(group, coordinateBody);
     }
 
     private static void restoreMetadata(

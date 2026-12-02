@@ -104,7 +104,7 @@ class WaypointerCommandTreeTest {
                 "wp addtemp", "wp addtemp at -5 70 9", "wp addtemp at -5 70 9 Party Chat",
                 "wp chattemp 1 2 3 Babbur party", "wp blacklist", "wp blacklist add Babbur",
                 "wp blacklist remove Babbur",
-                "wp export", "wp export routes", "wp export config", "wp export dungeon", "wp export bare",
+                "wp export", "wp export routes", "wp export config", "wp export dungeon", "wp export copypending", "wp export bare",
                 "wp export names", "wp export nonames", "wp export @mod1", "wp export @mod1 @mod2#15,@f7:3",
                 "wp target @mod1", "wp waypoint @mod1#15 rename Lever", "wp remove @mod1#2.1",
                 "wp remove @mod#5", "wp remove @mod", "wp remove @mod1 confirm", "wp remove 3",

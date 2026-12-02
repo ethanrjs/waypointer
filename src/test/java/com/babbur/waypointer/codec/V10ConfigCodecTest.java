@@ -137,9 +137,9 @@ class V10ConfigCodecTest {
         byte[] unknown = semanticWithField(V10ConfigBodyCodec.MAX_TAG, new byte[] {1, 2, 3});
         assertSameShareableConfig(codeBaseline(), decodedConfig(directCode(unknown)));
 
+        // Receivers apply the setters, so a restated default only restates the default.
         byte[] explicitDefault = semanticWithField(2, new byte[] {1});
-        assertThrows(IllegalArgumentException.class,
-                () -> UniversalShareCodec.decode(directCode(explicitDefault)));
+        assertSameShareableConfig(codeBaseline(), decodedConfig(directCode(explicitDefault)));
 
         byte[] nonShortestInteger = semanticWithField(30, new byte[] {(byte) 0x80, 0});
         assertThrows(IllegalArgumentException.class,

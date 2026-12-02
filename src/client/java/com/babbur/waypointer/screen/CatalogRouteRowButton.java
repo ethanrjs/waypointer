@@ -172,14 +172,10 @@ final class CatalogRouteRowButton extends AbstractButton {
                 return 0;
             }
         }
+        // A status chip, the same badge style My Published Routes uses for Public and Changed.
         String text = Component.translatable(key, route.requiredModVersion()).getString();
-        if (compact && (action == CatalogInstallState.Action.INSTALLED
-                || action == CatalogInstallState.Action.LOCAL_NEWER)) {
-            Icons.drawAt(graphics, Icons.Icon.BADGE_CHECK, right - 4, y + 3, color);
-            return 8;
-        }
-        int w = font.width(text);
-        graphics.text(font, text, right - w, y, color, false);
+        int w = GuiTokens.chipWidth(font, text);
+        GuiTokens.drawChip(graphics, font, text, right - w, y - 2, color);
         return w;
     }
 

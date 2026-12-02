@@ -4,11 +4,13 @@ import com.babbur.waypointer.codec.WaypointExportCodec;
 
 import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.update.WaypointerUpdates;
+import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPage;
 import com.babbur.waypointer.catalog.CatalogProtocol;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
+import com.babbur.waypointer.catalog.CatalogPublishResult;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteInstaller;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
@@ -286,7 +288,148 @@ public final class ScreenGallery {
         });
         context.waitTicks(5);
         context.takeScreenshot("gallery-publish-s" + scale);
+        shootPublishFlow(context, scale, 0, 0);
+        if (scale == SCALES[0]) shootPublishFlow(context, scale, 320, 240);
         context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
+    }
+
+    // Walks the publish flow with hand-made routes and a hand-driven session; nothing is sent
+    // to the catalog. A non-zero size lays the screen out as if the window were that small.
+    private static void shootPublishFlow(ClientGameTestContext context, int scale, int width, int height) {
+        String suffix = (width > 0 ? "-" + width + "x" + height : "") + "-s" + scale;
+        List<WaypointGroup> routes = publishRoutes();
+        context.runOnClient(client -> {
+            MinecraftCompat.setScreen(client, null);
+            RoutePublishScreen.open(null, WaypointerClient.config(), routes.getFirst());
+            Screen screen = MinecraftCompat.screen(client);
+            Object form = field(screen, "form");
+            invoke(form, "setTitle", new Class<?>[]{String.class}, "");
+        });
+        publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-details-empty" + suffix);
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            Object form = field(screen, "form");
+            invoke(form, "setTitle", new Class<?>[]{String.class}, "Glacite tungsten loop");
+            invoke(form, "setDescription", new Class<?>[]{String.class},
+                    "Tungsten and umber nodes through the Glacite Tunnels, ordered for one clean lap.");
+        });
+        publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-details-filled" + suffix);
+        context.runOnClient(client -> ((RoutePublishScreen) MinecraftCompat.screen(client))
+                .addRoutes(routes.subList(1, routes.size())));
+        publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-details-routes" + suffix);
+        publishPage(context, "VISIBILITY");
+        publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-visibility-public" + suffix);
+        context.runOnClient(client -> invoke(MinecraftCompat.screen(client), "chooseVisibility",
+                new Class<?>[]{CatalogPublishRequest.Visibility.class},
+                CatalogPublishRequest.Visibility.UNLISTED));
+        context.waitTicks(2);
+        context.takeScreenshot("gallery-publish-visibility-unlisted" + suffix);
+
+        publishState(context, "PUBLISHING", false, null, false);
+        publishLayout(context, width, height);
+        context.takeScreenshot("gallery-publish-progress-uploading" + suffix);
+        publishState(context, "AWAITING_REVIEW", true, null, false);
+        context.waitTicks(30);
+        context.takeScreenshot("gallery-publish-progress-reviewing" + suffix);
+        publishState(context, "SUCCEEDED", true, null, true);
+        context.waitTicks(30);
+        context.takeScreenshot("gallery-publish-progress-published" + suffix);
+        publishState(context, "PUBLISHING", false, null, false);
+        context.waitTicks(3);
+        publishState(context, "FAILED", true, catalogFailure(422, "content_flagged",
+                "The route text was flagged by moderation."), false);
+        context.waitTicks(3);
+        context.takeScreenshot("gallery-publish-progress-flagged" + suffix);
+        publishState(context, "FAILED", true, catalogFailure(409, "title_taken",
+                "That title is taken."), false);
+        context.waitTicks(3);
+        context.takeScreenshot("gallery-publish-progress-rejected" + suffix);
+        publishState(context, "FAILED", true, new java.util.concurrent.TimeoutException(), false);
+        context.waitTicks(3);
+        context.takeScreenshot("gallery-publish-progress-no-response" + suffix);
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
+    }
+
+    private static List<WaypointGroup> publishRoutes() {
+        String[][] specs = {{"Glacite tungsten", "dwarven_mines", "minecraft:diamond_pickaxe*"},
+                {"Ruby veins", "crystal_hollows", "minecraft:red_stained_glass"},
+                {"Topaz shortcut", "crystal_hollows", "minecraft:yellow_stained_glass"},
+                {"Fairy souls", "hub", "minecraft:ghast_tear*"},
+                {"Hideonleaf spots", "galatea", "minecraft:oak_leaves"},
+                {"Invisibug", "galatea", "minecraft:spider_eye"}};
+        List<WaypointGroup> routes = new java.util.ArrayList<>();
+        for (int r = 0; r < specs.length; r++) {
+            WaypointGroup route = WaypointGroup.create(specs[r][0], specs[r][1]);
+            for (int i = 0; i < 6 + r * 5; i++) route.add(Waypoint.at(i * 9, 70, r * 7 - i));
+            route.setIcon(specs[r][2]);
+            routes.add(route);
+        }
+        return routes;
+    }
+
+    private static void publishPage(ClientGameTestContext context, String page) {
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            Object flow = field(screen, "flow");
+            invoke(flow, "goTo", new Class<?>[]{flowPage()}, enumValueOf(flowPage(), page));
+            invoke(screen, "rebuildWidgets", new Class<?>[0]);
+        });
+        context.waitTicks(2);
+    }
+
+    private static Class<?> flowPage() {
+        try {
+            return Class.forName("com.babbur.waypointer.screen.RoutePublishFlow$Page");
+        } catch (ClassNotFoundException e) { throw new AssertionError(e); }
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object enumValueOf(Class<?> type, String constant) {
+        return Enum.valueOf((Class) type, constant);
+    }
+
+    private static void publishLayout(ClientGameTestContext context, int width, int height) {
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            if (width > 0) {
+                screen.width = width;
+                screen.height = height;
+            }
+            invoke(screen, "rebuildWidgets", new Class<?>[0]);
+        });
+        context.waitTicks(3);
+    }
+
+    private static void publishState(ClientGameTestContext context, String phase, boolean bodySent,
+                                     Throwable failure, boolean published) {
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            Object session = field(screen, "session");
+            setField(session, "phase", enumValue(session, "phase", phase));
+            setField(session, "bodySent", bodySent);
+            setField(session, "failure", failure);
+            setField(session, "result", published
+                    ? new CatalogPublishResult(catalogRoutes().getFirst(), "token") : null);
+            setField(session, "publishedPayload", published ? "WP:gallery" : null);
+            try {
+                invoke(screen, "applySessionState", new Class<?>[]{Class.forName(
+                                "com.babbur.waypointer.screen.CatalogPublishSession$Snapshot")},
+                        invoke(session, "snapshot", new Class<?>[0]));
+            } catch (ClassNotFoundException e) { throw new AssertionError(e); }
+        });
+    }
+
+    private static Throwable catalogFailure(int status, String code, String message) {
+        try {
+            var constructor = CatalogApiException.class.getDeclaredConstructor(
+                    int.class, String.class, String.class);
+            constructor.setAccessible(true);
+            return constructor.newInstance(status, code, message);
+        } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
     }
 
     private static void shootCatalog(ClientGameTestContext context, int scale) {
@@ -334,6 +477,14 @@ public final class ScreenGallery {
         context.takeScreenshot("gallery-catalog-requires-s" + scale);
         shootMyRoutes(context, scale);
         shootRouteView(context, scale);
+        shootCatalogStates(context, scale, 0, 0);
+        shootMyRoutesStates(context, scale, 0, 0);
+        shootUpdateFlow(context, scale, 0, 0);
+        if (scale == SCALES[0]) {
+            shootCatalogStates(context, scale, 320, 240);
+            shootMyRoutesStates(context, scale, 320, 240);
+            shootUpdateFlow(context, scale, 320, 240);
+        }
     }
 
     private static void shootRouteView(ClientGameTestContext context, int scale) {
@@ -385,6 +536,276 @@ public final class ScreenGallery {
         context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
     }
 
+
+    // A throwaway signing key in the test run directory; the gallery never sends a request with it.
+    private static com.babbur.waypointer.catalog.PublisherIdentity galleryIdentity() {
+        return new PublisherIdentityStore(java.nio.file.Path.of("gallery-identity.json")).loadOrCreate();
+    }
+
+    private static String sized(String name, int scale, int width, int height) {
+        return "gallery-" + name + (width > 0 ? "-" + width + "x" + height : "") + "-s" + scale;
+    }
+
+    private static void layoutAs(ClientGameTestContext context, int width, int height) {
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            if (width > 0) {
+                screen.width = width;
+                screen.height = height;
+            }
+            invoke(screen, "rebuildWidgets", new Class<?>[0]);
+        });
+        context.waitTicks(3);
+    }
+
+    private static RouteCatalogScreen catalogScreen(List<CatalogRouteSummary> routes) {
+        var screen = new RouteCatalogScreen(null, RouteCatalogClient.production());
+        setField(screen, "listRequested", true);
+        return screen;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void shootCatalogStates(ClientGameTestContext context, int scale, int width, int height) {
+        // The browser with its maps loaded, cached under the key the screen really uses.
+        context.runOnClient(client -> {
+            var screen = catalogScreen(catalogRoutes());
+            MinecraftCompat.setScreen(client, screen);
+            invoke(screen, "applyPage", new Class<?>[]{CatalogPage.class, boolean.class},
+                    new CatalogPage(catalogRoutes(), false, null), false);
+            var previews = (Map<String, Object>) field(screen, "previews");
+            for (var route : catalogRoutes()) {
+                previews.put(CatalogSessionCache.previewKey(route), previewOf(sampleRoute()));
+            }
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("catalog-map", scale, width, height));
+        if (width == 0) {
+            // Long titles and publisher names must truncate cleanly in rows and the detail.
+            context.runOnClient(client -> {
+                var screen = catalogScreen(List.of());
+                MinecraftCompat.setScreen(client, screen);
+                var base = catalogRoutes();
+                List<CatalogRouteSummary> longRoutes = List.of(
+                        route(base.get(0).id(), "The extremely long Glacite tungsten and umber mega loop with mineshafts",
+                                "Ordered for one clean lap.", "AVeryLongPublisherName_123", true, "dwarven_mines",
+                                "Dwarven Mines", 160, 41200, Instant.now().toString(), Instant.now().toString(),
+                                List.of(CatalogRouteSummary.TAG_MINING_CULT)),
+                        base.get(1), base.get(2), base.getLast());
+                invoke(screen, "applyPage", new Class<?>[]{CatalogPage.class, boolean.class},
+                        new CatalogPage(longRoutes, false, null), false);
+            });
+            layoutAs(context, width, height);
+            context.takeScreenshot(sized("catalog-long-names", scale, width, height));
+        }
+        // Nothing matched the search.
+        context.runOnClient(client -> {
+            var screen = catalogScreen(List.of());
+            MinecraftCompat.setScreen(client, screen);
+            invoke(screen, "applyPage", new Class<?>[]{CatalogPage.class, boolean.class},
+                    new CatalogPage(List.of(), false, null), false);
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("catalog-empty", scale, width, height));
+        context.runOnClient(client -> {
+            var screen = catalogScreen(List.of());
+            setField(screen, "listLoading", true);
+            MinecraftCompat.setScreen(client, screen);
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("catalog-loading", scale, width, height));
+        context.runOnClient(client -> {
+            var screen = catalogScreen(List.of());
+            setField(screen, "lastLoadFailed", true);
+            MinecraftCompat.setScreen(client, screen);
+            setField(screen, "statusText", net.minecraft.network.chat.Component.translatable(
+                    "waypointer.screen.route_catalog.error.request_failed"));
+            setField(screen, "statusColor", GuiTokens.DANGER);
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("catalog-error", scale, width, height));
+        // Install in flight: the button says so and stays disabled.
+        context.runOnClient(client -> {
+            var screen = catalogScreen(catalogRoutes());
+            MinecraftCompat.setScreen(client, screen);
+            invoke(screen, "applyPage", new Class<?>[]{CatalogPage.class, boolean.class},
+                    new CatalogPage(catalogRoutes(), false, null), false);
+            setField(screen, "detailLoading", true);
+            setField(screen, "statusText", net.minecraft.network.chat.Component.translatable(
+                    "waypointer.screen.route_catalog.status.preparing_install"));
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("catalog-installing", scale, width, height));
+        if (width > 0) {
+            shootRouteViewSized(context, scale, width, height);
+        }
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
+    }
+
+    private static void shootRouteViewSized(ClientGameTestContext context, int scale, int width, int height) {
+        context.runOnClient(client -> {
+            var base = catalogRoutes().getFirst();
+            var details = new CatalogRouteDetails(base, WaypointCodec.encodeCatalog(List.of(sampleRoute())));
+            var screen = new CatalogRouteInstallScreen(null, RouteCatalogClient.production(),
+                    WaypointerClient.manager(), base.id());
+            setField(screen, "requested", true);
+            MinecraftCompat.setScreen(client, screen);
+            setField(screen, "prepared", CatalogRouteInstaller.prepare(details));
+            setField(screen, "preview", previewOf(sampleRoute()));
+            setField(screen, "phase", enumValue(screen, "phase", "READY"));
+            invoke(screen, "refreshInstallState", new Class<?>[0]);
+            invoke(screen, "refreshInstallButton", new Class<?>[0]);
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-view", scale, width, height));
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static PublishedRoutesScreen myRoutes(boolean withRecords) {
+        var screen = new PublishedRoutesScreen(null, RouteCatalogClient.production(),
+                PublisherIdentityStore.defaultLocation(), CatalogPublicationRegistry.defaultLocation());
+        setField(screen, "loading", false);
+        setField(screen, "recordsPending", false);
+        setField(screen, "identity", galleryIdentity());
+        if (!withRecords) return screen;
+        String api = RouteCatalogClient.production().apiRoot();
+        String week = Instant.now().minus(Duration.ofDays(6)).toString();
+        List<CatalogPublication> mine = List.of(
+                publication("AAAAAAAAAAAAAAAAAAAAA1", "Glacite tungsten loop", "dwarven_mines", 3, true, week, api),
+                publication("AAAAAAAAAAAAAAAAAAAAA5", "Gemstone grinding route", "crystal_hollows", 1, true, week, api),
+                publication("AAAAAAAAAAAAAAAAAAAAA9", "Practice route", "hub", 2, false, week, api));
+        invoke(field(screen, "model"), "replace", new Class<?>[]{List.class}, mine);
+        var summaries = (Map<String, Object>) field(screen, "summaries");
+        for (var route : catalogRoutes()) summaries.put(route.id(), route);
+        for (var publication : mine) {
+            ((Map<String, Object>) field(screen, "previews")).put(publication.routeId(), previewOf(sampleRoute()));
+        }
+        try {
+            Class<Enum> state = (Class<Enum>) Class.forName("com.babbur.waypointer.screen.PublishedRoutesScreen$LinkState");
+            var links = (Map<String, Object>) field(screen, "links");
+            links.put(mine.get(0).routeId(), Enum.valueOf(state, "CHANGED"));
+            links.put(mine.get(1).routeId(), Enum.valueOf(state, "SAME"));
+            links.put(mine.get(2).routeId(), Enum.valueOf(state, "NOT_LINKED"));
+        } catch (ClassNotFoundException e) { throw new AssertionError(e); }
+        return screen;
+    }
+
+    private static void selectMine(ClientGameTestContext context, String routeId) {
+        context.runOnClient(client -> invoke(field(MinecraftCompat.screen(client), "model"), "select",
+                new Class<?>[]{String.class}, routeId));
+    }
+
+    private static void shootMyRoutesStates(ClientGameTestContext context, int scale, int width, int height) {
+        if (width > 0) {
+            context.runOnClient(client -> {
+                var screen = myRoutes(true);
+                MinecraftCompat.setScreen(client, screen);
+                invoke(field(screen, "model"), "select", new Class<?>[]{String.class}, "AAAAAAAAAAAAAAAAAAAAA1");
+            });
+            layoutAs(context, width, height);
+            context.takeScreenshot(sized("my-routes", scale, width, height));
+        }
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, myRoutes(true)));
+        selectMine(context, "AAAAAAAAAAAAAAAAAAAAA5");
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-same", scale, width, height));
+        selectMine(context, "AAAAAAAAAAAAAAAAAAAAA9");
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-not-linked", scale, width, height));
+        // Narrow layouts open the selected route on its own page, as the catalog does.
+        context.runOnClient(client -> {
+            Screen screen = MinecraftCompat.screen(client);
+            invoke(screen, "select", new Class<?>[]{String.class}, "AAAAAAAAAAAAAAAAAAAAA1");
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-detail", scale, width, height));
+        context.runOnClient(client -> invoke(MinecraftCompat.screen(client), "confirmDelete", new Class<?>[0]));
+        context.waitTicks(2);
+        if (width > 0) layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-delete-confirm", scale, width, height));
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, myRoutes(false)));
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-empty", scale, width, height));
+        context.runOnClient(client -> {
+            var screen = myRoutes(false);
+            setField(screen, "recordsPending", true);
+            MinecraftCompat.setScreen(client, screen);
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("my-routes-loading", scale, width, height));
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
+    }
+
+    private static void shootUpdateFlow(ClientGameTestContext context, int scale, int width, int height) {
+        String api = RouteCatalogClient.production().apiRoot();
+        CatalogPublication publication = publication("AAAAAAAAAAAAAAAAAAAAA1", "Glacite tungsten loop",
+                "dwarven_mines", 3, true, Instant.now().toString(), api);
+        var identity = galleryIdentity();
+        context.runOnClient(client -> {
+            var home = myRoutes(true);
+            MinecraftCompat.setScreen(client, new PublishedRouteEditScreen(home, RouteCatalogClient.production(),
+                    identity, CatalogPublicationRegistry.defaultLocation(), publication));
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-edit", scale, width, height));
+        context.runOnClient(client -> {
+            var edit = (PublishedRouteEditScreen) MinecraftCompat.screen(client);
+            invoke(edit, "chooseVisibility", new Class<?>[]{CatalogPublishRequest.Visibility.class},
+                    CatalogPublishRequest.Visibility.UNLISTED);
+        });
+        context.waitTicks(2);
+        context.takeScreenshot(sized("route-edit-changed", scale, width, height));
+        context.runOnClient(client -> {
+            var edit = (PublishedRouteEditScreen) MinecraftCompat.screen(client);
+            MinecraftCompat.setScreen(client, new RouteReuploadScreen(edit, WaypointerClient.config(),
+                    RouteCatalogClient.production(), identity, CatalogPublicationRegistry.defaultLocation(),
+                    publication));
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-reupload-empty", scale, width, height));
+        context.runOnClient(client -> ((RouteReuploadScreen) MinecraftCompat.screen(client))
+                .addRoutes(publishRoutes().subList(0, 3)));
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-reupload", scale, width, height));
+
+        // The progress page, driven by hand: an operation that never completes on its own.
+        var pending = new java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<CatalogPublication>>();
+        var sent = new java.util.concurrent.atomic.AtomicReference<Runnable>();
+        context.runOnClient(client -> {
+            var reupload = MinecraftCompat.screen(client);
+            var home = myRoutes(true);
+            MinecraftCompat.setScreen(client, new CatalogUpdateProgressScreen(reupload, home, publication,
+                    "gallery", bodySent -> {
+                        sent.set(bodySent);
+                        var future = new java.util.concurrent.CompletableFuture<CatalogPublication>();
+                        pending.set(future);
+                        return future;
+                    }, null));
+        });
+        layoutAs(context, width, height);
+        context.takeScreenshot(sized("route-update-uploading", scale, width, height));
+        context.runOnClient(client -> sent.get().run());
+        context.waitTicks(30);
+        context.takeScreenshot(sized("route-update-reviewing", scale, width, height));
+        context.runOnClient(client -> pending.get().completeExceptionally(
+                (Throwable) catalogFailure(422, "content_flagged", "flagged")));
+        context.waitTicks(3);
+        context.takeScreenshot(sized("route-update-flagged", scale, width, height));
+        context.runOnClient(client -> invoke(MinecraftCompat.screen(client), "pressPrimary", new Class<?>[0]));
+        context.waitTicks(2);
+        context.runOnClient(client -> {
+            var reupload = MinecraftCompat.screen(client);
+            MinecraftCompat.setScreen(client, new CatalogUpdateProgressScreen(reupload, myRoutes(true), publication,
+                    "gallery", bodySent -> {
+                        bodySent.run();
+                        return java.util.concurrent.CompletableFuture.completedFuture(publication);
+                    }, null));
+        });
+        layoutAs(context, width, height);
+        context.waitTicks(30);
+        context.takeScreenshot(sized("route-update-published", scale, width, height));
+        context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static Object enumValue(Object owner, String fieldName, String constant) {
         try {
@@ -400,6 +821,8 @@ public final class ScreenGallery {
                     PublisherIdentityStore.defaultLocation(),
                     CatalogPublicationRegistry.defaultLocation());
             setField(screen, "loading", false);
+            setField(screen, "recordsPending", false);
+            setField(screen, "identity", galleryIdentity());
             String api = RouteCatalogClient.production().apiRoot();
             String week = Instant.now().minus(Duration.ofDays(6)).toString();
             List<CatalogPublication> mine = List.of(

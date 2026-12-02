@@ -51,3 +51,6 @@ dot
 badge_gem
 badge_check
 warning
+search
+arrow_left
+arrow_right
