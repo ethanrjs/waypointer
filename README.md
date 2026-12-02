@@ -48,9 +48,6 @@ Building
 ./gradlew buildAllTargets
 ```
 
-## API
-See [API.md](API.md) for more details and examples.
-
 ## License
 
 [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html) (`GPL-3.0-only`) — use, modify, and distribute the mod, including commercially, under GPLv3's terms. See `LICENSE` for the full text.

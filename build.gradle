@@ -35,16 +35,10 @@ def wrapperCommand = System.getProperty('os.name').startsWith('Windows')
 		? ['cmd', '/d', '/c', file('gradlew.bat').absolutePath]
 		: [file('gradlew').absolutePath]
 def requestedTranslationCommit = providers.gradleProperty('translationCommit')
-def allowStaleDocumentation = providers.gradleProperty('allowStaleDocumentation')
-		.map { it.toBoolean() }
-		.orElse(false)
 def forwardedBuildArguments = requestedTranslationCommit.isPresent()
 		? ["-PtranslationCommit=${requestedTranslationCommit.get()}"]
 		: []
 forwardedBuildArguments += "--max-workers=${gradle.startParameter.maxWorkerCount}"
-if (allowStaleDocumentation.get()) {
-	forwardedBuildArguments += '-PallowStaleDocumentation=true'
-}
 def buildMinecraft26_1_2 = tasks.register('buildMinecraft26_1_2', Exec) {
 	commandLine(wrapperCommand
 			+ ['clean', 'build', '-Pminecraft_version=26.1.2', '--console=plain']
@@ -434,28 +428,6 @@ tasks.withType(JavaCompile).configureEach {
 	it.options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked', '-Werror']
 }
 
-tasks.register('verifyDocumentationVersion') {
-	inputs.file('API.md')
-	inputs.property('modVersion', project.mod_version)
-	onlyIf { !allowStaleDocumentation.get() }
-
-	doLast {
-		def expectedVersion = project.mod_version.toString()
-		def api = file('API.md').getText('UTF-8')
-		def expectedApiSnippets = [
-				"# Waypointer API ${expectedVersion}",
-				"maven.modrinth:waypointer:${expectedVersion}",
-				"libs/waypointer-${expectedVersion}-mc26.3.jar"
-		]
-
-		expectedApiSnippets.each { snippet ->
-			if (!api.contains(snippet)) {
-				throw new GradleException("API.md is missing current-version text: ${snippet}")
-			}
-		}
-	}
-}
-
 jacocoTestReport {
 	dependsOn tasks.named('test')
 	sourceSets sourceSets.main, sourceSets.client
@@ -500,7 +472,6 @@ jacocoTestCoverageVerification {
 }
 
 tasks.named('check') {
-	dependsOn tasks.named('verifyDocumentationVersion')
 	dependsOn tasks.named('jacocoTestCoverageVerification')
 }
 
