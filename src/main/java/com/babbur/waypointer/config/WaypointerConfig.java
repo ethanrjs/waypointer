@@ -101,7 +101,7 @@ public final class WaypointerConfig {
     private boolean resetProgressOnWorldJoin = true;
     private boolean restartRouteWhenComplete = true;
     private boolean showRouteIndicesInGui = false;
-    private boolean showRouteIdsInMenus = true;
+    private boolean showRouteIdsInMenus = false;
     private boolean keepSubwaypointsVisibleUntilNextWaypoint = true;
     private boolean allowBackwardProgress = false;
 

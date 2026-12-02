@@ -609,7 +609,7 @@ public final class SettingsCatalog {
                                 (c, d, v) -> c.setShowRouteIndicesInGui((Boolean) v))
                                 .aliases("command", "index", "number"),
                         Setting.bool("showRouteIdsInMenus", MAIN, "Show route IDs in menus",
-                                "Show local route IDs such as @mod1 in route lists and editors. Copy ID is always available. Waypoint suffixes follow the editor's numbering and change when reordered.",
+                                null,
                                 (c, d) -> c.showRouteIdsInMenus(),
                                 (c, d, v) -> c.setShowRouteIdsInMenus((Boolean) v))
                                 .localOnly()
