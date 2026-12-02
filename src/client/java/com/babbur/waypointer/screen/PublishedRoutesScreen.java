@@ -12,6 +12,7 @@ import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.catalog.CatalogRouteUpdate;
 import com.babbur.waypointer.catalog.MinecraftAccountLinker;
+import com.babbur.waypointer.catalog.MinecraftAccountAutoLink;
 import com.babbur.waypointer.catalog.MinecraftClientSession;
 import com.babbur.waypointer.catalog.MinecraftLink;
 import com.babbur.waypointer.catalog.MinecraftLinkException;
@@ -107,6 +108,7 @@ public final class PublishedRoutesScreen extends Screen {
 
     static void open(Screen parent, RouteCatalogClient catalogClient,
                      PublisherIdentityStore identityStore, CatalogPublicationRegistry publicationRegistry) {
+        MinecraftAccountAutoLink.onPublishingScreenOpened();
         MinecraftCompat.setScreen(Minecraft.getInstance(), new PublishedRoutesScreen(
                 parent, catalogClient, identityStore, publicationRegistry));
     }

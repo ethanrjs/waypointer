@@ -902,7 +902,6 @@
   "waypointer.screen.route_publish.status.verifying": "Verifying your Minecraft account...",
   "waypointer.screen.route_publish.action.verifying": "Verifying...",
   "waypointer.screen.route_publish.account.verified": "Publishing as %1$s",
-  "waypointer.screen.route_publish.account.unverified": "Minecraft account not verified yet",
   "waypointer.screen.route_publish.error.account_required": "Publishing needs a signed-in Minecraft account. Sign in with the launcher, then try again.",
   "waypointer.screen.route_publish.error.minecraft_unavailable": "Minecraft services are unavailable right now. Try again in a few minutes.",
   "waypointer.screen.route_publish.error.wrong_account": "This route belongs to a different Minecraft account. Switch to that account to manage it.",

@@ -7,6 +7,7 @@ import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
+import com.babbur.waypointer.catalog.MinecraftAccountAutoLink;
 import com.babbur.waypointer.catalog.MinecraftClientSession;
 import com.babbur.waypointer.catalog.MinecraftLinkException;
 import com.babbur.waypointer.catalog.MinecraftSession;
@@ -163,6 +164,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     public static void open(Screen parent, WaypointerConfig config, WaypointGroup group) {
         if (group == null || group.temp() || group.runtimeOnly()) return;
+        MinecraftAccountAutoLink.onPublishingScreenOpened();
         MinecraftCompat.setScreen(Minecraft.getInstance(), new RoutePublishScreen(
                 parent, config, group, RouteCatalogClient.production(),
                 PublisherIdentityStore.defaultLocation(),
@@ -171,6 +173,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     static void open(Screen parent, WaypointerConfig config, List<WaypointGroup> groups) {
         if (!CatalogPublishFormModel.eligibleBundle(groups)) return;
+        MinecraftAccountAutoLink.onPublishingScreenOpened();
         RoutePublishScreen screen = new RoutePublishScreen(parent, config, groups.getFirst(),
                 RouteCatalogClient.production(), PublisherIdentityStore.defaultLocation(),
                 CatalogPublicationRegistry.defaultLocation());
@@ -805,18 +808,32 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     /** Who the route will be published as, where nothing more pressing needs the status line. */
     private void renderAccountLine(GuiGraphicsExtractor graphics) {
-        Component line = accountLine(publishState.identity(), MinecraftClientSession.INSTANCE.current());
+        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
+        Component line = accountLine(publishState.identity(), account);
+        boolean known = accountName(publishState.identity(), account, MinecraftAccountAutoLink.state()) != null;
         graphics.text(font, font.plainSubstrByWidth(line.getString(), contentW), contentX, statusY,
-                TEXT_MUTED, false);
+                known ? TEXT_MUTED : GuiTokens.WARNING, false);
     }
 
-    /** "Publishing as <name>" once this Minecraft account is verified, otherwise a hint that it will be. */
+    /**
+     * "Publishing as <name>". Verification is automatic, so the signed-in name shows before it has
+     * finished; only a session that cannot be verified says what to do about it.
+     */
     static Component accountLine(PublisherIdentity identity, MinecraftSession.Account account) {
-        String name = identity == null ? null
-                : identity.verifiedNameFor(account == null ? null : account.profileId());
+        String name = accountName(identity, account, MinecraftAccountAutoLink.state());
         return name == null
-                ? Component.translatable("waypointer.screen.route_publish.account.unverified")
+                ? Component.translatable("waypointer.screen.route_publish.error.account_required")
                 : Component.translatable("waypointer.screen.route_publish.account.verified", name);
+    }
+
+    /** The verified name, else the signed-in name; null when this session cannot be verified. */
+    static String accountName(PublisherIdentity identity, MinecraftSession.Account account,
+                              MinecraftAccountAutoLink.State verification) {
+        String verified = identity == null ? null
+                : identity.verifiedNameFor(account == null ? null : account.profileId());
+        if (verified != null) return verified;
+        if (verification == MinecraftAccountAutoLink.State.ACCOUNT_REQUIRED) return null;
+        return account == null || account.name() == null || account.name().isBlank() ? null : account.name();
     }
 
     private static boolean fieldProblem(CatalogPublishFormModel.Validation validation) {

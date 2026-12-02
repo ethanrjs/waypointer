@@ -204,6 +204,8 @@ public final class WaypointerClient implements ClientModInitializer {
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> storage.pumpPendingSnapshot());
         ClientLifecycleEvents.CLIENT_STOPPING.register(WaypointerClient::onClientStopping);
+        ClientLifecycleEvents.CLIENT_STARTED.register(
+                client -> com.babbur.waypointer.catalog.MinecraftAccountAutoLink.onClientStarted());
 
         Waypointer.LOGGER.info("Waypointer client ready -- {} route(s) loaded", manager.allGroups().size());
     }

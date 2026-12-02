@@ -67,6 +67,9 @@ public final class MinecraftAccountLinker {
     private final Executor worker;
     private final Clock clock;
     private volatile PublisherIdentity latest;
+    /** The newest link any game-backed linker made, so screens opened earlier see a background link. */
+    private static volatile PublisherIdentity sharedLatest;
+    private boolean shareLatest;
 
     MinecraftAccountLinker(Api api, MinecraftSession session, Persistence persistence,
                            CatalogPublicationRegistry registry, Executor worker, Clock clock) {
@@ -84,8 +87,10 @@ public final class MinecraftAccountLinker {
             CatalogPublicationRegistry registry) {
         Persistence persistence = identityStore == null
                 ? PublisherIdentity::withMinecraftLink : identityStore::saveMinecraftLink;
-        return new MinecraftAccountLinker(client, MinecraftClientSession.INSTANCE, persistence,
-                registry, ForkJoinPool.commonPool(), Clock.systemUTC());
+        MinecraftAccountLinker linker = new MinecraftAccountLinker(client, MinecraftClientSession.INSTANCE,
+                persistence, registry, ForkJoinPool.commonPool(), Clock.systemUTC());
+        linker.shareLatest = true;
+        return linker;
     }
 
     public MinecraftSession.Account currentAccount() {
@@ -98,7 +103,7 @@ public final class MinecraftAccountLinker {
 
     /** {@code identity}, or the same key's newer link if this linker made one since. */
     public PublisherIdentity latest(PublisherIdentity identity) {
-        PublisherIdentity known = latest;
+        PublisherIdentity known = shareLatest ? newerOf(latest, sharedLatest) : latest;
         if (identity == null) return known;
         if (known == null || !known.publisherId().equals(identity.publisherId())) return identity;
         return MinecraftLink.newer(known.minecraftLink(), identity.minecraftLink()) ? known : identity;
@@ -217,6 +222,7 @@ public final class MinecraftAccountLinker {
             }
         }
         latest = saved;
+        if (shareLatest) sharedLatest = saved;
         if (registry != null && saved.linked()) syncAccountRoutes(saved);
         return saved;
     }
@@ -257,6 +263,13 @@ public final class MinecraftAccountLinker {
     /** Whether a signed call's failure asks for a fresh account proof. */
     public static boolean relinkRequested(Throwable failure) {
         return unwrap(failure) instanceof CatalogApiException api && RELINK_CODES.contains(api.code());
+    }
+
+    private static PublisherIdentity newerOf(PublisherIdentity own, PublisherIdentity shared) {
+        if (shared == null) return own;
+        if (own == null) return shared;
+        if (!own.publisherId().equals(shared.publisherId())) return own;
+        return MinecraftLink.newer(shared.minecraftLink(), own.minecraftLink()) ? shared : own;
     }
 
     static MinecraftLinkException translate(Throwable failure) {
