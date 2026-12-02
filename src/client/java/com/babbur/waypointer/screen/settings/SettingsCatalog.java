@@ -507,7 +507,7 @@ public final class SettingsCatalog {
                                 (c, d) -> c.hideTracerOnStaticRoutes(),
                                 (c, d, v) -> c.setHideTracerOnStaticRoutes((Boolean) v)),
                         Setting.bool("detectHudCaching", MAIN, "Detect HUD caching",
-                                "Keeps tracers and labels smooth while the HUD is cached (such as by Lunar Client) by drawing them in the world.",
+                                "Draws tracers and labels in the world while the HUD is cached (e.g. by Lunar Client), keeping them smooth.",
                                 (c, d) -> c.detectHudCaching(),
                                 (c, d, v) -> c.setDetectHudCaching((Boolean) v))
                                 .localOnly()
@@ -584,8 +584,8 @@ public final class SettingsCatalog {
                                 (c, d, v) -> c.setDefaultReachRadius(dbl(v)))
                                 .range(0.5, 100.0)
                                 .aliases("trigger"),
-                        Setting.bool("routesFollowDefaultReachRadius", MAIN, "Routes follow the default reach radius",
-                                "Routes whose radius you set by hand keep it.",
+                        Setting.bool("routesFollowDefaultReachRadius", MAIN, "Apply default reach radius to routes",
+                                "Routes with a manually set radius are not changed.",
                                 (c, d) -> c.routesFollowDefaultReachRadius(),
                                 (c, d, v) -> c.setRoutesFollowDefaultReachRadius((Boolean) v))
                                 .localOnly(),

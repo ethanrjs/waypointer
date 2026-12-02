@@ -10,12 +10,16 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 final class WaypointerCommandHelp {
+
+    /** Hover descriptions wrap at about the width of the usage/example lines below them. */
+    static final int DESCRIPTION_WRAP_CHARS = 40;
 
     private static final List<HelpSection> SECTIONS = List.of(
             new HelpSection("basics", "waypointer.command.help.section.basics",
@@ -299,7 +303,9 @@ final class WaypointerCommandHelp {
 
     private static Component hover(String prefix, HelpRow row) {
         MutableComponent hover = Component.empty();
-        hover.append(Component.translatable(row.descriptionKey()).withStyle(ChatFormatting.YELLOW));
+        String description = Component.translatable(row.descriptionKey()).getString();
+        hover.append(Component.literal(String.join("\n", wrap(description, DESCRIPTION_WRAP_CHARS)))
+                .withStyle(ChatFormatting.YELLOW));
         hover.append(Component.translatable("waypointer.command.help.usage").withStyle(ChatFormatting.AQUA));
         hover.append(highlightedCommand(prefix, row.usage()));
         if (!row.examples().isEmpty()) {
@@ -311,6 +317,33 @@ final class WaypointerCommandHelp {
             }
         }
         return hover;
+    }
+
+    /**
+     * Splits {@code text} into lines of at most {@code maxChars} characters, breaking only at
+     * spaces so words and hyphenated flag names stay whole. A word longer than the limit gets
+     * its own line. Existing line breaks are kept.
+     */
+    static List<String> wrap(String text, int maxChars) {
+        List<String> lines = new ArrayList<>();
+        if (text == null || text.isEmpty()) {
+            lines.add("");
+            return lines;
+        }
+        for (String paragraph : text.split("\n", -1)) {
+            StringBuilder line = new StringBuilder();
+            for (String word : paragraph.split(" ")) {
+                if (word.isEmpty()) continue;
+                if (line.length() > 0 && line.length() + 1 + word.length() > maxChars) {
+                    lines.add(line.toString());
+                    line.setLength(0);
+                }
+                if (line.length() > 0) line.append(' ');
+                line.append(word);
+            }
+            lines.add(line.toString());
+        }
+        return lines;
     }
 
     private static MutableComponent highlightedCommand(String prefix, String usage) {
