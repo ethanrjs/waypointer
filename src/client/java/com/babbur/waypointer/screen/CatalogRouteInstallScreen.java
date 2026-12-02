@@ -368,7 +368,7 @@ public final class CatalogRouteInstallScreen extends Screen {
         Component title = GuiTokens.boldEllipsized(font, summary.title(), available - chipsW);
         graphics.text(font, title, x, y, TEXT, false);
         y += LINE_H + 3;
-        CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, summary, x, y, available);
+        CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, summary, x, y, available, mouseX, mouseY);
         y += LINE_H + 1;
         String facts = RouteCatalogScreen.detailFacts(summary);
         String shownFacts = GuiTokens.ellipsize(font, facts, available);

@@ -315,7 +315,8 @@ final class CatalogJson {
                 optionalString(route, "sharePath", 128, "/r/" + id),
                 optionalTags(route),
                 optionalIcon(route),
-                optionalRequiredVersion(route));
+                optionalRequiredVersion(route),
+                optionalBoolean(route, "publisherMigrated", false));
     }
 
     private static final Pattern MOD_VERSION = Pattern.compile("\\d{1,4}(\\.\\d{1,4}){1,3}");

@@ -1415,7 +1415,7 @@ public final class RouteCatalogScreen extends Screen {
             CatalogRouteRowButton.miningCultTooltip(graphics, font, pillX, y, mouseX, mouseY);
         }
         y += DETAIL_LINE_H + 3;
-        CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, route, x, y, available);
+        CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, route, x, y, available, mouseX, mouseY);
         y += DETAIL_LINE_H + 1;
         String facts = detailFacts(route);
         String shownFacts = GuiTokens.ellipsize(font, facts, available);

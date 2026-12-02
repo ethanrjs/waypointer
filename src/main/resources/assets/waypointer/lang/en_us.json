@@ -787,6 +787,7 @@
   "waypointer.screen.route_catalog.publisher.unknown": "Unknown",
   "waypointer.screen.route_catalog.publisher.by": "by %1$s",
   "waypointer.screen.route_catalog.publisher.verified": " (verified)",
+  "waypointer.screen.route_catalog.publisher.migrated": "Migrated",
   "waypointer.screen.route_catalog.row.narration": "%1$s. %2$s, %3$s, by %4$s",
   "waypointer.screen.route_catalog.row.narration.selected": "Selected. %1$s",
   "waypointer.screen.route_catalog.row.installed_narration": " Already installed.",

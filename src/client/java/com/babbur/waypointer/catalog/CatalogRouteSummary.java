@@ -24,7 +24,8 @@ public record CatalogRouteSummary(
         String sharePath,
         List<String> tags,
         String icon,
-        String requiredModVersion) {
+        String requiredModVersion,
+        boolean publisherMigrated) {
 
     public static final String TAG_MINING_CULT = "mining-cult";
 
@@ -32,6 +33,18 @@ public record CatalogRouteSummary(
         tags = tags == null ? List.of() : List.copyOf(tags);
         icon = RouteIcon.normalize(icon);
         requiredModVersion = requiredModVersion == null ? "" : requiredModVersion;
+    }
+
+    /** A route whose publisher has not verified a Minecraft account. */
+    public CatalogRouteSummary(String id, String title, String description, String authorName,
+                               String publisherId, boolean publisherVerified, String visibility,
+                               String zoneId, String zoneLabel, int waypointCount, int groupCount,
+                               int codecVersion, int version, long downloads, String createdAt,
+                               String updatedAt, String sharePath, List<String> tags, String icon,
+                               String requiredModVersion) {
+        this(id, title, description, authorName, publisherId, publisherVerified, visibility,
+                zoneId, zoneLabel, waypointCount, groupCount, codecVersion, version, downloads,
+                createdAt, updatedAt, sharePath, tags, icon, requiredModVersion, false);
     }
 
     public CatalogRouteSummary(String id, String title, String description, String authorName,

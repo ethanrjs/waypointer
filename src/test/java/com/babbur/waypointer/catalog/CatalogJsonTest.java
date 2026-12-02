@@ -240,6 +240,7 @@ class CatalogJsonTest {
                   "authorName":"Babbur",
                   "publisherId":"wp_1234567890123456789012345678901234567890123",
                   "publisherVerified":true,
+                  "publisherMigrated":true,
                   "visibility":"public",
                   "zoneId":"crystal_hollows",
                   "zoneLabel":"Crystal Hollows",
@@ -255,8 +256,15 @@ class CatalogJsonTest {
         assertTrue(page.hasMore());
         assertEquals("eyJwYWdlIjoyfQ", page.nextCursor());
         assertTrue(route.publisherVerified());
+        assertTrue(route.publisherMigrated());
         assertEquals(3, route.version());
         assertEquals(2381, route.downloads());
+        // Older catalog responses carry no flag: the publisher counts as not migrated.
+        CatalogRouteSummary legacy = new CatalogRouteSummary(route.id(), route.title(), route.description(),
+                route.authorName(), route.publisherId(), false, route.visibility(), route.zoneId(),
+                route.zoneLabel(), route.waypointCount(), route.groupCount(), route.codecVersion(),
+                route.version(), route.downloads(), route.createdAt(), route.updatedAt(), route.sharePath());
+        assertFalse(legacy.publisherMigrated());
     }
 
     @Test

@@ -933,7 +933,7 @@ public final class ScreenGallery {
                 route.publisherId(), route.publisherVerified(), route.visibility(), route.zoneId(),
                 route.zoneLabel(), route.waypointCount(), route.groupCount(), 12, route.version(),
                 route.downloads(), route.createdAt(), route.updatedAt(), route.sharePath(), route.tags(),
-                route.icon(), "1.14.0");
+                route.icon(), "1.14.0", route.publisherMigrated());
     }
 
     private static CatalogRouteSummary route(
@@ -941,7 +941,8 @@ public final class ScreenGallery {
             String zoneLabel, int waypoints, long installs, String created, String updated, List<String> tags) {
         return new CatalogRouteSummary(id, title, description, author, "", verified,
                 "public", zoneId, zoneLabel, waypoints, 1,
-                CatalogProtocol.currentCodecVersion(), 1, installs, created, updated, "/r/" + id, tags, ICONS.getOrDefault(id, ""));
+                CatalogProtocol.currentCodecVersion(), 1, installs, created, updated, "/r/" + id, tags,
+                ICONS.getOrDefault(id, ""), "", verified);
     }
 
     private static void setField(Object owner, String name, Object value) {

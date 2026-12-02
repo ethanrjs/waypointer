@@ -100,9 +100,9 @@ final class CatalogRouteRowButton extends AbstractButton {
         if (zoneColumn > 0 && zoneX - GAP - textX >= 60) {
             graphics.text(font, GuiTokens.ellipsize(font, route.zoneLabel(), zoneColumn),
                     zoneX, y1 + META_TOP, ACCENT, false);
-            drawPublisher(graphics, font, route, textX, y1 + META_TOP, zoneX - GAP - textX);
+            drawPublisher(graphics, font, route, textX, y1 + META_TOP, zoneX - GAP - textX, mouseX, mouseY);
         } else {
-            drawZoneAndPublisher(graphics, font, route, textX, y1 + META_TOP, metaRight - textX);
+            drawZoneAndPublisher(graphics, font, route, textX, y1 + META_TOP, metaRight - textX, mouseX, mouseY);
         }
     }
 
@@ -117,21 +117,37 @@ final class CatalogRouteRowButton extends AbstractButton {
     }
 
     static void drawZoneAndPublisher(GuiGraphicsExtractor graphics, Font font, CatalogRouteSummary route,
-                                     int x, int y, int maxWidth) {
+                                     int x, int y, int maxWidth, int mouseX, int mouseY) {
         String zone = GuiTokens.ellipsize(font, route.zoneLabel(), Math.max(20, maxWidth * 3 / 5));
         graphics.text(font, zone, x, y, ACCENT, false);
         int used = font.width(zone) + GAP;
-        drawPublisher(graphics, font, route, x + used, y, maxWidth - used);
+        drawPublisher(graphics, font, route, x + used, y, maxWidth - used, mouseX, mouseY);
     }
 
+    /** Room for the check after a migrated publisher's name: a gap, then the 7 px glyph. */
+    private static final int MIGRATED_W = 10;
+
+    /**
+     * "by name", followed by a green check when the publisher verified a Minecraft account;
+     * hovering the check says so.
+     */
     private static void drawPublisher(GuiGraphicsExtractor graphics, Font font, CatalogRouteSummary route,
-                                      int x, int y, int maxWidth) {
+                                      int x, int y, int maxWidth, int mouseX, int mouseY) {
         if (maxWidth < 24) return;
         String publisher = Component.translatable("waypointer.screen.route_catalog.publisher.by",
                 route.authorName().isBlank()
                         ? Component.translatable("waypointer.screen.route_catalog.publisher.unknown")
                         : Component.literal(route.authorName())).getString();
-        graphics.text(font, GuiTokens.ellipsize(font, publisher, maxWidth), x, y, TEXT_DIM, false);
+        int checkW = route.publisherMigrated() ? MIGRATED_W : 0;
+        String shown = GuiTokens.ellipsize(font, publisher, maxWidth - checkW);
+        graphics.text(font, shown, x, y, TEXT_DIM, false);
+        if (checkW == 0) return;
+        int checkX = x + font.width(shown) + 3;
+        Icons.drawAt(graphics, Icons.Icon.BADGE_CHECK, checkX + 3, y + 4, GuiTokens.SUCCESS);
+        if (mouseX >= checkX - 2 && mouseX < checkX + 9 && mouseY >= y - 2 && mouseY < y + 10) {
+            graphics.setTooltipForNextFrame(font, font.split(Component.translatable(
+                    "waypointer.screen.route_catalog.publisher.migrated"), 200), mouseX, mouseY);
+        }
     }
 
     private static final int PILL_PAD = 3;
@@ -264,6 +280,10 @@ final class CatalogRouteRowButton extends AbstractButton {
         description.append(Component.translatable(
                 "waypointer.screen.route_catalog.row.downloads_narration",
                 RouteCatalogScreen.installCount(route.downloads())));
+        if (route.publisherMigrated()) {
+            description.append(Component.literal(" (")).append(Component.translatable(
+                    "waypointer.screen.route_catalog.publisher.migrated")).append(Component.literal(")"));
+        }
         if (route.hasTag(CatalogRouteSummary.TAG_MINING_CULT)) {
             description.append(Component.literal(". ")).append(Component.translatable(
                     "waypointer.screen.route_catalog.tag.mining_cult"));
