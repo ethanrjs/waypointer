@@ -32,7 +32,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -301,8 +300,6 @@ public final class RouteCatalogScreen extends Screen {
         Component searchHint = Component.translatable("waypointer.screen.route_catalog.search.hint");
         searchBox.setHint(font.width(searchHint) + 8 <= inputW ? searchHint
                 : Component.translatable("waypointer.screen.route_catalog.search"));
-        searchBox.setTooltip(Tooltip.create(Component.translatable(
-                "waypointer.screen.route_catalog.search.tooltip")));
         searchBox.setValue(browser.query());
         searchBox.setResponder(this::handleSearchEdit);
         addRenderableWidget(searchBox);
