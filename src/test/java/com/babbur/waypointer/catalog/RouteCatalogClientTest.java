@@ -596,10 +596,10 @@ class RouteCatalogClientTest {
     void minecraftChallengeIsASignedEmptyPost() {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(200,
-                "application/json", ("{\"serverId\":\"" + TestMinecraftLinks.SERVER_ID + "\",\"expiresIn\":120}")
+                "application/json", ("{\"challenge\":\"" + TestMinecraftLinks.CHALLENGE + "\",\"expiresIn\":120}")
                         .getBytes(StandardCharsets.UTF_8)));
 
-        assertEquals(TestMinecraftLinks.SERVER_ID, client(transport).requestMinecraftChallenge(identity).join());
+        assertEquals(TestMinecraftLinks.CHALLENGE, client(transport).requestMinecraftChallenge(identity).join());
 
         assertEquals("POST", transport.request.method());
         assertEquals("https://catalog.example/api/publisher/minecraft/challenge",
@@ -608,7 +608,7 @@ class RouteCatalogClientTest {
         assertValidSignature(transport.request, identity, "POST",
                 "/api/publisher/minecraft/challenge", "{}".getBytes(StandardCharsets.UTF_8));
 
-        for (String bad : List.of("{\"serverId\":\"ABC\"}", "{\"serverId\":\"" + "G".repeat(40) + "\"}", "{}")) {
+        for (String bad : List.of("{\"challenge\":\"ABC\"}", "{\"challenge\":\"" + "G".repeat(40) + "\"}", "{}", "{\"serverId\":\"" + TestMinecraftLinks.CHALLENGE + "\"}")) {
             RecordingTransport invalid = new RecordingTransport(new RouteCatalogClient.Response(200,
                     "application/json", bad.getBytes(StandardCharsets.UTF_8)));
             assertThrows(CompletionException.class,
@@ -619,7 +619,7 @@ class RouteCatalogClientTest {
     }
 
     @Test
-    void minecraftLinkSendsTheServerIdAndSessionNameAndReadsTheAccount() {
+    void minecraftLinkSendsTheProofAndReadsTheAccount() throws Exception {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         String uuid = MinecraftLink.uuidHex(TestMinecraftLinks.PROFILE);
         String response = """
@@ -630,7 +630,7 @@ class RouteCatalogClientTest {
                 "application/json", response.getBytes(StandardCharsets.UTF_8)));
 
         MinecraftLink link = client(transport).linkMinecraftAccount(
-                identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join();
+                identity, proof(identity), "Tester_1").join();
 
         assertEquals(TestMinecraftLinks.ACCOUNT, link.accountPublisherId());
         assertEquals(uuid, link.minecraftUuid());
@@ -640,8 +640,27 @@ class RouteCatalogClientTest {
         assertEquals(1_800_000_000L, link.linkExpiresAt());
         assertEquals(TestMinecraftLinks.ACCOUNT, link.deviceRoutesOwner());
         byte[] body = bodyOf(transport.request);
-        assertEquals("{\"serverId\":\"" + TestMinecraftLinks.SERVER_ID + "\",\"username\":\"Tester_1\"}",
-                new String(body, StandardCharsets.UTF_8));
+        com.google.gson.JsonObject sent = com.google.gson.JsonParser.parseString(
+                new String(body, StandardCharsets.UTF_8)).getAsJsonObject();
+        MinecraftLinkProof proof = proof(identity);
+        assertEquals(List.of("challenge", "uuid", "certificate", "challengeSignature", "profile"),
+                List.copyOf(sent.keySet()));
+        assertEquals(TestMinecraftLinks.CHALLENGE, sent.get("challenge").getAsString());
+        assertEquals(uuid, sent.get("uuid").getAsString());
+        var certificate = sent.getAsJsonObject("certificate");
+        assertEquals(java.util.Base64.getEncoder().encodeToString(
+                TestMinecraftLinks.PROFILE_KEYS.getPublic().getEncoded()), certificate.get("publicKey").getAsString());
+        assertTrue(certificate.get("expiresAt").getAsJsonPrimitive().isNumber());
+        assertEquals(proof.certificateExpiresAt(), certificate.get("expiresAt").getAsLong());
+        assertEquals("AQIDBAU=", certificate.get("signature").getAsString());
+        assertEquals(TestMinecraftLinks.PROFILE_VALUE, sent.getAsJsonObject("profile").get("value").getAsString());
+        assertEquals(TestMinecraftLinks.PROFILE_SIGNATURE,
+                sent.getAsJsonObject("profile").get("signature").getAsString());
+        java.security.Signature verifier = java.security.Signature.getInstance("SHA256withRSA");
+        verifier.initVerify(TestMinecraftLinks.PROFILE_KEYS.getPublic());
+        verifier.update(("WAYPOINTER-MINECRAFT-LINK-V1\nwaypointer-catalog:production\n" + identity.publisherId()
+                + "\n" + TestMinecraftLinks.CHALLENGE + "\n").getBytes(StandardCharsets.US_ASCII));
+        assertTrue(verifier.verify(java.util.Base64.getDecoder().decode(sent.get("challengeSignature").getAsString())));
         assertEquals("https://catalog.example/api/publisher/minecraft/link", transport.request.uri().toString());
         assertValidSignature(transport.request, identity, "POST", "/api/publisher/minecraft/link", body);
         assertFalse(transport.request.headers().map().toString().toLowerCase(java.util.Locale.ROOT)
@@ -656,19 +675,38 @@ class RouteCatalogClientTest {
             RecordingTransport invalid = new RecordingTransport(new RouteCatalogClient.Response(200,
                     "application/json", bad.getBytes(StandardCharsets.UTF_8)));
             assertThrows(CompletionException.class, () -> client(invalid).linkMinecraftAccount(
-                    identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join(), bad);
+                    identity, proof(identity), "Tester_1").join(), bad);
         }
-        assertThrows(IllegalArgumentException.class, () -> client(transport).linkMinecraftAccount(
-                identity, "not-a-server-id", "Tester_1"));
+        MinecraftLinkProof good = proof(identity);
+        for (MinecraftLinkProof bad : List.of(
+                new MinecraftLinkProof("not-a-challenge", good.uuid(), good.publicKey(), good.certificateExpiresAt(),
+                        good.certificateSignature(), good.challengeSignature(), good.profileValue(), good.profileSignature()),
+                new MinecraftLinkProof(good.challenge(), TestMinecraftLinks.PROFILE.toString(), good.publicKey(),
+                        good.certificateExpiresAt(), good.certificateSignature(), good.challengeSignature(),
+                        good.profileValue(), good.profileSignature()),
+                new MinecraftLinkProof(good.challenge(), good.uuid(), "url_safe-base64", good.certificateExpiresAt(),
+                        good.certificateSignature(), good.challengeSignature(), good.profileValue(), good.profileSignature()),
+                new MinecraftLinkProof(good.challenge(), good.uuid(), good.publicKey(), 0L,
+                        good.certificateSignature(), good.challengeSignature(), good.profileValue(), good.profileSignature()))) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> client(transport).linkMinecraftAccount(identity, bad, "Tester_1"));
+        }
 
         RecordingTransport refused = new RecordingTransport(new RouteCatalogClient.Response(403,
                 "application/json", "{\"error\":{\"code\":\"minecraft_verification_failed\",\"message\":\"no\"}}"
                         .getBytes(StandardCharsets.UTF_8)));
         CompletionException failure = assertThrows(CompletionException.class, () -> client(refused)
-                .linkMinecraftAccount(identity, TestMinecraftLinks.SERVER_ID, "Tester_1").join());
+                .linkMinecraftAccount(identity, proof(identity), "Tester_1").join());
         CatalogApiException api = (CatalogApiException) failure.getCause();
         assertEquals(403, api.status());
         assertEquals("minecraft_verification_failed", api.code());
+    }
+
+    private static MinecraftLinkProof proof(PublisherIdentity identity) {
+        TestMinecraftLinks.FakeSession session = new TestMinecraftLinks.FakeSession();
+        return MinecraftLinkProof.create(TestMinecraftLinks.CHALLENGE, CatalogRequestSigner.PRODUCTION_AUDIENCE,
+                identity.publisherId(), TestMinecraftLinks.PROFILE, session.profileKey(),
+                session.signedProfile(TestMinecraftLinks.PROFILE));
     }
 
     private static RouteCatalogClient client(RecordingTransport transport) {

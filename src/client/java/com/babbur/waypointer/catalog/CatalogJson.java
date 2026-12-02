@@ -176,15 +176,16 @@ final class CatalogJson {
         }
     }
 
-    private static final Pattern SERVER_ID = Pattern.compile("[0-9a-f]{40}");
+    private static final Pattern CHALLENGE = Pattern.compile("[0-9a-f]{40}");
+    private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
 
     static String parseMinecraftChallenge(String json) {
         JsonObject root = object(JsonParser.parseString(json), "challenge response");
-        String serverId = requiredString(root, "serverId", 40);
-        if (!SERVER_ID.matcher(serverId).matches()) {
-            throw new IllegalArgumentException("serverId has an invalid format");
+        String challenge = requiredString(root, "challenge", 40);
+        if (!CHALLENGE.matcher(challenge).matches()) {
+            throw new IllegalArgumentException("challenge has an invalid format");
         }
-        return serverId;
+        return challenge;
     }
 
     static final int MAX_PUBLISHER_ROUTES = 200;
@@ -209,14 +210,37 @@ final class CatalogJson {
         return List.copyOf(routes);
     }
 
-    static String minecraftLinkBody(String serverId, String username) {
-        if (serverId == null || !SERVER_ID.matcher(serverId).matches()) {
-            throw new IllegalArgumentException("serverId has an invalid format");
+    static String minecraftLinkBody(MinecraftLinkProof proof) {
+        if (proof == null || proof.challenge() == null || !CHALLENGE.matcher(proof.challenge()).matches()) {
+            throw new IllegalArgumentException("challenge has an invalid format");
         }
+        if (proof.uuid() == null || !MinecraftLink.UUID_HEX.matcher(proof.uuid()).matches()) {
+            throw new IllegalArgumentException("uuid has an invalid format");
+        }
+        if (proof.certificateExpiresAt() <= 0L) {
+            throw new IllegalArgumentException("certificate expiry is invalid");
+        }
+        JsonObject certificate = new JsonObject();
+        certificate.addProperty("publicKey", base64(proof.publicKey(), "publicKey"));
+        certificate.addProperty("expiresAt", proof.certificateExpiresAt());
+        certificate.addProperty("signature", base64(proof.certificateSignature(), "certificate signature"));
+        JsonObject profile = new JsonObject();
+        profile.addProperty("value", requireLength(proof.profileValue(), "profile value", 32_768));
+        profile.addProperty("signature", base64(proof.profileSignature(), "profile signature"));
         JsonObject root = new JsonObject();
-        root.addProperty("serverId", serverId);
-        root.addProperty("username", requireLength(username, "username", 32));
+        root.addProperty("challenge", proof.challenge());
+        root.addProperty("uuid", proof.uuid());
+        root.add("certificate", certificate);
+        root.addProperty("challengeSignature", base64(proof.challengeSignature(), "challenge signature"));
+        root.add("profile", profile);
         return root.toString();
+    }
+
+    private static String base64(String value, String name) {
+        if (value == null || value.length() > 8192 || !BASE64.matcher(value).matches()) {
+            throw new IllegalArgumentException(name + " must be standard Base64");
+        }
+        return value;
     }
 
     static MinecraftLink parseMinecraftLink(String json, String username, Instant linkedAt) {

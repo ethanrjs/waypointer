@@ -1,24 +1,33 @@
 package com.babbur.waypointer.catalog;
 
-import com.mojang.authlib.exceptions.AuthenticationException;
-import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
-import com.mojang.authlib.exceptions.ForcedUsernameChangeException;
-import com.mojang.authlib.exceptions.InsufficientPrivilegesException;
-import com.mojang.authlib.exceptions.InvalidCredentialsException;
-import com.mojang.authlib.exceptions.MinecraftClientException;
-import com.mojang.authlib.exceptions.UserBannedException;
+import com.mojang.authlib.GameProfile;
+import com.mojang.authlib.properties.Property;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
+import net.minecraft.client.multiplayer.ProfileKeyPairManager;
+import net.minecraft.world.entity.player.ProfileKeyPair;
+
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
- * The running game's session. Proves it with the same Mojang session-server join the game uses
- * to enter an online-mode server; the access token goes only to authlib, never to the catalog.
- * The session service is reached the same way on every supported target (its authlib type is
- * {@code MinecraftSessionService} before 26.3 and {@code SessionService} from 26.3, so it is
- * never named here).
+ * The running game's session. The proof for the catalog is built from what the game already
+ * holds or can fetch through authlib: the Mojang-certified profile key pair (the chat-signing
+ * key) and a freshly fetched, Mojang-signed {@code textures} profile property. The access token
+ * stays inside the game's key manager and authlib. The same source compiles on every supported
+ * target: the session service and its profile result changed type names across authlib
+ * versions, so neither is named here.
  */
 public final class MinecraftClientSession implements MinecraftSession {
     public static final MinecraftClientSession INSTANCE = new MinecraftClientSession();
+    private static final long KEY_TIMEOUT_SECONDS = 30;
 
     private MinecraftClientSession() {
     }
@@ -38,39 +47,87 @@ public final class MinecraftClientSession implements MinecraftSession {
     }
 
     @Override
-    public void joinServer(String serverId) {
+    public ProfileKey profileKey() {
         Minecraft client = Minecraft.getInstance();
-        User user = client == null ? null : client.getUser();
-        if (user == null || user.getProfileId() == null) {
-            throw new MinecraftLinkException(MinecraftLinkException.Reason.ACCOUNT_REQUIRED,
-                    "No Minecraft session is signed in");
-        }
+        if (client == null) throw accountRequired("No Minecraft session is running");
+        ProfileKeyPairManager keys = keyManager(client);
+        Optional<ProfileKeyPair> prepared;
         try {
-            client.services().sessionService().joinServer(
-                    user.getProfileId(), user.getAccessToken(), serverId);
-        } catch (AuthenticationException | MinecraftClientException failure) {
-            throw translate(failure);
+            prepared = keys.prepareKeyPair().get(KEY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable("Interrupted while preparing the profile keys");
+        } catch (ExecutionException | TimeoutException failure) {
+            throw unavailable("Minecraft services did not provide profile keys ("
+                    + failure.getClass().getSimpleName() + ")");
         }
+        var pair = prepared.orElseThrow(() -> accountRequired("This session has no Minecraft profile keys"));
+        var data = pair.publicKey().data();
+        return profileKey(data.key(), data.expiresAt(), data.keySignature(), pair.privateKey(),
+                System.currentTimeMillis());
     }
 
-    /**
-     * Maps an authlib failure to what the player can do about it. Only the exception type is
-     * kept: nothing from the request (and so nothing about the session) reaches logs or reports.
-     */
-    static MinecraftLinkException translate(Throwable failure) {
-        MinecraftLinkException.Reason reason;
-        if (failure instanceof AuthenticationUnavailableException
-                || failure instanceof MinecraftClientException) {
-            reason = MinecraftLinkException.Reason.SERVICES_UNAVAILABLE;
-        } else if (failure instanceof InvalidCredentialsException
-                || failure instanceof InsufficientPrivilegesException
-                || failure instanceof UserBannedException
-                || failure instanceof ForcedUsernameChangeException) {
-            reason = MinecraftLinkException.Reason.ACCOUNT_REQUIRED;
-        } else {
-            reason = MinecraftLinkException.Reason.FAILED;
+    @Override
+    public SignedProfile signedProfile(UUID profileId) {
+        Minecraft client = Minecraft.getInstance();
+        if (client == null) throw accountRequired("No Minecraft session is running");
+        GameProfile profile;
+        try {
+            // requireSecure: Mojang signs the properties; this is a fresh request, not the cache.
+            var result = client.services().sessionService().fetchProfile(profileId, true);
+            profile = result == null ? null : result.profile();
+        } catch (RuntimeException failure) {
+            throw unavailable("Minecraft services did not return the profile ("
+                    + failure.getClass().getSimpleName() + ")");
         }
-        String type = failure == null ? "unknown" : failure.getClass().getSimpleName();
-        return new MinecraftLinkException(reason, "Mojang did not accept the session join (" + type + ")");
+        return signedProfile(profile);
+    }
+
+    /** NoChatReports hides the key manager from callers; the game itself still holds it. */
+    private static ProfileKeyPairManager keyManager(Minecraft client) {
+        ProfileKeyPairManager exposed = client.getProfileKeyPairManager();
+        if (exposed != ProfileKeyPairManager.EMPTY_KEY_MANAGER
+                || !FabricLoader.getInstance().isModLoaded("nochatreports")) {
+            return exposed;
+        }
+        try {
+            var field = Minecraft.class.getDeclaredField("profileKeyPairManager");
+            if (field.trySetAccessible() && field.get(client) instanceof ProfileKeyPairManager keys) return keys;
+        } catch (ReflectiveOperationException | RuntimeException hidden) {
+            // Fall through: without the key manager there is nothing to prove with.
+        }
+        return exposed;
+    }
+
+    /** The key pair if Mojang's certificate is present and still valid at {@code nowMillis}. */
+    static ProfileKey profileKey(PublicKey publicKey, Instant expiresAt, byte[] mojangSignature,
+                                 PrivateKey privateKey, long nowMillis) {
+        if (publicKey == null || privateKey == null || expiresAt == null
+                || mojangSignature == null || mojangSignature.length == 0) {
+            throw accountRequired("The Minecraft profile keys are incomplete");
+        }
+        if (expiresAt.toEpochMilli() <= nowMillis) {
+            throw accountRequired("The Minecraft profile keys have expired");
+        }
+        return new ProfileKey(publicKey, expiresAt.toEpochMilli(), mojangSignature.clone(), privateKey);
+    }
+
+    /** The signed {@code textures} property; anything less means Mojang did not really answer. */
+    static SignedProfile signedProfile(GameProfile profile) {
+        if (profile == null) throw unavailable("Minecraft services returned no profile");
+        for (Property property : profile.properties().get("textures")) {
+            if (property.value() != null && !property.value().isEmpty() && property.hasSignature()) {
+                return new SignedProfile(property.value(), property.signature());
+            }
+        }
+        throw unavailable("Minecraft services returned an unsigned profile");
+    }
+
+    private static MinecraftLinkException accountRequired(String message) {
+        return new MinecraftLinkException(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, message);
+    }
+
+    private static MinecraftLinkException unavailable(String message) {
+        return new MinecraftLinkException(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, message);
     }
 }

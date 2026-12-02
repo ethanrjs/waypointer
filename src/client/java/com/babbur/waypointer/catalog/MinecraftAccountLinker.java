@@ -17,9 +17,10 @@ import java.util.function.Function;
 
 /**
  * Proves the signed-in Minecraft account to the catalog before signed writes. The catalog hands
- * out a one-time server ID, the game joins it through Mojang's session service (the same check
- * an online-mode server makes), and the catalog then confirms the join with Mojang and maps this
- * device key to that account. The device key keeps signing every request.
+ * out a one-time challenge; the game's Mojang-certified profile key signs it (bound to this
+ * device and catalog) and a freshly fetched Mojang-signed profile names the account, so the
+ * catalog can check everything offline and map this device key to that account. The device key
+ * keeps signing every request.
  */
 public final class MinecraftAccountLinker {
     /** A link that runs out within this margin is renewed before the next write. */
@@ -45,7 +46,9 @@ public final class MinecraftAccountLinker {
         CompletableFuture<String> requestMinecraftChallenge(PublisherIdentity identity);
 
         CompletableFuture<MinecraftLink> linkMinecraftAccount(
-                PublisherIdentity identity, String serverId, String username);
+                PublisherIdentity identity, MinecraftLinkProof proof, String sessionName);
+
+        String signatureAudience();
 
         CompletableFuture<List<CatalogRouteSummary>> listPublisherRoutes(PublisherIdentity identity);
 
@@ -143,7 +146,11 @@ public final class MinecraftAccountLinker {
                 .thenCompose(Function.identity()));
     }
 
-    /** Proves the current session to the catalog and stores the resulting link. */
+    /**
+     * Proves the current session to the catalog and stores the resulting link. When the catalog
+     * rejects the proof (a just-expired certificate or stale profile also cause that), the whole
+     * proof is built once more from freshly fetched data before the failure is reported.
+     */
     public CompletableFuture<PublisherIdentity> link(PublisherIdentity identity, Progress progress) {
         Objects.requireNonNull(identity, "identity");
         Progress shown = progress == null ? Progress.NONE : progress;
@@ -154,18 +161,9 @@ public final class MinecraftAccountLinker {
             return CompletableFuture.failedFuture(new MinecraftLinkException(
                     MinecraftLinkException.Reason.ACCOUNT_REQUIRED, "No Minecraft account is signed in"));
         }
-        CompletableFuture<MinecraftLink> linked;
-        try {
-            linked = api.requestMinecraftChallenge(identity)
-                    .thenApplyAsync(serverId -> {
-                        session.joinServer(serverId);
-                        return serverId;
-                    }, worker)
-                    .thenCompose(serverId -> api.linkMinecraftAccount(identity, serverId, account.name()));
-        } catch (RuntimeException thrown) {
-            linked = CompletableFuture.failedFuture(thrown);
-        }
-        return linked
+        return proveOnce(identity, account)
+                .exceptionallyCompose(failure -> verificationFailed(failure)
+                        ? proveOnce(identity, account) : CompletableFuture.failedFuture(unwrap(failure)))
                 .handle((link, failure) -> {
                     if (failure != null) throw translate(failure);
                     return link;
@@ -174,6 +172,24 @@ public final class MinecraftAccountLinker {
                 .whenComplete((ignored, failure) -> {
                     if (failure == null) shown.verifying(false);
                 });
+    }
+
+    /** Challenge, then the profile key and a fresh signed profile (off-thread), then the link. */
+    private CompletableFuture<MinecraftLink> proveOnce(PublisherIdentity identity, MinecraftSession.Account account) {
+        try {
+            return api.requestMinecraftChallenge(identity)
+                    .thenApplyAsync(challenge -> MinecraftLinkProof.create(challenge, api.signatureAudience(),
+                            identity.publisherId(), account.profileId(), session.profileKey(),
+                            session.signedProfile(account.profileId())), worker)
+                    .thenCompose(proof -> api.linkMinecraftAccount(identity, proof, account.name()));
+        } catch (RuntimeException thrown) {
+            return CompletableFuture.failedFuture(thrown);
+        }
+    }
+
+    private static boolean verificationFailed(Throwable failure) {
+        return unwrap(failure) instanceof CatalogApiException api
+                && "minecraft_verification_failed".equals(api.code());
     }
 
     private PublisherIdentity adopt(

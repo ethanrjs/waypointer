@@ -194,6 +194,11 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
         }
     }
 
+    @Override
+    public String signatureAudience() {
+        return signatureAudience;
+    }
+
     public String apiRoot() {
         return apiRoot.toString();
     }
@@ -285,23 +290,22 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     }
 
     /**
-     * Asks the catalog to confirm with Mojang that {@code username} joined {@code serverId},
-     * and to map this device to that Minecraft account.
+     * Sends the offline-verifiable account proof and asks the catalog to map this device to that
+     * Minecraft account. {@code sessionName} is only remembered locally, to notice a rename.
      */
     @Override
     public CompletableFuture<MinecraftLink> linkMinecraftAccount(
-            PublisherIdentity identity, String serverId, String username) {
+            PublisherIdentity identity, MinecraftLinkProof proof, String sessionName) {
         if (identity == null) {
             throw new IllegalArgumentException("Publisher identity is required");
         }
-        byte[] body = CatalogJson.minecraftLinkBody(serverId, username)
-                .getBytes(StandardCharsets.UTF_8);
+        byte[] body = CatalogJson.minecraftLinkBody(proof).getBytes(StandardCharsets.UTF_8);
         HttpRequest.Builder builder = request("publisher/minecraft/link")
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body));
         addSignature(builder, identity, "POST", "/api/publisher/minecraft/link", body);
         return sendJson(builder.build(), MAX_LIST_BYTES, 200)
-                .thenApply(json -> CatalogJson.parseMinecraftLink(json, username, Instant.now()));
+                .thenApply(json -> CatalogJson.parseMinecraftLink(json, sessionName, Instant.now()));
     }
 
     public CompletableFuture<Void> recordInstall(String routeId) {

@@ -18,7 +18,7 @@ final class TestMinecraftLinks {
     static final String NAME = "Tester_1";
     static final String ACCOUNT = "wp_" + "A".repeat(43);
     static final String OTHER_ACCOUNT = "wp_" + "B".repeat(43);
-    static final String SERVER_ID = "0123456789abcdef0123456789abcdef01234567";
+    static final String CHALLENGE = "0123456789abcdef0123456789abcdef01234567";
     static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
 
     private TestMinecraftLinks() {
@@ -51,10 +51,27 @@ final class TestMinecraftLinks {
                 registry, Runnable::run, clock());
     }
 
+    static final java.security.KeyPair PROFILE_KEYS = rsaKeys();
+    static final byte[] MOJANG_KEY_SIGNATURE = {1, 2, 3, 4, 5};
+    static final String PROFILE_VALUE = "eyJ0aW1lc3RhbXAiOjE3OTk5OTk5OTk5OTl9";
+    static final String PROFILE_SIGNATURE = "c2lnbmVkLWJ5LW1vamFuZw==";
+
+    private static java.security.KeyPair rsaKeys() {
+        try {
+            java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+            generator.initialize(1024);
+            return generator.generateKeyPair();
+        } catch (java.security.NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
     static final class FakeSession implements MinecraftSession {
         Account account = new Account(PROFILE, NAME);
-        RuntimeException joinFailure;
-        final List<String> joined = new ArrayList<>();
+        RuntimeException keyFailure;
+        RuntimeException profileFailure;
+        int keyCalls;
+        final List<UUID> profileRequests = new ArrayList<>();
 
         @Override
         public Account current() {
@@ -62,9 +79,18 @@ final class TestMinecraftLinks {
         }
 
         @Override
-        public void joinServer(String serverId) {
-            if (joinFailure != null) throw joinFailure;
-            joined.add(serverId);
+        public ProfileKey profileKey() {
+            keyCalls++;
+            if (keyFailure != null) throw keyFailure;
+            return new ProfileKey(PROFILE_KEYS.getPublic(), NOW.plus(Duration.ofDays(2)).toEpochMilli(),
+                    MOJANG_KEY_SIGNATURE, PROFILE_KEYS.getPrivate());
+        }
+
+        @Override
+        public SignedProfile signedProfile(UUID profileId) {
+            profileRequests.add(profileId);
+            if (profileFailure != null) throw profileFailure;
+            return new SignedProfile(PROFILE_VALUE, PROFILE_SIGNATURE);
         }
     }
 
@@ -72,6 +98,7 @@ final class TestMinecraftLinks {
         final Deque<CompletableFuture<String>> challenges = new ArrayDeque<>();
         final Deque<CompletableFuture<MinecraftLink>> links = new ArrayDeque<>();
         final List<String> usernames = new ArrayList<>();
+        final List<MinecraftLinkProof> proofs = new ArrayList<>();
         final List<String> signers = new ArrayList<>();
         String account = ACCOUNT;
         UUID profile = PROFILE;
@@ -82,13 +109,14 @@ final class TestMinecraftLinks {
         public CompletableFuture<String> requestMinecraftChallenge(PublisherIdentity identity) {
             signers.add(identity.publisherId());
             CompletableFuture<String> next = challenges.poll();
-            return next != null ? next : CompletableFuture.completedFuture(SERVER_ID);
+            return next != null ? next : CompletableFuture.completedFuture(CHALLENGE);
         }
 
         @Override
         public CompletableFuture<MinecraftLink> linkMinecraftAccount(
-                PublisherIdentity identity, String serverId, String username) {
+                PublisherIdentity identity, MinecraftLinkProof proof, String username) {
             usernames.add(username);
+            proofs.add(proof);
             CompletableFuture<MinecraftLink> next = links.poll();
             if (next != null) return next;
             return CompletableFuture.completedFuture(new MinecraftLink(account, MinecraftLink.uuidHex(profile),
@@ -103,6 +131,11 @@ final class TestMinecraftLinks {
             listCalls++;
             CompletableFuture<List<CatalogRouteSummary>> next = lists.poll();
             return next != null ? next : CompletableFuture.completedFuture(List.of());
+        }
+
+        @Override
+        public String signatureAudience() {
+            return CatalogRequestSigner.PRODUCTION_AUDIENCE;
         }
 
         @Override

@@ -1,10 +1,9 @@
 package com.babbur.waypointer.catalog;
 
-import com.mojang.authlib.exceptions.AuthenticationException;
-import com.mojang.authlib.exceptions.AuthenticationUnavailableException;
-import com.mojang.authlib.exceptions.InvalidCredentialsException;
-import com.mojang.authlib.exceptions.MinecraftClientException;
-import com.mojang.authlib.exceptions.UserBannedException;
+import com.google.common.collect.ImmutableMultimap;
+import com.mojang.authlib.GameProfile;
+import com.mojang.authlib.properties.Property;
+import com.mojang.authlib.properties.PropertyMap;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -23,7 +22,7 @@ import static com.babbur.waypointer.catalog.TestMinecraftLinks.NAME;
 import static com.babbur.waypointer.catalog.TestMinecraftLinks.NOW;
 import static com.babbur.waypointer.catalog.TestMinecraftLinks.OTHER_PROFILE;
 import static com.babbur.waypointer.catalog.TestMinecraftLinks.PROFILE;
-import static com.babbur.waypointer.catalog.TestMinecraftLinks.SERVER_ID;
+import static com.babbur.waypointer.catalog.TestMinecraftLinks.CHALLENGE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -53,7 +52,9 @@ class MinecraftAccountLinkerTest {
 
         assertEquals("sent", result);
         assertEquals(List.of(true, false), progress);
-        assertEquals(List.of(SERVER_ID), session.joined, "Mojang gets the catalog's server ID");
+        MinecraftLinkProof proof = api.proofs.getFirst();
+        assertEquals(CHALLENGE, proof.challenge());
+        assertEquals(List.of(PROFILE), session.profileRequests, "a fresh signed profile is fetched");
         assertEquals(List.of(NAME), api.usernames);
         assertEquals(List.of(device.publisherId()), api.signers, "the link request is signed by the device");
         PublisherIdentity signer = signers.getFirst();
@@ -162,32 +163,100 @@ class MinecraftAccountLinkerTest {
     }
 
     @Test
-    void mojangRefusingOrBeingDownBecomesAClearOutcome() {
+    void theProofIsBoundToThisDeviceAndCatalogAndVerifiesWithTheProfileKey() throws Exception {
         PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
-        session.joinFailure = MinecraftClientSession.translate(new InvalidCredentialsException("offline"));
-        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, linkFailure(
-                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
-        session.joinFailure = MinecraftClientSession.translate(new AuthenticationUnavailableException("down"));
-        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, linkFailure(
-                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
-        assertEquals(0, api.calls(), "nothing is linked without a Mojang join");
+        TestMinecraftLinks.linker(api, session, null).link(device, null).join();
+
+        MinecraftLinkProof proof = api.proofs.getFirst();
+        String signed = "WAYPOINTER-MINECRAFT-LINK-V1\n" + CatalogRequestSigner.PRODUCTION_AUDIENCE + "\n"
+                + device.publisherId() + "\n" + CHALLENGE + "\n";
+        assertEquals(signed, new String(MinecraftLinkProof.challengePreimage(
+                CatalogRequestSigner.PRODUCTION_AUDIENCE, device.publisherId(), CHALLENGE),
+                java.nio.charset.StandardCharsets.US_ASCII));
+        java.security.Signature verifier = java.security.Signature.getInstance("SHA256withRSA");
+        verifier.initVerify(java.security.KeyFactory.getInstance("RSA").generatePublic(
+                new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(proof.publicKey()))));
+        verifier.update(signed.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        assertTrue(verifier.verify(java.util.Base64.getDecoder().decode(proof.challengeSignature())));
+        assertEquals(MinecraftLink.uuidHex(PROFILE), proof.uuid());
+        assertFalse(proof.uuid().contains("-"));
+        assertEquals(NOW.plus(Duration.ofDays(2)).toEpochMilli(), proof.certificateExpiresAt());
+        assertEquals(java.util.Base64.getEncoder().encodeToString(TestMinecraftLinks.MOJANG_KEY_SIGNATURE),
+                proof.certificateSignature());
+        assertEquals(TestMinecraftLinks.PROFILE_VALUE, proof.profileValue());
+        assertEquals(TestMinecraftLinks.PROFILE_SIGNATURE, proof.profileSignature());
+        assertFalse(new MinecraftSession.ProfileKey(TestMinecraftLinks.PROFILE_KEYS.getPublic(), 1L,
+                new byte[]{1}, TestMinecraftLinks.PROFILE_KEYS.getPrivate()).toString().contains("RSA"));
     }
 
     @Test
-    void authlibFailuresMapToWhatThePlayerCanDo() {
-        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE,
-                MinecraftClientSession.translate(new AuthenticationUnavailableException("down")).reason());
-        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE,
-                MinecraftClientSession.translate(new MinecraftClientException(
-                        MinecraftClientException.ErrorType.SERVICE_UNAVAILABLE, "down") { }).reason());
-        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED,
-                MinecraftClientSession.translate(new InvalidCredentialsException("bad")).reason());
-        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED,
-                MinecraftClientSession.translate(new UserBannedException()).reason());
-        MinecraftLinkException generic = MinecraftClientSession.translate(new AuthenticationException("secret detail"));
-        assertEquals(MinecraftLinkException.Reason.FAILED, generic.reason());
-        assertFalse(generic.getMessage().contains("secret detail"), "authlib's message never leaves the adapter");
-        assertNull(generic.getCause());
+    void missingKeysOrMojangBeingDownBecomeClearOutcomesWithoutAnyLinkRequest() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        session.keyFailure = new MinecraftLinkException(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, "offline");
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, linkFailure(
+                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
+        session.keyFailure = null;
+        session.profileFailure = new MinecraftLinkException(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, "down");
+        assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, linkFailure(
+                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
+        session.profileFailure = new IllegalStateException("unexpected");
+        assertEquals(MinecraftLinkException.Reason.FAILED, linkFailure(
+                TestMinecraftLinks.linker(api, session, null).link(device, null)).reason());
+        assertEquals(0, api.calls(), "nothing is linked without a proof");
+    }
+
+    @Test
+    void aRejectedProofIsRebuiltFromFreshDataOnceBeforeAskingToSignIn() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        api.links.add(CompletableFuture.failedFuture(
+                CatalogApiExceptions.withCode(403, "minecraft_verification_failed", "stale profile")));
+        PublisherIdentity linked = TestMinecraftLinks.linker(api, session, null).link(device, null).join();
+        assertEquals(ACCOUNT, linked.accountPublisherId());
+        assertEquals(2, api.calls());
+        assertEquals(2, session.keyCalls);
+        assertEquals(2, session.profileRequests.size(), "the retry fetches a new profile");
+
+        TestMinecraftLinks.FakeApi rejecting = new TestMinecraftLinks.FakeApi();
+        for (int i = 0; i < 3; i++) {
+            rejecting.links.add(CompletableFuture.failedFuture(
+                    CatalogApiExceptions.withCode(403, "minecraft_verification_failed", "cracked")));
+        }
+        assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, linkFailure(
+                TestMinecraftLinks.linker(rejecting, session, null).link(device, null)).reason());
+        assertEquals(2, rejecting.calls(), "only one retry");
+    }
+
+    @Test
+    void theGamesKeysAndProfileMapToWhatThePlayerCanDo() {
+        var keys = TestMinecraftLinks.PROFILE_KEYS;
+        Instant expires = NOW.plusSeconds(60);
+        MinecraftSession.ProfileKey key = MinecraftClientSession.profileKey(keys.getPublic(), expires,
+                new byte[]{9}, keys.getPrivate(), NOW.toEpochMilli());
+        assertEquals(expires.toEpochMilli(), key.expiresAtMillis());
+        for (Runnable unusable : List.<Runnable>of(
+                () -> MinecraftClientSession.profileKey(keys.getPublic(), expires, new byte[]{9},
+                        keys.getPrivate(), expires.toEpochMilli()),
+                () -> MinecraftClientSession.profileKey(keys.getPublic(), expires, new byte[0],
+                        keys.getPrivate(), NOW.toEpochMilli()),
+                () -> MinecraftClientSession.profileKey(null, expires, new byte[]{9},
+                        keys.getPrivate(), NOW.toEpochMilli()))) {
+            MinecraftLinkException failure = assertThrows(MinecraftLinkException.class, unusable::run);
+            assertEquals(MinecraftLinkException.Reason.ACCOUNT_REQUIRED, failure.reason());
+        }
+
+        MinecraftSession.SignedProfile signed = MinecraftClientSession.signedProfile(profile(
+                new Property("textures", "value", "c2ln")));
+        assertEquals("value", signed.value());
+        assertEquals("c2ln", signed.signature());
+        for (GameProfile unusable : java.util.Arrays.asList(null, profile(new Property("textures", "value")),
+                profile(new Property("other", "value", "c2ln")))) {
+            assertEquals(MinecraftLinkException.Reason.SERVICES_UNAVAILABLE, assertThrows(
+                    MinecraftLinkException.class, () -> MinecraftClientSession.signedProfile(unusable)).reason());
+        }
+    }
+
+    private static GameProfile profile(Property property) {
+        return new GameProfile(PROFILE, NAME, new PropertyMap(ImmutableMultimap.of(property.name(), property)));
     }
 
     @Test
@@ -200,21 +269,24 @@ class MinecraftAccountLinkerTest {
                 new Case(503, "unknown", MinecraftLinkException.Reason.SERVICES_UNAVAILABLE),
                 new Case(429, "rate_limited", MinecraftLinkException.Reason.RATE_LIMITED),
                 new Case(400, "invalid_challenge", MinecraftLinkException.Reason.FAILED),
-                new Case(400, "invalid_request", MinecraftLinkException.Reason.FAILED))) {
+                new Case(400, "invalid_request", MinecraftLinkException.Reason.FAILED),
+                new Case(500, "publisher_state_error", MinecraftLinkException.Reason.FAILED))) {
             TestMinecraftLinks.FakeApi failing = new TestMinecraftLinks.FakeApi();
-            failing.links.add(CompletableFuture.failedFuture(
-                    CatalogApiExceptions.withCode(c.status(), c.code(), "no")));
+            for (int attempt = 0; attempt < 2; attempt++) {
+                failing.links.add(CompletableFuture.failedFuture(
+                        CatalogApiExceptions.withCode(c.status(), c.code(), "no")));
+            }
             MinecraftLinkException failure = linkFailure(
                     TestMinecraftLinks.linker(failing, session, null).link(device, null));
             assertEquals(c.reason(), failure.reason(), c.code());
             assertEquals(c.code(), ((CatalogApiException) failure.getCause()).code());
         }
-        int joinedBefore = session.joined.size();
+        int keysBefore = session.keyCalls;
         TestMinecraftLinks.FakeApi noChallenge = new TestMinecraftLinks.FakeApi();
         noChallenge.challenges.add(CompletableFuture.failedFuture(new TimeoutException()));
         assertEquals(MinecraftLinkException.Reason.FAILED, linkFailure(
                 TestMinecraftLinks.linker(noChallenge, session, null).link(device, null)).reason());
-        assertEquals(joinedBefore, session.joined.size(), "no challenge, no Mojang join");
+        assertEquals(keysBefore, session.keyCalls, "no challenge, no proof");
     }
 
     @Test
