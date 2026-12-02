@@ -67,9 +67,10 @@ class DebugInspectScreenTest {
         assertTrue(manager.inactiveReasons(active).isEmpty());
         assertEquals(java.util.List.of("route hidden"), manager.inactiveReasons(hidden));
         assertEquals(java.util.List.of("belongs to another zone"), manager.inactiveReasons(elsewhere));
-        var lines = DebugInspectScreen.inactiveRouteLines(manager, hidden);
-        assertTrue(lines.stream().anyMatch(line -> line.value().contains("(1,2,3) to (1,2,3)")));
-        assertTrue(lines.stream().noneMatch(line -> line.value().contains("Private")));
+        assertEquals("Inactive routes: 2 (route hidden: 1, belongs to another zone: 1)",
+                DebugInspectScreen.inactiveRouteSummary(manager));
+        assertTrue(DebugInspectScreen.routeActivationLines(manager)
+                .contains(DebugInspectScreen.inactiveRouteSummary(manager)));
 
         manager.setWaypointsHidden(true);
         assertEquals(java.util.List.of("all waypoints are toggled off"), manager.inactiveReasons(active));

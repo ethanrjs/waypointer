@@ -69,8 +69,10 @@ import java.lang.management.ManagementFactory;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -314,8 +316,6 @@ public final class DebugInspectScreen extends Screen {
                     this::buildKeybindReport);
             buildSafely("Active Routes and Waypoints", DebugReportExport.Category.ROUTES_AND_WAYPOINTS,
                     this::buildActiveRoutesReport);
-            buildSafely("Inactive Routes", DebugReportExport.Category.ROUTES_AND_WAYPOINTS,
-                    this::buildInactiveRoutesReport);
         }
 
         buildSafely("Dungeon Diagnostics", DebugReportExport.Category.SERVER_CONTEXT,
@@ -835,72 +835,28 @@ public final class DebugInspectScreen extends Screen {
         }
     }
 
-    private static final int MAX_INACTIVE_ROUTES = 200;
-
-    private void buildInactiveRoutesReport() {
-        List<WaypointGroup> inactive = new ArrayList<>();
+    /**
+     * Why routes are not showing, as one tally per reason. A route in another zone is inactive by
+     * design, so listing each one buried the report; the counts say how many there are of each.
+     */
+    static String inactiveRouteSummary(ActiveGroupManager manager) {
+        Map<String, Integer> reasons = new LinkedHashMap<>();
+        int inactive = 0;
         for (WaypointGroup group : manager.allGroups()) {
-            if (!manager.inactiveReasons(group).isEmpty()) inactive.add(group);
+            List<String> why = manager.inactiveReasons(group);
+            if (why.isEmpty()) continue;
+            inactive++;
+            for (String reason : why) reasons.merge(reason, 1, Integer::sum);
         }
-        addSection(rows, sections, "Inactive Routes", inactive.size() + " inactive",
-                DebugReportExport.Category.ROUTES_AND_WAYPOINTS);
-        if (inactive.isEmpty()) rows.add(new Row.KVDim("Routes", "Every route is active."));
-        for (WaypointGroup group : inactive.subList(0, Math.min(inactive.size(), MAX_INACTIVE_ROUTES))) {
-            for (InactiveLine line : inactiveRouteLines(manager, group)) {
-                rows.add(line.warn() ? new Row.KVWarn(line.key(), line.value())
-                        : new Row.KVDim(line.key(), line.value()));
-            }
+        if (inactive == 0) return "Inactive routes: 0";
+        StringBuilder out = new StringBuilder("Inactive routes: ").append(inactive).append(" (");
+        boolean first = true;
+        for (Map.Entry<String, Integer> reason : reasons.entrySet()) {
+            if (!first) out.append(", ");
+            out.append(reason.getKey()).append(": ").append(reason.getValue());
+            first = false;
         }
-        if (inactive.size() > MAX_INACTIVE_ROUTES) {
-            rows.add(new Row.BitNote((inactive.size() - MAX_INACTIVE_ROUTES)
-                    + " more inactive routes; Saved Route Inventory lists them all."));
-        }
-    }
-
-    record InactiveLine(String key, String value, boolean warn) {}
-
-    /** One inactive route by ID, without names: why it is not showing and the state it is in. */
-    static List<InactiveLine> inactiveRouteLines(ActiveGroupManager manager, WaypointGroup group) {
-        List<InactiveLine> out = new ArrayList<>();
-        String id = RouteIds.routeId(group);
-        out.add(new InactiveLine(id != null ? id : group.temp() ? "(temp)" : group.runtimeOnly() ? "(runtime)" : "(no ID)",
-                String.join("; ", manager.inactiveReasons(group)), true));
-        out.add(new InactiveLine("Zone", oneLine(group.zoneId()), false));
-        out.add(new InactiveLine("Kind", routeSource(group) + ", "
-                + group.routeKind().name().toLowerCase(Locale.ROOT)
-                + ' ' + group.loadMode().name().toLowerCase(Locale.ROOT)
-                + ", enabled=" + group.enabled() + ", showAll=" + group.showAllWaypoints()
-                + ", skipAhead=" + group.skipAheadEnabled(), false));
-        out.add(new InactiveLine("Progress", "currentIndex=" + group.currentIndex() + " of " + group.size()
-                + ", complete=" + group.isComplete()
-                + ", suppressed=" + group.proximitySuppressedIndex()
-                + ", activeSubParent=" + group.activeSubwaypointParentIndex(), false));
-        out.add(new InactiveLine("Setup", "radius=" + formatRadius(group.defaultRadius())
-                + ", routeStyle=" + (group.styleOverride() != null && !group.styleOverride().isEmpty())
-                + ", pointStyles=" + group.hasWaypointStyleOverrides()
-                + ", " + routeCoordinateSpace(group), false));
-        if (!group.isEmpty()) out.add(new InactiveLine("Extent", extent(group), false));
-        if (group.catalogProvenance() != null) {
-            out.add(new InactiveLine("Catalog", "route " + oneLine(group.catalogProvenance().routeId())
-                    + " v" + group.catalogProvenance().routeVersion(), false));
-        }
-        return out;
-    }
-
-    private static String extent(WaypointGroup group) {
-        int[] min = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
-        int[] max = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
-        int flags = 0;
-        for (Waypoint waypoint : group.waypoints()) {
-            int[] at = {waypoint.x(), waypoint.y(), waypoint.z()};
-            for (int axis = 0; axis < 3; axis++) {
-                min[axis] = Math.min(min[axis], at[axis]);
-                max[axis] = Math.max(max[axis], at[axis]);
-            }
-            flags |= waypoint.flags();
-        }
-        return "(" + min[0] + ',' + min[1] + ',' + min[2] + ") to (" + max[0] + ',' + max[1] + ',' + max[2]
-                + String.format(Locale.ROOT, "), flags used=0x%X", flags);
+        return out.append(')').toString();
     }
 
     private void buildSavedRouteInventoryReport() {
@@ -965,6 +921,7 @@ public final class DebugInspectScreen extends Screen {
                         + active.size() + " active (includes previews)",
                 "Completed dungeon routes in zone: " + manager.completedDungeonRoomGroupsInCurrentZone().size(),
                 "Library sources: " + runtime + " runtime-only, " + catalog + " catalog-linked",
+                inactiveRouteSummary(manager),
                 "Folders: " + manager.folders().size(),
                 "Temporary focus: " + manager.tempWaypointFocusActive());
     }
