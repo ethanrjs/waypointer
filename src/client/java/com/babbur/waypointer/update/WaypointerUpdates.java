@@ -73,11 +73,36 @@ public final class WaypointerUpdates {
     static void install(String currentVersion) {
         installedVersion = currentVersion;
         try {
-            staged = StagedUpdate.resumeOrClean(stagingDir(), currentVersion).orElse(null);
-            if (staged != null) phase = Phase.STAGED;
+            StagedUpdate.resumeOrClean(stagingDir(), currentVersion, currentJar()).ifPresent(pending ->
+                    CompletableFuture.runAsync(() -> confirmResumed(pending), WORKER));
         } catch (RuntimeException unavailable) {
             Waypointer.LOGGER.debug("Could not check for a staged Waypointer update", unavailable);
         }
+    }
+
+    /** Arms an update staged by an earlier session only once the release listing vouches for it. */
+    private static void confirmResumed(StagedUpdate pending) {
+        Optional<UpdateRelease> listed;
+        try {
+            listed = lookupRelease();
+        } catch (RuntimeException offline) {
+            Waypointer.LOGGER.debug("Could not confirm the staged Waypointer update; leaving it for later",
+                    offline);
+            return;
+        }
+        try {
+            if (listed.isPresent() && pending.isRelease(listed.get().version(), listed.get().sha512())) {
+                verifyModMetadata(pending.jar, pending.version);
+                staged = pending;
+                pending.armOnExit();
+                phase = Phase.STAGED;
+                return;
+            }
+        } catch (IOException unreadable) {
+            Waypointer.LOGGER.debug("Could not read the staged Waypointer update", unreadable);
+        }
+        Waypointer.LOGGER.warn("Discarding a staged Waypointer update that is not the listed release");
+        pending.discard();
     }
 
     static void offer(AvailableUpdate update) {

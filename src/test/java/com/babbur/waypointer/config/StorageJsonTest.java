@@ -429,7 +429,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void load_quarantinesUnsupportedSchemaBeforeItCanBeOverwritten() throws Exception {
+    void load_keepsANewerSchemaFileInPlaceAndBlocksWrites() throws Exception {
         ActiveGroupManager manager = managerWithExistingGroup();
         Path file = tempDir.resolve("future-schema.json");
         String raw = """
@@ -440,10 +440,18 @@ class StorageJsonTest {
                 """;
         Files.writeString(file, raw);
 
-        new Storage(file).load(manager);
+        Storage storage = new Storage(file);
+        storage.load(manager);
+        storage.attach(manager);
+        storage.save(manager);
+        storage.flush();
 
         assertExistingGroupSurvived(manager, "future schema must not replace live data");
-        assertQuarantined(file, raw);
+        assertTrue(storage.debugSnapshot().writesBlocked());
+        assertEquals(raw, Files.readString(file), "a newer build must find its file untouched");
+        try (Stream<Path> files = Files.list(tempDir)) {
+            assertEquals(List.of(file), files.toList(), "nothing is moved aside");
+        }
     }
 
     @Test

@@ -29,6 +29,32 @@ class PublisherIdentityStoreTest {
     Path temporaryDirectory;
 
     @Test
+    void identityLeftInTheConfigFolderMovesToTheUsersOwnDataAndKeepsItsKey() throws Exception {
+        Path config = temporaryDirectory.resolve("instance/config");
+        Path inConfig = config.resolve("waypointer/publisher/identity.json");
+        Path shared = temporaryDirectory.resolve("appdata/waypointer/publisher/identity.json");
+        PublisherIdentity before = new PublisherIdentityStore(inConfig).loadOrCreate();
+
+        Path profile = PublisherIdentityStore.profileIdentityFile(shared, config);
+        assertTrue(profile.startsWith(shared.getParent()));
+        assertEquals(profile, PublisherIdentityStore.profileIdentityFile(shared, config.resolve("../config")));
+        assertFalse(profile.equals(PublisherIdentityStore.profileIdentityFile(
+                shared, temporaryDirectory.resolve("other/config"))));
+
+        assertEquals(profile, PublisherIdentityStore.moveOutOfConfig(inConfig, profile));
+        assertTrue(Files.notExists(inConfig));
+        assertEquals(before.publisherId(), new PublisherIdentityStore(profile).load().publisherId());
+
+        // A config-folder copy that turns up later never replaces the one in use, and is not lost.
+        PublisherIdentity stray = new PublisherIdentityStore(inConfig).loadOrCreate();
+        assertEquals(profile, PublisherIdentityStore.moveOutOfConfig(inConfig, profile));
+        assertTrue(Files.notExists(inConfig));
+        assertEquals(before.publisherId(), new PublisherIdentityStore(profile).load().publisherId());
+        assertEquals(stray.publisherId(), new PublisherIdentityStore(
+                profile.resolveSibling("identity.from-config.json")).load().publisherId());
+    }
+
+    @Test
     void diagnosticsInspectWithoutCreatingSynchronizingOrExposingKeys() throws Exception {
         Path local = temporaryDirectory.resolve("profile/identity.json");
         Path shared = temporaryDirectory.resolve("shared/identity.json");

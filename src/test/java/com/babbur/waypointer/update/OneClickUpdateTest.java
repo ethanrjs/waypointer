@@ -139,8 +139,39 @@ class OneClickUpdateTest {
         assertEquals(staged, loaded.jar);
         assertEquals(current.toAbsolutePath(), loaded.currentJar);
 
-        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.2").isEmpty());
+        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.2", current).isEmpty());
         assertFalse(Files.exists(staging));
+    }
+
+    @Test
+    void stagedUpdateForAnotherJarIsNotResumed(@TempDir Path root) throws IOException {
+        Path staging = Files.createDirectories(root.resolve("update"));
+        Path running = Files.writeString(root.resolve("waypointer-1.12.1-mc26.2.jar"), "old");
+        Path elsewhere = Files.writeString(root.resolve("other-instance.jar"), "old");
+        Path staged = Files.writeString(staging.resolve("waypointer-1.12.2-mc26.2.jar"), "new");
+        new StagedUpdate(staging, "1.12.2", staged, HASH, elsewhere).save();
+
+        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.1", running).isEmpty());
+        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.1", null).isEmpty());
+        assertFalse(Files.exists(staging));
+    }
+
+    @Test
+    void resumedUpdateIsOnlyTheListedReleaseWhenItsJarStillHasThatChecksum(@TempDir Path root)
+            throws IOException {
+        Path staging = Files.createDirectories(root.resolve("update"));
+        Path running = Files.writeString(root.resolve("waypointer-1.12.1-mc26.2.jar"), "old");
+        Path staged = Files.writeString(staging.resolve("waypointer-1.12.2-mc26.2.jar"), "new");
+        String listed = UpdateInstaller.sha512(staged);
+        new StagedUpdate(staging, "1.12.2", staged, listed, running).save();
+
+        StagedUpdate pending = StagedUpdate.resumeOrClean(staging, "1.12.1", running).orElseThrow();
+        assertTrue(pending.isRelease("1.12.2", listed));
+        assertFalse(pending.isRelease("1.12.3", listed));
+        assertFalse(pending.isRelease("1.12.2", HASH));
+
+        Files.writeString(staged, "planted");
+        assertFalse(pending.isRelease("1.12.2", listed));
     }
 
     private static String version(String number, String type, String gameVersion, String fileName, String url) {

@@ -1265,7 +1265,8 @@ public final class DebugInspectScreen extends Screen {
         if (rows.isEmpty()) return;
         DebugReportClipboard.Result result;
         try {
-            String report = DebugReportExport.format(exportSections(), options);
+            String report = DebugReportAnonymizer.removeSecrets(
+                    DebugReportExport.format(exportSections(), options));
             result = DebugReportClipboard.copy(report, SafeClipboard::write);
         } catch (Throwable t) {
             result = new DebugReportClipboard.Result(DebugReportClipboard.Status.FAILED, null, null, t);

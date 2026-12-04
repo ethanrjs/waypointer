@@ -179,7 +179,7 @@ public final class SkyblockerStructureController {
         if (token == null) {
             if (authentication == null && now >= nextAttempt) {
                 try {
-                    authentication = new AuthAttempt(authenticationKeys(client), currentPlayer,
+                    authentication = new AuthAttempt(client.getProfileKeyPairManager(), currentPlayer,
                             SharedConstants.getCurrentVersion().name(), version, userAgent());
                 } catch (RuntimeException unavailable) {
                     failed(client, status(unavailable), SkyblockerAuthentication.failureCause(unavailable), "profile_keys", now);
@@ -243,22 +243,6 @@ public final class SkyblockerStructureController {
         if (socketPolicy.allowed()) return true;
         reset();
         return false;
-    }
-
-    private static ProfileKeyPairManager authenticationKeys(Minecraft client) {
-        return authenticationKeys(client, client.getProfileKeyPairManager(),
-                FabricLoader.getInstance().isModLoaded("nochatreports"), Minecraft.class);
-    }
-
-    static ProfileKeyPairManager authenticationKeys(Object client, ProfileKeyPairManager exposed,
-                                                     boolean noChatReports, Class<?> owner) {
-        if (exposed != ProfileKeyPairManager.EMPTY_KEY_MANAGER || !noChatReports) return exposed;
-        try {
-            var field = owner.getDeclaredField("profileKeyPairManager");
-            if (field.trySetAccessible() && field.get(client) instanceof ProfileKeyPairManager keys) return keys;
-        } catch (ReflectiveOperationException | RuntimeException unavailable) {
-        }
-        throw new SafeFailure(FailureCause.PROFILE_KEYS_UNAVAILABLE);
     }
 
     private void failed(Minecraft client, int status, FailureCause cause, String stage, long now) {

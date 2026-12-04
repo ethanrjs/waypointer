@@ -123,28 +123,6 @@ class SkyblockerStructureControllerTest {
         assertEquals("policy_unavailable", new SkyblockerStructureController(null, config, false).diagnostics(2_000).status());
     }
 
-    @Test void noChatReportsFallbackUsesOnlyTheAuthenticationManagerWithoutChangingTheGetter() {
-        var shared = new CompletableFuture<Optional<ProfileKeyPair>>();
-        ProfileKeyPairManager actual = new ProfileKeyPairManager() {
-            public CompletableFuture<Optional<ProfileKeyPair>> prepareKeyPair() { return shared; }
-            public boolean shouldRefreshKeyPair() { return false; }
-        };
-        var client = new FakeKeyOwner(actual);
-        assertSame(actual, SkyblockerStructureController.authenticationKeys(client,
-                ProfileKeyPairManager.EMPTY_KEY_MANAGER, true, FakeKeyOwner.class));
-        assertSame(ProfileKeyPairManager.EMPTY_KEY_MANAGER, SkyblockerStructureController.authenticationKeys(client,
-                ProfileKeyPairManager.EMPTY_KEY_MANAGER, false, FakeKeyOwner.class));
-        assertSame(actual, SkyblockerStructureController.authenticationKeys(null, actual, true, Object.class));
-        assertThrows(SkyblockerAuthentication.SafeFailure.class, () -> SkyblockerStructureController.authenticationKeys(
-                new Object(), ProfileKeyPairManager.EMPTY_KEY_MANAGER, true, Object.class));
-        assertFalse(shared.isDone());
-    }
-
-    private static final class FakeKeyOwner {
-        private final ProfileKeyPairManager profileKeyPairManager;
-        private FakeKeyOwner(ProfileKeyPairManager keys) { profileKeyPairManager = keys; }
-    }
-
     @Test void emptyProfileKeysProduceASpecificSafeCauseWithoutAnExchange() throws Exception {
         var attempt = new SkyblockerStructureController.AuthAttempt(ProfileKeyPairManager.EMPTY_KEY_MANAGER,
                 UUID.randomUUID(), "test", "test", "Waypointer/test");

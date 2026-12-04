@@ -40,6 +40,8 @@ public final class CrystalHollowsTracker {
 
     private static final String SESSION_SERVER_ID = "session-only";
     private static final int TELEPORT_DELAY_TICKS = 50;
+    /** Same reach as a local sighting needs to name an ambiguous compass target. */
+    private static final double AMBIGUOUS_TARGET_ARRIVAL_DISTANCE_SQUARED = 80.0 * 80.0;
     private static final CrystalHollowsStructure[] STRUCTURES = CrystalHollowsStructure.values();
 
     private final ActiveGroupManager manager;
@@ -362,8 +364,13 @@ public final class CrystalHollowsTracker {
     void checkCompassArrival(CrystalHollowsStructure area, double x, double y, double z) {
         if (compassTargetSighting == null || compassTarget == null) return;
         CrystalHollowsStructure target = compassTargetSighting.structure();
+        double dx = x - compassTarget.x(), dy = y - compassTarget.y(), dz = z - compassTarget.z();
+        double distanceSquared = dx * dx + dy * dy + dz * dz;
+        // An unresolved target takes the name of the area the player stands in only once they have
+        // reached it: an area crossed on the way says nothing about what the compass points at.
         boolean zoneArrival = area != null && (area == target
                 || target == CrystalHollowsStructure.WISHING_TARGET
+                    && distanceSquared <= AMBIGUOUS_TARGET_ARRIVAL_DISTANCE_SQUARED
                     && (compassTargetSighting.candidates().isEmpty()
                         || compassTargetSighting.candidates().contains(area)));
         if (zoneArrival && target == CrystalHollowsStructure.WISHING_TARGET) {
@@ -373,8 +380,7 @@ public final class CrystalHollowsTracker {
             updateCompassMarker(resolved);
             merge(resolved, false);
         }
-        double dx = x - compassTarget.x(), dy = y - compassTarget.y(), dz = z - compassTarget.z();
-        if (zoneArrival || target.sidebarName() == null && dx * dx + dy * dy + dz * dz <= 100) {
+        if (zoneArrival || target.sidebarName() == null && distanceSquared <= 100) {
             finishCompassNavigation();
         }
     }

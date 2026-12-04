@@ -147,19 +147,35 @@ final class StagedUpdate {
         return Path.of(System.getProperty("java.home"), "bin", windows ? "javaw.exe" : "java").toString();
     }
 
-    static Optional<StagedUpdate> resumeOrClean(Path dir, String runningVersion) {
+    /**
+     * A staged update left by an earlier session. Everything in it was read back from the config
+     * folder, so it is only a claim: the caller confirms it against the release listing before
+     * arming it. It must also replace the jar that is running, not one in another instance.
+     */
+    static Optional<StagedUpdate> resumeOrClean(Path dir, String runningVersion, Path runningJar) {
         Optional<StagedUpdate> pending = load(dir);
         Optional<StableVersion> running = StableVersion.parse(runningVersion);
-        if (pending.isPresent() && running.isPresent()) {
+        if (pending.isPresent() && running.isPresent() && pending.get().replaces(runningJar)) {
             Optional<StableVersion> staged = StableVersion.parse(pending.get().version);
-            if (staged.isPresent() && staged.get().compareTo(running.get()) > 0
-                    && Files.isRegularFile(pending.get().currentJar)) {
-                pending.get().armOnExit();
-                return pending;
-            }
+            if (staged.isPresent() && staged.get().compareTo(running.get()) > 0) return pending;
         }
         deleteTree(dir);
         return Optional.empty();
+    }
+
+    private boolean replaces(Path runningJar) {
+        try {
+            return runningJar != null && Files.isRegularFile(currentJar)
+                    && Files.isSameFile(currentJar, runningJar);
+        } catch (IOException unreadable) {
+            return false;
+        }
+    }
+
+    /** Whether this is the listed release file: same version, same checksum, and the jar still has it. */
+    boolean isRelease(String listedVersion, String listedSha512) throws IOException {
+        return version.equals(listedVersion) && sha512.equals(listedSha512)
+                && sha512.equals(UpdateInstaller.sha512(jar));
     }
 
     private static void deleteTree(Path dir) {

@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.AclEntry;
@@ -21,6 +22,8 @@ import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.PrivateKey;
 import java.security.PublicKey;
 import java.security.spec.PKCS8EncodedKeySpec;
@@ -28,6 +31,7 @@ import java.security.spec.X509EncodedKeySpec;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.EnumSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -58,13 +62,56 @@ public final class PublisherIdentityStore {
     }
 
     public static PublisherIdentityStore defaultLocation() {
-        Path file = FabricLoader.getInstance().getConfigDir()
-                .resolve(Waypointer.MOD_ID)
-                .resolve("publisher")
-                .resolve("identity.json");
-        return forProfile(file, sharedIdentityFile(
+        Path configDir = FabricLoader.getInstance().getConfigDir();
+        Path shared = sharedIdentityFile(
                 System.getProperty("os.name", ""), Path.of(System.getProperty("user.home")),
-                System.getenv("APPDATA"), System.getenv("XDG_CONFIG_HOME")));
+                System.getenv("APPDATA"), System.getenv("XDG_CONFIG_HOME"));
+        Path inConfig = configDir.resolve(Waypointer.MOD_ID).resolve("publisher").resolve("identity.json");
+        return forProfile(moveOutOfConfig(inConfig, profileIdentityFile(shared, configDir)), shared);
+    }
+
+    /**
+     * Where this game instance keeps its signing key: in the user's own application data, next to
+     * the shared identity. Config folders get zipped into modpacks and bug reports; the key that
+     * signs catalog requests must not travel with them.
+     */
+    static Path profileIdentityFile(Path sharedFile, Path configDir) {
+        byte[] instance = configDir.toAbsolutePath().normalize().toString().getBytes(StandardCharsets.UTF_8);
+        try {
+            String id = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(instance), 0, 8);
+            return sharedFile.resolveSibling("profiles").resolve(id).resolve("identity.json");
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * Moves an identity that earlier versions kept in the config folder to {@code file} and returns
+     * the path to use. Nothing is deleted: an identity that cannot take the new place is kept beside it.
+     */
+    static Path moveOutOfConfig(Path inConfig, Path file) {
+        if (!Files.isRegularFile(inConfig, LinkOption.NOFOLLOW_LINKS)) return file;
+        synchronized (CREATION_LOCK) {
+            try {
+                Files.createDirectories(file.getParent());
+                Path target = Files.exists(file, LinkOption.NOFOLLOW_LINKS)
+                        ? file.resolveSibling("identity.from-config.json") : file;
+                try {
+                    Files.move(inConfig, target, StandardCopyOption.REPLACE_EXISTING,
+                            StandardCopyOption.ATOMIC_MOVE);
+                } catch (IOException acrossDrives) {
+                    Files.copy(inConfig, target, StandardCopyOption.REPLACE_EXISTING);
+                    Files.delete(inConfig);
+                }
+                setOwnerOnlyPermissions(target);
+                Files.deleteIfExists(inConfig.resolveSibling("identity.lock"));
+                return file;
+            } catch (IOException | RuntimeException failure) {
+                Waypointer.LOGGER.warn("Could not move the publisher identity out of the config folder; "
+                        + "using it where it is", failure);
+                return Files.isRegularFile(inConfig, LinkOption.NOFOLLOW_LINKS) ? inConfig : file;
+            }
+        }
     }
 
     static PublisherIdentityStore forProfile(Path profileFile, Path sharedFile) {

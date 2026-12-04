@@ -109,6 +109,13 @@ public final class Storage {
         ParsedGroups parsedGroups;
         try {
             parsedGroups = parseGroups(raw);
+        } catch (NewerSchemaException newer) {
+            // Written by a newer Waypointer: the routes are fine, this build just cannot read them.
+            writesBlocked = true;
+            Waypointer.LOGGER.error(
+                    "Waypoints at {} use newer schema version {} (current {}); starting without them and blocking writes to preserve the original file",
+                    file, newer.schema, SCHEMA_VERSION);
+            return;
         } catch (RuntimeException e) {
             quarantineInvalidFile(e);
             return;
@@ -272,6 +279,15 @@ public final class Storage {
                                 int canonicalizedZoneCount, boolean requiresRewrite) {
     }
 
+    private static final class NewerSchemaException extends IllegalArgumentException {
+        final int schema;
+
+        NewerSchemaException(int schema) {
+            super("waypoints schema " + schema + " is newer than " + SCHEMA_VERSION);
+            this.schema = schema;
+        }
+    }
+
     private static ParsedGroups parseGroups(String raw) {
         if (raw.isBlank()) {
             throw new IllegalArgumentException("waypoints file must not be blank");
@@ -290,6 +306,7 @@ public final class Storage {
             throw new IllegalArgumentException("waypoints schema must be " + SCHEMA_VERSION);
         }
         int schema = schemaElement.getAsBigDecimal().intValueExact();
+        if (schema > SCHEMA_VERSION) throw new NewerSchemaException(schema);
         if (schema != 1 && schema != SCHEMA_VERSION) {
             throw new IllegalArgumentException("unsupported waypoints schema " + schema);
         }

@@ -311,6 +311,20 @@ class WishingCompassControllerTest {
     }
 
     @Test
+    void areaCrossedFarFromAnUnresolvedTargetDoesNotNameIt() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(new Zone("crystal_hollows", "Crystal Hollows"));
+        CrystalHollowsTracker tracker = new CrystalHollowsTracker(manager, new WaypointerConfig(), null);
+        tracker.focusCompassTarget(new StructureSighting(CrystalHollowsStructure.WISHING_TARGET,
+                600, 100, 700, SightingConfidence.COMPASS, "compass", 1L));
+
+        tracker.checkCompassArrival(CrystalHollowsStructure.LOST_PRECURSOR_CITY, 300, 100, 300);
+
+        assertTrue(manager.tempWaypointFocusActive());
+        assertEquals(CrystalHollowsStructure.WISHING_TARGET, tracker.compassTargetSighting().structure());
+    }
+
+    @Test
     void pointTargetStopsOnlyWithinTenBlocksAndStaysShareable() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("crystal_hollows", "Crystal Hollows"));

@@ -880,16 +880,13 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     @Override
     public boolean keyPressed(KeyEvent event) {
         boolean enter = event.key() == KEY_ENTER || event.key() == KEY_KP_ENTER;
-        if (enter && primaryButton != null && primaryButton.active && !anyEditBoxFocused()) {
+        // Enter belongs to whatever has focus: a focused Back, visibility tile or Copy must not publish.
+        if (enter && primaryButton != null && primaryButton.active
+                && (getFocused() == null || getFocused() == primaryButton)) {
             pressPrimary();
             return true;
         }
         return super.keyPressed(event);
-    }
-
-    private boolean anyEditBoxFocused() {
-        return (titleBox != null && titleBox.isFocused())
-                || (descriptionBox != null && descriptionBox.isFocused());
     }
 
     @Override

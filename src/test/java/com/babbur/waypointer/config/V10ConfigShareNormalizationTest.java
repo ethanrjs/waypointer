@@ -34,7 +34,7 @@ class V10ConfigShareNormalizationTest {
         assertEquals(1.0, received.tracerOpacity());
         assertEquals(100_000.0, received.labelMaxDistance());
         assertEquals(100.0, received.hideWaypointsNearRadius());
-        assertEquals(List.of("Foo", "Bar"), received.chatCoordSenderBlacklist());
+        assertTrue(received.chatCoordSenderBlacklist().isEmpty());
         assertTrue(acceptedByStrictReceivers(body), "1.15.0 receivers compare field by field");
     }
 
@@ -47,7 +47,7 @@ class V10ConfigShareNormalizationTest {
         assertTrue(!acceptedByStrictReceivers(unnormalised));
         WaypointerConfig received = V10ConfigBodyCodec.decode(unnormalised);
         assertEquals(1.0, received.tracerOpacity());
-        assertEquals(List.of("Foo"), received.chatCoordSenderBlacklist());
+        assertTrue(received.chatCoordSenderBlacklist().isEmpty());
     }
 
     @Test

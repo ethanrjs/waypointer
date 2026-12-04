@@ -153,11 +153,6 @@ class V10ConfigCodecTest {
                 new byte[] {1, 1, (byte) 0xFF});
         assertThrows(IllegalArgumentException.class,
                 () -> UniversalShareCodec.decode(directCode(malformedUtf8)));
-
-        WaypointerConfig malformedJavaText = codeBaseline();
-        malformedJavaText.addChatCoordSenderBlacklist("\uD800");
-        assertThrows(IllegalStateException.class,
-                () -> UniversalShareCodec.encodeConfig(malformedJavaText));
     }
 
     @Test

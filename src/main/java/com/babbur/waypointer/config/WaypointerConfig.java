@@ -22,6 +22,7 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -226,6 +227,8 @@ public final class WaypointerConfig {
     private int tempDefaultDurationSec = SECONDS_PER_MINUTE;
 
     private static final long SAVE_DEBOUNCE_MS = 500L;
+    private static final int READ_ATTEMPTS = 3;
+    private static final long READ_RETRY_MILLIS = 100L;
 
     private transient Path file;
     private transient AsyncSaver saver;
@@ -233,6 +236,7 @@ public final class WaypointerConfig {
     private transient volatile String pendingSnapshotJson;
     private transient IOException writeBlockCause;
     private transient volatile boolean writesBlockedForFutureSchema;
+    private transient volatile boolean writesBlockedForUnreadFile;
 
     static WaypointerConfig configCodeBaseline() {
         WaypointerConfig config = new WaypointerConfig();
@@ -268,11 +272,22 @@ public final class WaypointerConfig {
         IOException writeBlockCause = null;
         try {
             if (Files.exists(file)) {
-                String raw = Files.readString(file);
+                String raw = readWithRetries(file);
                 config = fromJson(raw);
             } else {
                 config = new WaypointerConfig();
             }
+        } catch (CharacterCodingException undecodable) {
+            Waypointer.LOGGER.error("Config is not valid text, using defaults", undecodable);
+            config = new WaypointerConfig();
+            writeBlockCause = quarantineInvalidFile(file, undecodable);
+        } catch (IOException unreadable) {
+            // The file may be fine and only locked or briefly unavailable: never move or overwrite it.
+            Waypointer.LOGGER.error(
+                    "Config at {} could not be read; using defaults for this session and blocking writes to preserve the original file",
+                    file, unreadable);
+            config = new WaypointerConfig();
+            config.writesBlockedForUnreadFile = true;
         } catch (UnsupportedFutureSchemaException future) {
             Waypointer.LOGGER.error(
                     "Config at {} uses newer schema version {} (current {}); using defaults for this session and blocking writes to preserve the original file",
@@ -290,6 +305,50 @@ public final class WaypointerConfig {
         if (config.migratedDuringLoad) config.save();
         return config;
     }
+    private static String readWithRetries(Path file) throws IOException {
+        IOException last = null;
+        for (int attempt = 0; attempt < READ_ATTEMPTS; attempt++) {
+            try {
+                return Files.readString(file);
+            } catch (CharacterCodingException undecodable) {
+                throw undecodable;
+            } catch (IOException busy) {
+                last = busy;
+                try {
+                    Thread.sleep(READ_RETRY_MILLIS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        throw last;
+    }
+
+    /** One mistyped value must not cost every other setting: fields Gson cannot read fall back to defaults. */
+    private static WaypointerConfig readFields(JsonObject root) {
+        try {
+            return GSON.fromJson(root, WaypointerConfig.class);
+        } catch (RuntimeException mistyped) {
+            List<String> dropped = new ArrayList<>();
+            for (String key : List.copyOf(root.keySet())) {
+                JsonObject single = new JsonObject();
+                single.add(key, root.get(key));
+                try {
+                    GSON.fromJson(single, WaypointerConfig.class);
+                } catch (RuntimeException unreadable) {
+                    root.remove(key);
+                    dropped.add(key);
+                }
+            }
+            if (dropped.isEmpty()) throw mistyped;
+            Waypointer.LOGGER.warn("Config values for {} are unreadable; using their defaults", dropped);
+            WaypointerConfig config = GSON.fromJson(root, WaypointerConfig.class);
+            if (config != null) config.migratedDuringLoad = true;
+            return config;
+        }
+    }
+
     static WaypointerConfig fromJson(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("config JSON is empty");
@@ -304,7 +363,7 @@ public final class WaypointerConfig {
         JsonElement savedStructureStyles = root.remove("crystalHollowsStyles");
         JsonElement savedPreferredStyle = root.remove("preferredStyleId");
         JsonElement savedDetections = root.remove("crystalHollowsDetections");
-        WaypointerConfig config = GSON.fromJson(root, WaypointerConfig.class);
+        WaypointerConfig config = readFields(root);
         if (config == null) {
             throw new IllegalArgumentException("config JSON is null");
         }
@@ -418,7 +477,13 @@ public final class WaypointerConfig {
             }
             migratedDuringLoad = true;
         }
-        etherwarpAlignmentSound = normalizeSoundId(etherwarpAlignmentSound);
+        try {
+            etherwarpAlignmentSound = normalizeSoundId(etherwarpAlignmentSound);
+        } catch (IllegalArgumentException invalid) {
+            Waypointer.LOGGER.warn("Config has an invalid etherwarp alignment sound; turning the cue off");
+            etherwarpAlignmentSound = "";
+            migratedDuringLoad = true;
+        }
     }
     private void migrateLegacyTempDurationMinutes(String raw, int schemaVersion) {
         int originalDurationSec = tempDefaultDurationSec;
@@ -471,7 +536,7 @@ public final class WaypointerConfig {
 
     public void save() {
         invalidateResolvedStyles();
-        if (saver == null || writesBlockedForFutureSchema) return;
+        if (saver == null || writesBlockedForFutureSchema || writesBlockedForUnreadFile) return;
         pendingSnapshotJson = GSON.toJson(this);
         saver.markDirty();
     }
@@ -627,7 +692,7 @@ public final class WaypointerConfig {
     }
 
     private void writeToDisk() {
-        if (file == null || writesBlockedForFutureSchema) return;
+        if (file == null || writesBlockedForFutureSchema || writesBlockedForUnreadFile) return;
         if (writeBlockCause != null) {
             IOException retryFailure = quarantineInvalidFile(file, writeBlockCause);
             if (retryFailure != null) {
@@ -1348,7 +1413,6 @@ public final class WaypointerConfig {
         showEditModeSubtitle = replacement.showEditModeSubtitle;
         chatCoordDetection = replacement.chatCoordDetection;
         showChatCoordBlockButton = replacement.showChatCoordBlockButton;
-        chatCoordSenderBlacklist = new ArrayList<>(replacement.chatCoordSenderBlacklist);
         autoAddChatTempWaypoints = replacement.autoAddChatTempWaypoints;
         placeNewWaypointsBelowPlayer = replacement.placeNewWaypointsBelowPlayer;
         focusTempWaypoints = replacement.focusTempWaypoints;

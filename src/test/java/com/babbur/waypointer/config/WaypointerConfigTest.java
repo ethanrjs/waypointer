@@ -222,6 +222,28 @@ class WaypointerConfigTest {
     }
 
     @Test
+    void oneUnreadableValueFallsBackToItsDefaultAndKeepsEveryOtherSetting(@TempDir Path dir)
+            throws IOException {
+        Path file = dir.resolve("config.json");
+        Files.writeString(file, """
+                {
+                  "configSchemaVersion": 9,
+                  "showTracer": false,
+                  "defaultReachRadius": "wide",
+                  "etherwarpAlignmentSound": "Not A Sound!"
+                }
+                """);
+
+        WaypointerConfig config = WaypointerConfig.load(file);
+
+        assertFalse(config.showTracer(), "readable settings survive");
+        assertEquals(new WaypointerConfig().defaultReachRadius(), config.defaultReachRadius());
+        assertEquals("", config.etherwarpAlignmentSound());
+        assertTrue(Files.exists(file));
+        assertFalse(Files.exists(dir.resolve("config.json.invalid")));
+    }
+
+    @Test
     void futureSchemaIsRejectedBeforeDeserialization() {
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
                 () -> WaypointerConfig.fromJson(
@@ -1076,7 +1098,7 @@ class WaypointerConfigTest {
         assertFalse(decoded.showContributorBadges());
         assertFalse(decoded.showLabelTextShadow());
         assertEquals(WaypointerConfig.BoxStyle.PAINT, decoded.boxStyle());
-        assertEquals(List.of("Babbur"), decoded.chatCoordSenderBlacklist());
+        assertTrue(decoded.chatCoordSenderBlacklist().isEmpty(), "blocked players never leave in a code");
         assertEquals(WaypointGroup.GradientMode.AUTO, decoded.importedRouteColorMode());
         assertEquals(0x445566, decoded.importedRouteDefaultColor());
         assertTrue(decoded.exportIncludeColors());
@@ -1225,7 +1247,7 @@ class WaypointerConfigTest {
         assertFalse(live.showRouteLines());
         assertFalse(live.useEtherwarpHeight());
         assertEquals(WaypointGroup.GradientMode.STATIC, live.importedRouteColorMode());
-        assertTrue(live.chatCoordSenderBlacklist().isEmpty());
+        assertEquals(List.of("Babbur"), live.chatCoordSenderBlacklist(), "an imported code keeps your own list");
         assertEquals(1.0, live.waypointMarkerScale());
         assertEquals(1.0, live.waypointOutlineOpacity());
         assertTrue(live.matchWaypointOutlineToWaypointColor());

@@ -34,9 +34,9 @@ public final class CrystalHollowsChatParser {
     private static final Pattern AT_COORDS = Pattern.compile(
             "(?i)([^:@|]+?)\\s*@\\s*(-?\\d{1,5})\\s*[, ]\\s*(-?\\d{1,4})\\s*[, ]\\s*(-?\\d{1,5})");
     private static final Pattern PLACED = Pattern.compile(
-            "✦ You placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
+            "^\\s*✦ You placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
     private static final Pattern RECLAIMED = Pattern.compile(
-            "✦ You reclaimed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
+            "^\\s*✦ You reclaimed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
     private static final Pattern NOT_PLACED = Pattern.compile(
             ".*: You haven't placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal yet!", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALREADY_PLACED = Pattern.compile(
@@ -149,17 +149,19 @@ public final class CrystalHollowsChatParser {
     }
 
     public static Optional<CompassServerMessage> parseCompassServerMessage(String text) {
-        String stripped = clean(text);
-        if (stripped.contains(NO_TARGET)) return Optional.of(CompassServerMessage.NO_TARGET);
-        if (stripped.contains(SHATTERED)) return Optional.of(CompassServerMessage.USE_CONFIRMED);
+        // The server sends these as whole lines. Chat puts the sender's name first, so a player
+        // typing the same words can never start a line with them.
+        String stripped = clean(text).strip();
+        if (stripped.startsWith(NO_TARGET)) return Optional.of(CompassServerMessage.NO_TARGET);
+        if (stripped.startsWith(SHATTERED)) return Optional.of(CompassServerMessage.USE_CONFIRMED);
         return Optional.empty();
     }
 
     public static boolean isDelayTrigger(String text) {
         String stripped = clean(text).trim();
-        return stripped.contains("You died")
-                || stripped.contains("☠ You were killed")
-                || stripped.startsWith("Warp");
+        if (stripped.startsWith("Warp")) return true;
+        return playerChat(text).isEmpty()
+                && (stripped.contains("You died") || stripped.contains("☠ You were killed"));
     }
 
     public static String formatShare(CrystalHollowsStructure structure, int x, int y, int z) {
@@ -207,7 +209,7 @@ public final class CrystalHollowsChatParser {
 
     private static Optional<CrystalUpdate> matchCrystal(Pattern pattern, String text, CrystalState state) {
         Matcher matcher = pattern.matcher(text);
-        if (!matcher.matches() && !matcher.find()) return Optional.empty();
+        if (!matcher.find()) return Optional.empty();
         Crystal crystal = Crystal.valueOf(matcher.group(1).toUpperCase(Locale.ROOT));
         return Optional.of(new CrystalUpdate(crystal, state, false));
     }

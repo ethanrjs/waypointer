@@ -280,7 +280,7 @@ public final class WaypointerConfigCodec {
         writeBoolean(out, SHOW_EDIT_MODE_SUBTITLE, config.showEditModeSubtitle(), defaults.showEditModeSubtitle());
         writeBoolean(out, SHOW_CHAT_COORD_BLOCK_BUTTON, config.showChatCoordBlockButton(), defaults.showChatCoordBlockButton());
         writeBoolean(out, CHAT_COORD_DETECTION, config.chatCoordDetection(), defaults.chatCoordDetection());
-        writeStringList(out, CHAT_COORD_SENDER_BLACKLIST, config.chatCoordSenderBlacklist(), defaults.chatCoordSenderBlacklist());
+        // The blocked-senders list is personal: it names other players, so it is never shared.
         writeBoolean(out, AUTO_ADD_CHAT_TEMP_WAYPOINTS, config.autoAddChatTempWaypoints(), defaults.autoAddChatTempWaypoints());
         writeBoolean(out, PLACE_NEW_WAYPOINTS_BELOW_PLAYER, config.placeNewWaypointsBelowPlayer(), defaults.placeNewWaypointsBelowPlayer());
         writeBoolean(out, FOCUS_TEMP_WAYPOINTS, config.focusTempWaypoints(), defaults.focusTempWaypoints());
@@ -444,7 +444,8 @@ public final class WaypointerConfigCodec {
                 case SHOW_EDIT_MODE_SUBTITLE -> config.setShowEditModeSubtitle(in.readBoolean());
                 case SHOW_CHAT_COORD_BLOCK_BUTTON -> config.setShowChatCoordBlockButton(in.readBoolean());
                 case CHAT_COORD_DETECTION -> config.setChatCoordDetection(in.readBoolean());
-                case CHAT_COORD_SENDER_BLACKLIST -> readStringList(in).forEach(config::addChatCoordSenderBlacklist);
+                // Codes from before 1.15.2 carried the sender's blocked players; read past them.
+                case CHAT_COORD_SENDER_BLACKLIST -> readStringList(in);
                 case AUTO_ADD_CHAT_TEMP_WAYPOINTS -> config.setAutoAddChatTempWaypoints(in.readBoolean());
                 case PLACE_NEW_WAYPOINTS_BELOW_PLAYER -> config.setPlaceNewWaypointsBelowPlayer(in.readBoolean());
                 case FOCUS_TEMP_WAYPOINTS -> config.setFocusTempWaypoints(in.readBoolean());

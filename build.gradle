@@ -99,6 +99,7 @@ repositories {
 	maven {
 		name = 'Hypixel'
 		url = 'https://repo.hypixel.net/repository/Hypixel/'
+		content { includeGroup 'net.hypixel' }
 	}
 	mavenCentral()
 }

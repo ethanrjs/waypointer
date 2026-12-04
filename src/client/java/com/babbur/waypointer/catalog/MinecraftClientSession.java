@@ -2,7 +2,6 @@ package com.babbur.waypointer.catalog;
 
 import com.mojang.authlib.GameProfile;
 import com.mojang.authlib.properties.Property;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.User;
 import net.minecraft.client.multiplayer.ProfileKeyPairManager;
@@ -50,7 +49,8 @@ public final class MinecraftClientSession implements MinecraftSession {
     public ProfileKey profileKey() {
         Minecraft client = Minecraft.getInstance();
         if (client == null) throw accountRequired("No Minecraft session is running");
-        ProfileKeyPairManager keys = keyManager(client);
+        // Whatever the game exposes: a mod that hides the profile keys has opted this player out.
+        ProfileKeyPairManager keys = client.getProfileKeyPairManager();
         Optional<ProfileKeyPair> prepared;
         try {
             prepared = keys.prepareKeyPair().get(KEY_TIMEOUT_SECONDS, TimeUnit.SECONDS);
@@ -81,22 +81,6 @@ public final class MinecraftClientSession implements MinecraftSession {
                     + failure.getClass().getSimpleName() + ")");
         }
         return signedProfile(profile);
-    }
-
-    /** NoChatReports hides the key manager from callers; the game itself still holds it. */
-    private static ProfileKeyPairManager keyManager(Minecraft client) {
-        ProfileKeyPairManager exposed = client.getProfileKeyPairManager();
-        if (exposed != ProfileKeyPairManager.EMPTY_KEY_MANAGER
-                || !FabricLoader.getInstance().isModLoaded("nochatreports")) {
-            return exposed;
-        }
-        try {
-            var field = Minecraft.class.getDeclaredField("profileKeyPairManager");
-            if (field.trySetAccessible() && field.get(client) instanceof ProfileKeyPairManager keys) return keys;
-        } catch (ReflectiveOperationException | RuntimeException hidden) {
-            // Fall through: without the key manager there is nothing to prove with.
-        }
-        return exposed;
     }
 
     /** The key pair if Mojang's certificate is present and still valid at {@code nowMillis}. */

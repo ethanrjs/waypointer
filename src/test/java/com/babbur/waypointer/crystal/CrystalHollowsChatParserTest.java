@@ -105,6 +105,13 @@ class CrystalHollowsChatParserTest {
         assertEquals(CrystalHollowsChatParser.CompassServerMessage.NO_TARGET,
                 CrystalHollowsChatParser.parseCompassServerMessage(
                         "The Wishing Compass can't seem to locate anything!").orElseThrow());
+        assertTrue(CrystalHollowsChatParser.parseCompassServerMessage(
+                "[MVP+] Someone: The Wishing Compass can't seem to locate anything!").isEmpty());
+        assertTrue(CrystalHollowsChatParser.parseCompassServerMessage(
+                "Party > Someone: Your Wishing Compass shattered into pieces!").isEmpty());
+        assertTrue(CrystalHollowsChatParser.parseCrystalState(
+                "[312] Someone: ✦ You placed the Jade Crystal!").isEmpty());
+        assertFalse(CrystalHollowsChatParser.isDelayTrigger("Someone: You died lol"));
         assertTrue(CrystalHollowsChatParser.isDelayTrigger("☠ You were killed by Bal"));
         assertTrue(CrystalHollowsChatParser.isDelayTrigger("Warping..."));
         assertFalse(CrystalHollowsChatParser.isDelayTrigger("Player: Warp me?"));

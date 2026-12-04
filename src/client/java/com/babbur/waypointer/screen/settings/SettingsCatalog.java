@@ -961,6 +961,6 @@ public final class SettingsCatalog {
                                     for (Object name : (List<?>) v) {
                                         c.addChatCoordSenderBlacklist(String.valueOf(name));
                                     }
-                                }))));
+                                }).localOnly())));
     }
 }
