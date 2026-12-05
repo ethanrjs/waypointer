@@ -16,8 +16,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -27,11 +29,13 @@ import java.util.function.Supplier;
 public final class DefaultWaypointerApi implements WaypointerApi {
 
     private static final String OVERLAY_ID_PREFIX = "api-overlay::";
+    private static final long CLIENT_THREAD_WAIT_MILLIS = 30_000L;
 
     private final ActiveGroupManager manager;
     private final BooleanSupplier isClientThread;
     private final Executor clientExecutor;
     private final WaypointerConfig config;
+    private final long clientThreadWaitMillis;
 
     public DefaultWaypointerApi(ActiveGroupManager manager) {
         this(manager, () -> true, Runnable::run);
@@ -46,10 +50,17 @@ public final class DefaultWaypointerApi implements WaypointerApi {
 
     public DefaultWaypointerApi(ActiveGroupManager manager, BooleanSupplier isClientThread,
                                 Executor clientExecutor, WaypointerConfig config) {
+        this(manager, isClientThread, clientExecutor, config, CLIENT_THREAD_WAIT_MILLIS);
+    }
+
+    DefaultWaypointerApi(ActiveGroupManager manager, BooleanSupplier isClientThread,
+                         Executor clientExecutor, WaypointerConfig config,
+                         long clientThreadWaitMillis) {
         this.manager = Objects.requireNonNull(manager, "manager");
         this.isClientThread = Objects.requireNonNull(isClientThread, "isClientThread");
         this.clientExecutor = Objects.requireNonNull(clientExecutor, "clientExecutor");
         this.config = Objects.requireNonNull(config, "config");
+        this.clientThreadWaitMillis = clientThreadWaitMillis;
     }
 
     @Override
@@ -107,7 +118,12 @@ public final class DefaultWaypointerApi implements WaypointerApi {
         return callOnClientThread(() -> {
             WaypointGroup group = manager.get(groupId);
             if (!isSavedRoute(group)) return false;
-            group.add(waypoint.toWaypoint());
+            Waypoint added = waypoint.toWaypoint();
+            // A gradient route repaints every waypoint whose colour is not locked.
+            if (hasOwnColor(waypoint) && group.gradientMode() == WaypointGroup.GradientMode.AUTO) {
+                added = added.withFlags(added.flags() | Waypoint.FLAG_LOCKED_COLOR);
+            }
+            group.add(added);
             manager.fireDataChangedFor(group);
             return true;
         });
@@ -259,13 +275,26 @@ public final class DefaultWaypointerApi implements WaypointerApi {
 
     private <T> T callOnClientThread(Supplier<T> action) {
         if (isClientThread.getAsBoolean()) return action.get();
+        CompletableFuture<T> pending = CompletableFuture.supplyAsync(action, clientExecutor);
         try {
-            return CompletableFuture.supplyAsync(action, clientExecutor).join();
-        } catch (CompletionException error) {
+            return pending.get(clientThreadWaitMillis, TimeUnit.MILLISECONDS);
+        } catch (ExecutionException error) {
             Throwable cause = error.getCause();
             if (cause instanceof RuntimeException runtime) throw runtime;
             if (cause instanceof Error fatal) throw fatal;
             throw new IllegalStateException("Waypointer API client-thread operation failed", cause);
+        } catch (TimeoutException timeout) {
+            // Cancelled so the call cannot take effect later, after the caller was told it failed.
+            pending.cancel(false);
+            throw new IllegalStateException("Waypointer API call was not run by the client thread within "
+                    + clientThreadWaitMillis + " ms; the client thread is busy, shutting down,"
+                    + " or waiting on the calling thread", timeout);
+        } catch (InterruptedException interrupted) {
+            pending.cancel(false);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(
+                    "Interrupted while waiting for the client thread to run a Waypointer API call",
+                    interrupted);
         }
     }
 
@@ -282,7 +311,15 @@ public final class DefaultWaypointerApi implements WaypointerApi {
         if (!isSavedRoute(group)) return null;
         int index = reference.index();
         if (index < 0 || index >= group.size()) return null;
-        return reference.expected().equals(WaypointSnapshot.from(group.get(index))) ? group : null;
+        return matchesExpected(group, group.get(index), reference.expected()) ? group : null;
+    }
+
+    private static boolean matchesExpected(WaypointGroup group, Waypoint live, WaypointSnapshot expected) {
+        if (expected.equals(WaypointSnapshot.from(live))) return true;
+        // The route paints its unlocked waypoints itself, so a repaint alone leaves a reference valid.
+        return group.gradientMode() != WaypointGroup.GradientMode.MANUAL
+                && !live.hasFlag(Waypoint.FLAG_LOCKED_COLOR)
+                && expected.equals(WaypointSnapshot.from(live.withColor(expected.color())));
     }
 
     private void removeCapturedGroup(WaypointGroup captured) {
@@ -329,6 +366,7 @@ public final class DefaultWaypointerApi implements WaypointerApi {
         group.setEnabled(route.enabled());
         group.setLoadMode(route.loadMode().toCore());
         group.setDefaultRadius(route.defaultRadius());
+        keepOwnColors(group, route.waypoints());
         List<Waypoint> waypoints = new ArrayList<>(route.waypoints().size());
         for (WaypointSpec waypoint : route.waypoints()) waypoints.add(waypoint.toWaypoint());
         group.addAll(waypoints);
@@ -340,10 +378,25 @@ public final class DefaultWaypointerApi implements WaypointerApi {
         WaypointGroup group = new WaypointGroup(id, overlay.name(), overlay.zoneId());
         group.setTemp(true);
         group.setLoadMode(overlay.loadMode().toCore());
+        keepOwnColors(group, overlay.waypoints());
         List<Waypoint> waypoints = new ArrayList<>(overlay.waypoints().size());
         for (WaypointSpec waypoint : overlay.waypoints()) waypoints.add(waypoint.toTempWaypoint());
         group.addAll(waypoints);
         return group;
+    }
+
+    /** Specs that name colours get them, as imports with colours do; otherwise the route keeps its gradient. */
+    private static void keepOwnColors(WaypointGroup group, List<WaypointSpec> specs) {
+        for (WaypointSpec spec : specs) {
+            if (hasOwnColor(spec)) {
+                group.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+                return;
+            }
+        }
+    }
+
+    private static boolean hasOwnColor(WaypointSpec spec) {
+        return spec.color() != Waypoint.DEFAULT_COLOR;
     }
 
     private List<String> addImportedGroups(List<WaypointGroup> groups, ImportOptions options) {

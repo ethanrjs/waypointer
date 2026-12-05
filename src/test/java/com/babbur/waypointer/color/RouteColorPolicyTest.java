@@ -25,9 +25,10 @@ class RouteColorPolicyTest {
         RouteColorPolicy.applyImportedRouteDefaults(result.groups(), new WaypointerConfig());
 
         assertEquals(WaypointGroup.GradientMode.STATIC, group.gradientMode());
-        assertEquals(0x00FF00, group.staticColor());
-        assertEquals(0x00FF00, group.get(0).color());
-        assertEquals(0x00FF00, group.get(1).color());
+        int defaultColor = new WaypointerConfig().importedRouteDefaultColor();
+        assertEquals(defaultColor, group.staticColor());
+        assertEquals(defaultColor, group.get(0).color());
+        assertEquals(defaultColor, group.get(1).color());
     }
 
         @Test

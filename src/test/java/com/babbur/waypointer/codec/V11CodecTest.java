@@ -165,6 +165,17 @@ class V11CodecTest {
         assertThrows(IllegalArgumentException.class, () -> V11Codec.encodeV11(List.of(), "", List.of()));
     }
 
+    @Test
+    void aRouteLongerThanAnyImporterAcceptsIsRefusedAtExport() {
+        WaypointGroup route = WaypointGroup.create("Long", "hub");
+        route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+        for (int i = 0; i <= WaypointImporter.MAX_WAYPOINTS_PER_GROUP; i++) {
+            route.add(Waypoint.at(i, 64, 0));
+        }
+
+        assertThrows(IllegalArgumentException.class, () -> V11Codec.encodeV11(List.of(route), "", List.of()));
+    }
+
     private static List<WaypointGroup> richRoutes() {
         WaypointGroup ruby = WaypointGroup.create("Ruby", "crystal_hollows");
         ruby.setIcon("tag:diamond_pickaxe");

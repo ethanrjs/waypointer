@@ -46,6 +46,11 @@ final class WaypointerCommandSuggestions {
     }
 
     SuggestionProvider<FabricClientCommandSource> suggestRoutes() {
+        return suggestRoutes(false);
+    }
+
+    /** With {@code singleToken} the argument ends at a space, so a name that has one is offered quoted. */
+    SuggestionProvider<FabricClientCommandSource> suggestRoutes(boolean singleToken) {
         return (ctx, builder) -> {
             String typed = builder.getRemainingLowerCase();
             if (RouteIds.looksLikeReference(typed)) {
@@ -62,8 +67,10 @@ final class WaypointerCommandSuggestions {
                 if (typed.isEmpty() || Integer.toString(i + 1).startsWith(typed)) {
                     if (!typed.isEmpty() || i < 9) builder.suggest(Integer.toString(i + 1), tip);
                 }
-                if (!typed.isEmpty() && route.name().toLowerCase(Locale.ROOT).startsWith(typed)) {
-                    builder.suggest(route.name(), tip);
+                String named = singleToken && typed.startsWith("\"") ? typed.substring(1) : typed;
+                if (!named.isEmpty() && route.name().toLowerCase(Locale.ROOT).startsWith(named)) {
+                    builder.suggest(singleToken
+                            ? StringArgumentType.escapeIfRequired(route.name()) : route.name(), tip);
                 }
             }
             return builder.buildFuture();
@@ -304,6 +311,45 @@ final class WaypointerCommandSuggestions {
         };
     }
 
+    /**
+     * Completes typed block coordinates axis by axis with the player's block or {@code ~}
+     * (issue #203). Text that already left coordinates behind, such as a name, gets nothing.
+     */
+    SuggestionProvider<FabricClientCommandSource> suggestPosition() {
+        return (ctx, builder) -> {
+            LocalPlayer player = Minecraft.getInstance().player;
+            if (player == null) return builder.buildFuture();
+            PlayerWaypointPlacement.BlockPosition pos = PlayerWaypointPlacement.fromPlayer(
+                    player.getX(), player.getY(), player.getZ(), config);
+            String typed = builder.getRemaining();
+            int split = Math.max(typed.lastIndexOf(' '), typed.lastIndexOf(',')) + 1;
+            String done = typed.substring(0, split);
+            String partial = typed.substring(split);
+            List<String> tokens = new ArrayList<>();
+            for (String token : done.split("[\\s,]+")) if (!token.isEmpty()) tokens.add(token);
+            boolean relativeAll = !tokens.isEmpty()
+                    && (tokens.get(0).equalsIgnoreCase("rel") || tokens.get(0).equalsIgnoreCase("relative"));
+            if (relativeAll) tokens.remove(0);
+            if (tokens.size() >= 3) return builder.buildFuture();
+            for (String token : tokens) {
+                if (!CoordinateInput.isCoordinateToken(token)) return builder.buildFuture();
+            }
+            Axis axis = Axis.values()[tokens.size()];
+            int value = switch (axis) {
+                case X -> pos.x();
+                case Y -> pos.y();
+                case Z -> pos.z();
+            };
+            List<String> options = relativeAll ? List.of("0") : List.of(Integer.toString(value), "~");
+            for (String option : options) {
+                if (option.startsWith(partial) && !option.equals(partial)) {
+                    builder.suggest(done + option, playerCoordSuggestionLabel(axis));
+                }
+            }
+            return builder.buildFuture();
+        };
+    }
+
     Component playerCoordSuggestionLabel(Axis axis) {
         if (axis == Axis.Y && config.placeNewWaypointsBelowPlayer()) {
             return Component.translatable(
@@ -400,9 +446,10 @@ final class WaypointerCommandSuggestions {
 
     SuggestionProvider<FabricClientCommandSource> suggestHexColors() {
         return (ctx, builder) -> {
-            CommandHelpers.suggestText(builder, "4FE05A", Component.translatable("waypointer.command.suggest.color.green"));
-            CommandHelpers.suggestText(builder, "00BFFF", Component.translatable("waypointer.command.suggest.color.cool"));
-            CommandHelpers.suggestText(builder, "FF3040", Component.translatable("waypointer.command.suggest.color.hot"));
+            String hash = builder.getRemaining().startsWith("#") ? "#" : "";
+            CommandHelpers.suggestText(builder, hash + "4FE05A", Component.translatable("waypointer.command.suggest.color.green"));
+            CommandHelpers.suggestText(builder, hash + "00BFFF", Component.translatable("waypointer.command.suggest.color.cool"));
+            CommandHelpers.suggestText(builder, hash + "FF3040", Component.translatable("waypointer.command.suggest.color.hot"));
             return builder.buildFuture();
         };
     }

@@ -16,6 +16,8 @@ import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
+import java.util.HexFormat;
+import java.util.Locale;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 
@@ -105,12 +107,14 @@ public final class ColorPickerScreen extends Screen {
         hexBox = new EditBox(font, svX, hexY, SV_SIZE, BTN_H,
                 Component.translatable("waypointer.screen.color_picker.hex"));
         hexBox.setMaxLength(7);
-        hexBox.setValue(String.format("#%06X", currentRgb()));
+        hexBox.setValue(String.format(Locale.ROOT, "#%06X", currentRgb()));
         hexBox.setResponder(v -> {
             String cleaned = v.startsWith("#") ? v.substring(1) : v;
             if (cleaned.length() != 6) return;
             try {
-                int rgb = Integer.parseInt(cleaned, 16);
+                int rgb = HexFormat.fromHexDigits(cleaned);
+                // The sliders write this value themselves; re-deriving HSV from a grey would reset the hue.
+                if (rgb == currentRgb()) return;
                 float[] hsv = rgbToHsv(rgb);
                 hue = hsv[0];
                 sat = hsv[1];
@@ -219,7 +223,7 @@ public final class ColorPickerScreen extends Screen {
         int sw = 48, sh = 48;
         g.fill(swatchX - 1, swatchY - 1, swatchX + sw + 1, swatchY + sh + 1, 0xFF000000);
         g.fill(swatchX, swatchY, swatchX + sw, swatchY + sh, 0xFF000000 | rgb);
-        String hex = String.format("#%06X", rgb);
+        String hex = String.format(Locale.ROOT, "#%06X", rgb);
         g.text(font, hex, swatchX, swatchY + sh + 4, TEXT_DIM, false);
     }
 
@@ -336,7 +340,7 @@ public final class ColorPickerScreen extends Screen {
     }
 
     private void syncHex() {
-        if (hexBox != null) hexBox.setValue(String.format("#%06X", currentRgb()));
+        if (hexBox != null) hexBox.setValue(String.format(Locale.ROOT, "#%06X", currentRgb()));
     }
 
     @Override

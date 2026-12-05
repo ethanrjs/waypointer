@@ -29,6 +29,15 @@ class StructureRelayControllerTest {
                 StructureRelayController.publicationKey(entity));
     }
 
+    @Test
+    void onlyAHypixelAddressWithALobbyIdCountsAndEveryChangeIsNoticed() {
+        assertTrue(StructureRelayController.hypixelLobby("MC.Hypixel.net:25565", "mini196BN"));
+        assertTrue(StructureRelayController.hypixelLobby("MC.Hypixel.net:25565", "mini196BN"));
+        assertFalse(StructureRelayController.hypixelLobby("MC.Hypixel.net:25565", "not a lobby"));
+        assertFalse(StructureRelayController.hypixelLobby("nothypixel.net", "mini196BN"));
+        assertTrue(StructureRelayController.hypixelLobby("hypixel.net", "m14ap"));
+    }
+
     @TempDir Path directory;
 
     @Test

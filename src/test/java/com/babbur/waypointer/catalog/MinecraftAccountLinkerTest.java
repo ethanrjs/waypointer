@@ -227,6 +227,48 @@ class MinecraftAccountLinkerTest {
     }
 
     @Test
+    void aSecondLinkForTheSameDeviceAndAccountJoinsTheOneInFlight() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        CompletableFuture<String> challenge = new CompletableFuture<>();
+        api.challenges.add(challenge);
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        List<Boolean> firstProgress = new ArrayList<>();
+        List<Boolean> secondProgress = new ArrayList<>();
+
+        CompletableFuture<PublisherIdentity> first = linker.link(device, firstProgress::add);
+        CompletableFuture<PublisherIdentity> second = linker.link(device, secondProgress::add);
+
+        assertEquals(1, api.signers.size(), "one challenge serves both callers");
+        assertFalse(second.isDone());
+
+        challenge.complete(CHALLENGE);
+
+        assertSame(first.join(), second.join());
+        assertEquals(1, api.calls());
+        assertEquals(List.of(true, false), firstProgress);
+        assertEquals(List.of(true, false), secondProgress);
+
+        linker.link(device, null).join();
+        assertEquals(2, api.calls(), "a finished link is not handed out again");
+    }
+
+    @Test
+    void aFailedSharedLinkReachesEveryCallerAndIsNotKept() {
+        PublisherIdentity device = PublisherIdentity.generate(Instant.EPOCH);
+        CompletableFuture<String> challenge = new CompletableFuture<>();
+        api.challenges.add(challenge);
+        MinecraftAccountLinker linker = TestMinecraftLinks.linker(api, session, null);
+        CompletableFuture<PublisherIdentity> first = linker.link(device, null);
+        CompletableFuture<PublisherIdentity> second = linker.link(device, null);
+
+        challenge.completeExceptionally(new TimeoutException());
+
+        assertEquals(MinecraftLinkException.Reason.FAILED, linkFailure(first).reason());
+        assertEquals(MinecraftLinkException.Reason.FAILED, linkFailure(second).reason());
+        assertEquals(ACCOUNT, linker.link(device, null).join().accountPublisherId());
+    }
+
+    @Test
     void theGamesKeysAndProfileMapToWhatThePlayerCanDo() {
         var keys = TestMinecraftLinks.PROFILE_KEYS;
         Instant expires = NOW.plusSeconds(60);

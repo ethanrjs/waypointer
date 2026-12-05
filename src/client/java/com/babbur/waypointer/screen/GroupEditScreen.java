@@ -76,7 +76,9 @@ public final class GroupEditScreen extends Screen {
     private int dungeonTypePickerIndex = -1;
 
     private int scrollOffset;
+    private double scrollRemainder;
     private int sidebarScrollOffset;
+    private double sidebarScrollRemainder;
     private int sidebarContentHeight;
     private final List<SidebarWidget> sidebarWidgets = new ArrayList<>();
     private List<GuiTokens.ButtonSpec> footerActionSpecs = List.of();
@@ -265,14 +267,14 @@ public final class GroupEditScreen extends Screen {
         y += BTN_H + GAP;
 
         colorModeBtn = styledButton(sidebarInner, y, fieldW, BTN_H,
-                colorModeLabel(), this::toggleColorMode, colorModeTooltip(routeColorMode()));
+                colorModeLabel(), this::toggleColorMode, null);
         addSidebarWidget(colorModeBtn);
         y += BTN_H + GAP_TIGHT;
 
         y = addColorModeControls(sidebarInner, y, fieldW);
 
         modeBtn = styledButton(sidebarInner, y, fieldW, BTN_H,
-                modeLabel(), this::toggleLoadMode, modeTooltip(group.loadMode()));
+                modeLabel(), this::toggleLoadMode, null);
         addSidebarWidget(modeBtn);
         y += BTN_H + GAP;
 
@@ -336,6 +338,7 @@ public final class GroupEditScreen extends Screen {
         } else {
             editingIndex = -1;
         }
+        coordinateEditorIndex = -1;
         syncCoordinateEditors();
 
         boolean dungeonRoute = CatalogPublishFormModel.unsafeDungeonRoute(group);
@@ -643,10 +646,6 @@ public final class GroupEditScreen extends Screen {
         return GroupEditPolicy.routeColorMode(group.gradientMode(), paintActive);
     }
 
-    private static Tooltip colorModeTooltip(RouteColorMode mode) {
-        return null;
-    }
-
     private void toggleColorMode(Button b) {
         RouteColorMode next = nextColorMode(routeColorMode());
         group.setPaintEnabled(next == RouteColorMode.PAINT);
@@ -746,15 +745,10 @@ public final class GroupEditScreen extends Screen {
                         : "waypointer.screen.group_edit.mode.sequence"));
     }
 
-    private static Tooltip modeTooltip(WaypointGroup.LoadMode mode) {
-        return null;
-    }
-
     private void toggleLoadMode(Button b) {
         group.setLoadMode(group.loadMode() == WaypointGroup.LoadMode.STATIC
                 ? WaypointGroup.LoadMode.SEQUENCE : WaypointGroup.LoadMode.STATIC);
         b.setMessage(modeLabel());
-        b.setTooltip(modeTooltip(group.loadMode()));
         recordEdit();
     }
 
@@ -986,6 +980,8 @@ public final class GroupEditScreen extends Screen {
 
     private void removeSelected() {
         if (selectedIndex < 0 || selectedIndex >= group.size()) return;
+        if (editingIndex == selectedIndex) cancelLabelEdit();
+        else commitLabelEdit();
         dungeonTypePickerIndex = -1;
         int removedIndex = selectedIndex;
         group.remove(selectedIndex);
@@ -2572,8 +2568,11 @@ public final class GroupEditScreen extends Screen {
                 && mouseY >= layout.top() && mouseY <= layout.bottom()) {
             int viewportHeight = sidebarViewportBottom(layout) - sidebarViewportTop(layout);
             int maxScroll = maxSidebarScroll(sidebarContentHeight, viewportHeight);
+            double sidebarDelta = vert * (BTN_H + GAP_TIGHT) + sidebarScrollRemainder;
+            int sidebarStep = (int) sidebarDelta;
+            sidebarScrollRemainder = sidebarDelta - sidebarStep;
             sidebarScrollOffset = Math.max(0, Math.min(maxScroll,
-                    sidebarScrollOffset - (int) (vert * (BTN_H + GAP_TIGHT))));
+                    sidebarScrollOffset - sidebarStep));
             refreshSidebarWidgets(layout);
             if (getFocused() instanceof AbstractWidget focused && !focused.visible) {
                 focused.setFocused(false);
@@ -2589,13 +2588,18 @@ public final class GroupEditScreen extends Screen {
 
         int pitch = waypointRowPitch();
         int maxScroll = routeListMaxScroll(group.size(), layout.bottom() - layout.top());
-        scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset - (int) (vert * pitch)));
+        double delta = vert * pitch + scrollRemainder;
+        int step = (int) delta;
+        scrollRemainder = delta - step;
+        scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset - step));
         return true;
     }
 
     @Override
     public boolean keyPressed(KeyEvent event) {
         int k = event.key();
+        // The open menu holds row indices: it must close before undo or redo can move rows under it.
+        if (contextMenu.keyPressed(k)) return true;
         if (!(getFocused() instanceof EditBox)
                 && (InputCompat.isKeyDown(minecraft.getWindow(), InputConstants.KEY_LCONTROL)
                 || InputCompat.isKeyDown(minecraft.getWindow(), InputConstants.KEY_RCONTROL))
@@ -2603,7 +2607,6 @@ public final class GroupEditScreen extends Screen {
             restoreEdit(k == InputCompat.KEY_Y || hasShiftDown());
             return true;
         }
-        if (contextMenu.keyPressed(k)) return true;
         if (!peeking && k == KEY_MENU && hasSelectedWaypoint()) {
             Layout layout = layout();
             int rowBottom = layout.top() + ROUTE_LIST_INSET - scrollOffset

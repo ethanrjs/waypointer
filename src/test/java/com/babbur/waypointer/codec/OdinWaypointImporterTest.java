@@ -98,6 +98,26 @@ class OdinWaypointImporterTest {
     }
 
     @Test
+    void aFloorAreaWithNoPhaseStillImports() {
+        WaypointImporter.ImportResult result = WaypointImporter.importAny(
+                "[{\"area\":\"F7_\",\"blockPos\":{\"x\":1.0,\"y\":70.0,\"z\":1.0},\"label\":\"Lever\"}]");
+
+        assertEquals(WaypointImporter.Source.ODIN, result.source());
+        WaypointGroup floor = result.groups().getFirst();
+        assertEquals("dungeon_f7", floor.zoneId());
+        assertEquals("Lever", floor.get(0).name());
+    }
+
+    @Test
+    void routeNamesMadeFromAnAreaAreSanitized() {
+        String rawArea = "§cBad\tArea";
+        WaypointImporter.ImportResult result = WaypointImporter.importAny(
+                "[{\"area\":\"\\u00A7cBad\\tArea\",\"blockPos\":{\"x\":1.0,\"y\":70.0,\"z\":1.0}}]");
+
+        assertEquals(WaypointCodec.Options.sanitizeLabel(rawArea), result.groups().getFirst().name());
+    }
+
+    @Test
     void otherArraysAreNotMistakenForOdin() {
         WaypointImporter.ImportResult loose = WaypointImporter.importAny(
                 "[{\"x\":1,\"y\":2,\"z\":3,\"name\":\"a\"}]");

@@ -67,6 +67,36 @@ class CrystalHollowsChatParserTest {
     }
 
     @Test
+    void everydayWordsInAChatSentenceAreNotStructureNames() {
+        for (String text : List.of("the mod crashed at 500 100 500",
+                "boss spawned 500 100 500", "back to the city: 500 100 500",
+                "queen 500 100 500", "found a den at 500 100 500",
+                "village 500 100 500", "guardian at 500 100 500")) {
+            assertTrue(CrystalHollowsChatParser.parseSharedCoordinates(text).stream()
+                    .allMatch(coordinate -> coordinate.structure() == null), text);
+        }
+        assertSingleAt500("Mines of Divan: 500 100 500", CrystalHollowsStructure.MINES_OF_DIVAN);
+        assertSingleAt500("king @ 500 100 500", CrystalHollowsStructure.KING_YOLKAR);
+        assertSingleAt500("temple: 500 100 500", CrystalHollowsStructure.JUNGLE_TEMPLE);
+        assertSingleAt500("$SBECHWP:City@-500,100,500", CrystalHollowsStructure.LOST_PRECURSOR_CITY);
+        assertSingleAt500("divan 500 100 500", CrystalHollowsStructure.MINES_OF_DIVAN);
+        assertSingleAt500("Goblin King: 500 100 500", CrystalHollowsStructure.KING_YOLKAR);
+        assertSingleAt500("Goblin Queen @ 500 100 500", CrystalHollowsStructure.GOBLIN_QUEENS_DEN);
+        assertSingleAt500("precursor city 500 100 500", CrystalHollowsStructure.LOST_PRECURSOR_CITY);
+        assertSingleAt500("key guardian at 500 100 500", CrystalHollowsStructure.KEY_GUARDIAN);
+    }
+
+    @Test
+    void everydayWordsStillNameAStructureForCommands() {
+        assertEquals(CrystalHollowsStructure.MINES_OF_DIVAN,
+                CrystalHollowsSightingSelector.resolveStructure("mod"));
+        assertEquals(CrystalHollowsStructure.JUNGLE_TEMPLE,
+                CrystalHollowsSightingSelector.resolveStructure("temple"));
+        assertEquals(CrystalHollowsStructure.KING_YOLKAR,
+                CrystalHollowsSightingSelector.resolveStructure("king"));
+    }
+
+    @Test
     void parsesNpcPrefixes() {
         assertEquals(CrystalHollowsStructure.KING_YOLKAR,
                 CrystalHollowsChatParser.parseNpcDialogue("[NPC] King Yolkar: Hello!")
@@ -192,6 +222,15 @@ class CrystalHollowsChatParserTest {
         assertEquals(512, parsed.getFirst().x(), text);
         assertEquals(100, parsed.getFirst().y(), text);
         assertEquals(512, parsed.getFirst().z(), text);
+    }
+
+    private static void assertSingleAt500(String text, CrystalHollowsStructure expected) {
+        List<SharedCoordinate> parsed = CrystalHollowsChatParser.parseSharedCoordinates(text);
+        assertEquals(1, parsed.size(), text);
+        assertEquals(expected, parsed.getFirst().structure(), text);
+        assertEquals(500, parsed.getFirst().x(), text);
+        assertEquals(100, parsed.getFirst().y(), text);
+        assertEquals(500, parsed.getFirst().z(), text);
     }
 
     private static void assertUpdate(String text, Crystal crystal, CrystalState state) {

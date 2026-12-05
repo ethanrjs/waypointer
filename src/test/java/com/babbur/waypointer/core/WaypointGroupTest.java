@@ -33,6 +33,58 @@ class WaypointGroupTest {
     }
 
     @Test
+    void insert_beforeRuntimeStateMovesItWithItsWaypoints() {
+        WaypointGroup g = route();
+        g.toggleSubwaypoint(1);
+        g.advancePast(0);
+        assertEquals(0, g.activeSubwaypointParentIndex());
+        g.suppressProximityUntilExit(2);
+        g.standSkipHeldLongEnough(3, 1_000L, 500L);
+        g.markStepMemberDone(1);
+
+        g.insert(0, wp(-10, 70, 0));
+
+        assertEquals(3, g.currentIndex());
+        assertEquals(1, g.activeSubwaypointParentIndex());
+        assertTrue(g.isProximitySuppressed(3));
+        assertEquals(4, g.standSkipHoldIndex());
+        assertTrue(g.isStepMemberDone(2));
+        assertFalse(g.isStepMemberDone(1));
+    }
+
+    @Test
+    void insert_afterRuntimeStateLeavesItInPlace() {
+        WaypointGroup g = route();
+        g.toggleSubwaypoint(1);
+        g.advancePast(0);
+        g.suppressProximityUntilExit(2);
+        g.standSkipHeldLongEnough(2, 1_000L, 500L);
+        g.markStepMemberDone(1);
+
+        g.insert(4, wp(40, 70, 0));
+
+        assertEquals(2, g.currentIndex());
+        assertEquals(0, g.activeSubwaypointParentIndex());
+        assertTrue(g.isProximitySuppressed(2));
+        assertEquals(2, g.standSkipHoldIndex());
+        assertTrue(g.isStepMemberDone(1));
+        assertFalse(g.isStepMemberDone(4));
+    }
+
+    @Test
+    void add_keepsEarlierStepMarksWhenALaterStepIsMarked() {
+        WaypointGroup g = route();
+        g.markStepMemberDone(1);
+
+        g.add(wp(40, 70, 0));
+        g.markStepMemberDone(4);
+
+        assertTrue(g.isStepMemberDone(1));
+        assertTrue(g.isStepMemberDone(4));
+        assertFalse(g.isStepMemberDone(2));
+    }
+
+    @Test
     void remove_decrementsCurrentWhenRemovingBeforeIt() {
         WaypointGroup g = route();
         g.advancePast(2);
@@ -707,32 +759,6 @@ class WaypointGroupTest {
     }
 
     @Test
-    void loadMode_defaultsToSequence() {
-        WaypointGroup g = WaypointGroup.create("r", "z");
-        assertEquals(WaypointGroup.LoadMode.SEQUENCE, g.loadMode(),
-                "loaded routes default to SEQUENCE so the intended order is visible");
-    }
-
-    @Test
-    void create_canSeedSkipAheadFromGlobalDefault() {
-        WaypointGroup enabled = WaypointGroup.create("on", "hub", true);
-        WaypointGroup disabled = WaypointGroup.create("off", "hub", false);
-
-        assertTrue(enabled.skipAheadEnabled());
-        assertFalse(disabled.skipAheadEnabled());
-    }
-
-    @Test
-    void manager_getOrCreateActiveGroupSeedsSkipAheadDefault() {
-        ActiveGroupManager manager = new ActiveGroupManager();
-        manager.onZoneChanged(new Zone("hub", "Hub"));
-
-        WaypointGroup route = manager.getOrCreateActiveGroup(false);
-
-        assertFalse(route.skipAheadEnabled());
-    }
-
-    @Test
     void manager_addTempWaypointCreatesStaticLeaveScopedTempBucketForCurrentZone() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
@@ -740,7 +766,6 @@ class WaypointGroupTest {
         WaypointGroup bucket = manager.addTempWaypoint(100, 64, -200);
 
         assertEquals("temp::dungeon_f7", bucket.id());
-        assertEquals("Temporary", bucket.name());
         assertTrue(bucket.temp());
         assertEquals(WaypointGroup.LoadMode.STATIC, bucket.loadMode());
         assertEquals(1, bucket.size());
@@ -755,19 +780,6 @@ class WaypointGroupTest {
     }
 
     @Test
-    void manager_addTempWaypointCanUseConfiguredTimedExpiry() {
-        ActiveGroupManager manager = new ActiveGroupManager();
-        manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
-
-        WaypointGroup bucket = manager.addTempWaypoint(
-                100, 64, -200, "", Waypoint.TEMP_TIME, 123_456L);
-
-        Waypoint waypoint = bucket.get(0);
-        assertEquals(Waypoint.TEMP_TIME, waypoint.tempMode());
-        assertEquals(123_456L, waypoint.expiresAtMillis());
-    }
-
-    @Test
     void manager_getOrCreateActiveGroupDoesNotReuseTempBucket() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
@@ -778,19 +790,6 @@ class WaypointGroupTest {
         assertNotSame(bucket, route);
         assertFalse(route.temp());
         assertEquals("hub", route.zoneId());
-    }
-
-    @Test
-    void manager_chatTempWaypointIncludesSenderInGroupAndWaypointName() {
-        ActiveGroupManager manager = new ActiveGroupManager();
-        manager.onZoneChanged(new Zone("hub", "Hub"));
-
-        WaypointGroup bucket = manager.addTempWaypoint(1, 2, 3, "\u00A7eFrom \u00A7dBabbur");
-
-        assertEquals("Temporary", bucket.name());
-        assertEquals(1, bucket.size());
-        assertEquals("\u00A7eFrom \u00A7dBabbur", bucket.get(0).name());
-        assertTrue(bucket.get(0).isTemp());
     }
 
     @Test

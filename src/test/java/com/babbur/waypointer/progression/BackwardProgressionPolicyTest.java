@@ -101,6 +101,32 @@ class BackwardProgressionPolicyTest {
                 group, true, 20.5, 0.5, 0.5));
     }
 
+    @Test
+    void manualSkipIsNotUndoneByTheWaypointThePlayerStandsIn() {
+        WaypointGroup group = WaypointGroup.create("route", "hub");
+        group.setDefaultRadius(2.0);
+        for (int i = 0; i < 5; i++) group.add(Waypoint.at(i * 10, 0, 0));
+        group.setCurrentTargetIndex(2);
+
+        // Standing in waypoint 1 (expected spot for target 2), the player skips 2 (#205).
+        group.advancePast(group.currentIndex());
+        group.pauseStepBack();
+        assertEquals(3, group.currentIndex());
+
+        assertFalse(BackwardProgressionPolicy.retreatIfReached(
+                group, true, 10.5, 0.5, 0.5));
+        assertEquals(3, group.currentIndex());
+        assertTrue(group.stepBackPaused());
+
+        // Out of every earlier waypoint once, stepping back works again.
+        assertFalse(BackwardProgressionPolicy.retreatIfReached(
+                group, true, 15.5, 0.5, 0.5));
+        assertFalse(group.stepBackPaused());
+        assertTrue(BackwardProgressionPolicy.retreatIfReached(
+                group, true, 0.5, 0.5, 0.5));
+        assertEquals(1, group.currentIndex());
+    }
+
     private static WaypointGroup line() {
         WaypointGroup group = WaypointGroup.create("route", "hub");
         group.setDefaultRadius(2.0);

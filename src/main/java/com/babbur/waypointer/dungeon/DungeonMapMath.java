@@ -179,17 +179,21 @@ public final class DungeonMapMath {
         };
     }
 
+    /**
+     * Same turns as {@link #relativeToActual} on blocks; offsets inside a block mirror with
+     * {@link Waypoint#mirrorPrecise}, so a block-centred waypoint stays block-centred in every room
+     * direction and its block is the one the block transform gives.
+     */
     public static int[] relativePreciseToActual(Direction dir,
                                                 int physicalCornerX, int physicalCornerZ,
                                                 int rx, int ry, int rz) {
         int cx = physicalCornerX * Waypoint.PRECISE_SCALE;
         int cz = physicalCornerZ * Waypoint.PRECISE_SCALE;
-        int mirror = Waypoint.PRECISE_SCALE - 1;
         return switch (dir) {
-            case NW -> new int[] {  rx + cx,            ry,  rz + cz            };
-            case NE -> new int[] {  cx + mirror - rz,   ry,  rx + cz            };
-            case SW -> new int[] {  rz + cx,            ry,  cz + mirror - rx   };
-            case SE -> new int[] {  cx + mirror - rx,   ry,  cz + mirror - rz   };
+            case NW -> new int[] {  rx + cx,                        ry,  rz + cz                        };
+            case NE -> new int[] {  cx + Waypoint.mirrorPrecise(rz), ry,  rx + cz                        };
+            case SW -> new int[] {  rz + cx,                        ry,  cz + Waypoint.mirrorPrecise(rx) };
+            case SE -> new int[] {  cx + Waypoint.mirrorPrecise(rx), ry,  cz + Waypoint.mirrorPrecise(rz) };
         };
     }
 
@@ -198,12 +202,11 @@ public final class DungeonMapMath {
                                                 int px, int py, int pz) {
         int cx = physicalCornerX * Waypoint.PRECISE_SCALE;
         int cz = physicalCornerZ * Waypoint.PRECISE_SCALE;
-        int mirror = Waypoint.PRECISE_SCALE - 1;
         return switch (dir) {
-            case NW -> new int[] {  px - cx,            py,  pz - cz            };
-            case NE -> new int[] {  pz - cz,            py,  cx + mirror - px   };
-            case SW -> new int[] {  cz + mirror - pz,   py,  px - cx            };
-            case SE -> new int[] {  cx + mirror - px,   py,  cz + mirror - pz   };
+            case NW -> new int[] {  px - cx,                         py,  pz - cz                         };
+            case NE -> new int[] {  pz - cz,                         py,  Waypoint.mirrorPrecise(px - cx) };
+            case SW -> new int[] {  Waypoint.mirrorPrecise(pz - cz), py,  px - cx                         };
+            case SE -> new int[] {  Waypoint.mirrorPrecise(px - cx), py,  Waypoint.mirrorPrecise(pz - cz) };
         };
     }
 

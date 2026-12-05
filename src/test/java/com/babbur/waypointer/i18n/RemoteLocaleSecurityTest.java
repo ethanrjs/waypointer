@@ -107,6 +107,17 @@ class RemoteLocaleSecurityTest {
         assertFalse(cache.load(COMMIT, "de_de", entry).isPresent());
     }
 
+    @Test
+    void cacheSetsApartBytesTheManifestDoesNotPin(@TempDir Path directory) throws Exception {
+        byte[] pinned = bytes("{\"waypointer.export.fit.too_long\":\"Zu lang\"}");
+        byte[] served = bytes("{\"waypointer.export.fit.too_long\":\"Anders\"}");
+        RemoteLocaleCache cache = new RemoteLocaleCache(directory, new TranslationCatalogValidator());
+
+        assertThrows(RemoteLocaleCache.RejectedException.class,
+                () -> cache.store(COMMIT, "de_de", entry(pinned), served));
+        assertFalse(Files.exists(directory.resolve(COMMIT).resolve("de_de.json")));
+    }
+
     private static RemoteLocaleManifest manifest(String locale, String digest, int bytes) throws IOException {
         return readManifest(json(locale, digest, bytes));
     }

@@ -653,7 +653,8 @@ public final class ActiveGroupManager {
     private WaypointGroup firstActiveRouteGroup() {
         WaypointGroup recording = recordingTarget();
         if (recording != null && recording.enabled()
-                && (currentZone == null || currentZone.id().equals(recording.zoneId()))) {
+                && (currentZone == null
+                    || Zone.sharesRoutes(recording.zoneId(), currentZone.id()))) {
             return recording;
         }
         if (currentZone == null) {
@@ -1020,25 +1021,33 @@ public final class ActiveGroupManager {
         boolean persistent = false;
         for (WaypointGroup group : byId.values()) persistent |= isPersistent(group);
         for (RouteFolder folder : foldersById.values()) persistent |= isPersistent(folder);
-        byId.clear();
+        // Everything is checked against the incoming data first, so a rejected call changes nothing.
+        Map<String, WaypointGroup> nextGroups = new LinkedHashMap<>();
         for (WaypointGroup group : groups) {
-            byId.put(group.id(), group);
+            nextGroups.put(group.id(), group);
             persistent |= isPersistent(group);
         }
-        foldersById.clear();
-        folderIdByGroupId.clear();
+        Map<String, RouteFolder> nextFolders = new LinkedHashMap<>();
         for (RouteFolder folder : folders) {
-            if (foldersById.putIfAbsent(folder.id(), folder) != null) {
+            if (nextFolders.putIfAbsent(folder.id(), folder) != null) {
                 throw new IllegalArgumentException("Duplicate route folder ID " + folder.id());
             }
             persistent |= isPersistent(folder);
         }
+        Map<String, String> nextMemberships = new LinkedHashMap<>();
         for (Map.Entry<String, String> entry : folderMemberships.entrySet()) {
-            RouteFolder folder = foldersById.get(entry.getValue());
+            RouteFolder folder = nextFolders.get(entry.getValue());
             if (folder == null) throw new IllegalArgumentException("Unknown route folder " + entry.getValue());
-            validateFolderMember(folder, entry.getKey());
-            folderIdByGroupId.put(entry.getKey(), entry.getValue());
+            String groupId = Objects.requireNonNull(entry.getKey(), "groupId");
+            validateFolderMember(folder, nextGroups.get(groupId), groupId);
+            nextMemberships.put(groupId, entry.getValue());
         }
+        byId.clear();
+        byId.putAll(nextGroups);
+        foldersById.clear();
+        foldersById.putAll(nextFolders);
+        folderIdByGroupId.clear();
+        folderIdByGroupId.putAll(nextMemberships);
         fireDataChanged(persistent);
     }
 

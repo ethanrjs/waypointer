@@ -219,10 +219,15 @@ public final class DebugInspectScreen extends Screen {
 
     @Override
     protected void init() {
+        boolean firstOpen = rows.isEmpty() && lastError == null;
         if (manager != null && config != null) {
             RenderDiagnostics.setDetailedCaptureEnabled(true);
-            rendererCaptureRequestedAt = System.currentTimeMillis();
-            awaitingFreshRendererCapture = true;
+            // Only the first report waits for a fresh capture; a resize or a return from the
+            // consent screen keeps the report, scroll and selection the player already has.
+            if (firstOpen) {
+                rendererCaptureRequestedAt = System.currentTimeMillis();
+                awaitingFreshRendererCapture = true;
+            }
         }
         List<GuiTokens.ButtonSpec> left = new ArrayList<>();
         left.add(new GuiTokens.ButtonSpec(
@@ -232,20 +237,24 @@ public final class DebugInspectScreen extends Screen {
                 copyFeedbackUntil > System.currentTimeMillis()
                         ? copyFeedbackKey
                         : "waypointer.screen.debug.copy_report").getString();
-        left.add(new GuiTokens.ButtonSpec(copyLabel, this::openCopyConfirmation));
+        Runnable copyAction = this::openCopyConfirmation;
+        left.add(new GuiTokens.ButtonSpec(copyLabel, copyAction));
         GuiTokens.ButtonSpec back = new GuiTokens.ButtonSpec(
                 Component.translatable("gui.back").getString(), this::onClose);
 
         int footerY = height - FOOTER_H;
-        GuiTokens.layoutFooter(width, footerY, left, back,
-                b -> {
-            if (copyLabel.contentEquals(b.getMessage().getString())) {
-                copyButton = b;
-            }
+        copyButton = null;
+        for (GuiTokens.FooterPlacement placement : GuiTokens.footerPlacements(
+                width, footerY, left, back, font, PAD_OUTER, GAP_SECTION)) {
+            GuiTokens.ButtonSpec spec = placement.spec();
+            Button b = GuiTokens.styledButton(placement.x(), placement.y(), placement.width(),
+                    GuiTokens.BTN_H, Component.literal(spec.label()),
+                    pressed -> spec.onClick().run(), spec.tooltip());
+            if (spec.onClick() == copyAction) copyButton = b;
             addRenderableWidget(b);
-        }, font);
+        }
 
-        if (rows.isEmpty() && lastError == null) {
+        if (firstOpen) {
             loadCombinedReport();
         }
     }
@@ -1385,8 +1394,9 @@ public final class DebugInspectScreen extends Screen {
         double my = event.y();
         if (mx < sidebarX1 || mx > sidebarX2 || my < sidebarContentTop) return false;
 
-        int rowIdx = sidebarScrollRows + (int) ((my - sidebarContentTop) / ROW_H);
-        if (rowIdx < 0 || rowIdx >= sections.size()) return false;
+        int row = (int) ((my - sidebarContentTop) / ROW_H);
+        int rowIdx = sidebarScrollRows + row;
+        if (row >= sidebarVisibleRows || rowIdx < 0 || rowIdx >= sections.size()) return false;
         jumpToSection(rowIdx);
         return true;
     }

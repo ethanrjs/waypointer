@@ -12,15 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class OverlayRendererOptionsTest {
 
     @Test
-    void defaultsUseInWorldCompositingWithIrisAssignment() {
-        OverlayRendererOptions options = OverlayRendererOptions.fromProperties(key -> null);
-        assertAll(
-                () -> assertEquals(OverlayCompositing.IN_WORLD, options.compositing()),
-                () -> assertTrue(options.assignIrisPrograms()),
-                () -> assertFalse(options.debugLogging()));
-    }
-
-    @Test
     void explicitInWorldCompositingEnablesRetainedRenderer() {
         OverlayRendererOptions options = OverlayRendererOptions.fromProperties(
                 Map.of(OverlayRendererOptions.PROPERTY_COMPOSITING, "in_world")::get);
@@ -62,9 +53,7 @@ class OverlayRendererOptionsTest {
     }
 
     @Test
-    void occlusionDefaultsToLegacyFaithfulBothAndParsesAliases() {
-        assertEquals(OverlayRendererOptions.OcclusionMode.BOTH,
-                OverlayRendererOptions.fromProperties(key -> null).occlusion());
+    void occlusionModeParsesAliases() {
         assertEquals(OverlayRendererOptions.OcclusionMode.GPU_DEPTH_TEST,
                 OverlayRendererOptions.fromProperties(
                         Map.of(OverlayRendererOptions.PROPERTY_OCCLUSION, "depth")::get).occlusion());

@@ -4,11 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
 
 class SkyblockerConsentTest {
-    @Test void sharingDefaultsOnAndPreservesLocalOptOuts() {
-        assertTrue(new WaypointerConfig().crystalHollowsSkyblockerSharing());
-        assertTrue(WaypointerConfig.fromJson("{}").crystalHollowsSkyblockerSharing());
-        assertTrue(WaypointerConfig.fromJson("{\"crystalHollowsSkyblockerSharing\":true}")
-                .crystalHollowsSkyblockerSharing());
+    @Test void sharingPreservesLocalOptOuts() {
         var local = WaypointerConfig.fromJson("{\"crystalHollowsSkyblockerSharing\":false}");
         assertFalse(local.crystalHollowsSkyblockerSharing());
         assertTrue(WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(local))

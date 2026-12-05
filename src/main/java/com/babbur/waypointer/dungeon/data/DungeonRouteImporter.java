@@ -563,6 +563,7 @@ public final class DungeonRouteImporter {
         Map<String, DungeonRoomCatalogEntry> index = catalogIndex();
         Map<String, WaypointGroup> imported = new LinkedHashMap<>();
         List<String> unmatched = new ArrayList<>();
+        int skippedVariants = 0;
 
         for (Map.Entry<String, JsonElement> entry : root.entrySet()) {
             if (!entry.getValue().isJsonArray()) continue;
@@ -572,11 +573,12 @@ public final class DungeonRouteImporter {
                 continue;
             }
             WaypointGroup group = odinRoute(target, entry.getValue().getAsJsonArray());
-            if (!group.isEmpty()) imported.put(target.id(), group);
+            if (group.isEmpty()) continue;
+            if (imported.putIfAbsent(target.id(), group) != null) skippedVariants++;
         }
         return new Result(List.copyOf(imported.values()),
                 DungeonRoomShareCodec.waypointCount(imported.values()),
-                List.copyOf(unmatched), 0, Format.ODIN_PACK);
+                List.copyOf(unmatched), skippedVariants, Format.ODIN_PACK);
     }
 
     private static WaypointGroup odinRoute(DungeonRoomCatalogEntry target, JsonArray array) {

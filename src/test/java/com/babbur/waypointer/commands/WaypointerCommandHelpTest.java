@@ -74,4 +74,10 @@ class WaypointerCommandHelpTest {
         }
         assertTrue(checked > 50, "expected the help descriptions to be checked");
     }
+
+    @Test
+    void pageNumbersTooLargeForAnIntAreUnknownPages() {
+        assertEquals(-1, WaypointerCommandHelp.resolvePage("99999999999"));
+        assertEquals(0, WaypointerCommandHelp.resolvePage("1"));
+    }
 }

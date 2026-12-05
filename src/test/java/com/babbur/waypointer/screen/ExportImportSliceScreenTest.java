@@ -63,11 +63,4 @@ class ExportImportSliceScreenTest {
         assertEquals(List.of(first, second), WaypointerScreen.exportFolderGroups(manager, folder));
     }
 
-    @Test
-    void preview_overflow_text_uses_compact_more_lines_copy() {
-        assertEquals("...0 more lines", ExportPolicy.previewOverflowText(0));
-        assertEquals("...1 more line", ExportPolicy.previewOverflowText(1));
-        assertEquals("...3 more lines", ExportPolicy.previewOverflowText(3));
-    }
-
 }

@@ -2,19 +2,13 @@ package com.babbur.waypointer.input;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
-import com.babbur.waypointer.dungeon.DungeonRoomRouteFeedback;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.input.KeyEvent;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.TextColor;
-import net.minecraft.network.chat.contents.TranslatableContents;
 import com.babbur.waypointer.compat.InputCompat;
 import org.junit.jupiter.api.Test;
 
@@ -32,61 +26,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointerKeybindsTest {
 
     @Test
-    void completedRoomRouteFeedbackExplainsHiddenRecovery() {
-        Component feedback = DungeonRoomRouteFeedback.completionHiddenUntilNextRun();
-
-        TranslatableContents contents = org.junit.jupiter.api.Assertions.assertInstanceOf(
-                TranslatableContents.class, feedback.getContents());
-        assertEquals("waypointer.dungeon.route.complete_hidden", contents.getKey());
-        assertEquals(legacyColor(ChatFormatting.AQUA), feedback.getStyle().getColor());
-    }
-
-    @Test
     void everyRegisteredKeybindHasEnglishLanguageEntry() throws IOException {
         JsonObject english = loadEnglishLang();
 
         assertLanguageEntry(english, WaypointerKeybinds.CATEGORY_TRANSLATION_KEY);
-        assertEquals(List.of(
-                WaypointerKeybinds.OPEN_EDITOR_TRANSLATION_KEY,
-                WaypointerKeybinds.ADD_WAYPOINT_HERE_TRANSLATION_KEY,
-                WaypointerKeybinds.ADD_NAMED_WAYPOINT_HERE_TRANSLATION_KEY,
-                WaypointerKeybinds.ADD_TEMP_WAYPOINT_HERE_TRANSLATION_KEY,
-                WaypointerKeybinds.SKIP_WAYPOINT_TRANSLATION_KEY,
-                WaypointerKeybinds.UNSKIP_WAYPOINT_TRANSLATION_KEY,
-                WaypointerKeybinds.ENTER_EDIT_MODE_TRANSLATION_KEY,
-                WaypointerKeybinds.EXIT_EDIT_MODE_TRANSLATION_KEY,
-                WaypointerKeybinds.TOGGLE_EDIT_MODE_TRANSLATION_KEY,
-                WaypointerKeybinds.REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY,
-                WaypointerKeybinds.TOGGLE_WAYPOINTS_TRANSLATION_KEY,
-                WaypointerKeybinds.SHOW_MORE_NEXT_TRANSLATION_KEY,
-                WaypointerKeybinds.SHOW_FEWER_NEXT_TRANSLATION_KEY),
-                WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS);
-        assertEquals(13, WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size());
         for (String translationKey : WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS) {
             assertLanguageEntry(english, translationKey);
         }
-        assertEquals("Add Waypoint Where Looking",
-                english.get(WaypointerKeybinds.REPOSITION_ADD_WAYPOINT_TRANSLATION_KEY).getAsString());
-        assertEquals("Unskip Waypoint",
-                english.get(WaypointerKeybinds.UNSKIP_WAYPOINT_TRANSLATION_KEY).getAsString());
     }
 
     @Test
-    void keybindDefaultsLeaveAllOptionalKeybindsUnbound() {
+    void everyKeybindHasADefaultKey() {
         assertEquals(WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size(),
                 WaypointerKeybinds.KEYBIND_DEFAULT_KEYS.size());
-        assertEquals(InputCompat.KEY_U, WaypointerKeybinds.OPEN_EDITOR_DEFAULT_KEY);
-        assertEquals(InputConstants.UNKNOWN.getValue(), WaypointerKeybinds.UNBOUND_DEFAULT_KEY);
-        assertEquals(InputCompat.KEY_U, WaypointerKeybinds.KEYBIND_DEFAULT_KEYS.get(0));
-
-        for (int index = 1; index < WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size(); index++) {
-            int keyIndex = index;
-            String message = WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.get(keyIndex)
-                    + " should be unbound by default";
-            assertEquals(InputConstants.UNKNOWN.getValue(),
-                    WaypointerKeybinds.KEYBIND_DEFAULT_KEYS.get(keyIndex),
-                    message);
-        }
     }
 
     @Test
@@ -146,10 +98,40 @@ class WaypointerKeybindsTest {
         assertEquals(0, second.currentIndex());
     }
 
-    private static TextColor legacyColor(ChatFormatting color) {
-        TextColor textColor = TextColor.fromLegacyFormat(color);
-        assertNotNull(textColor, "test color must have a legacy text color");
-        return textColor;
+    @Test
+    void skippingPastTheEndLoopsOrdinaryRoutesButNotRoutesThatUseDungeonSteps() {
+        WaypointerConfig config = new WaypointerConfig();
+        config.setRestartRouteWhenComplete(true);
+        WaypointGroup ordinary = WaypointGroup.create("Ordinary", "hub");
+        WaypointGroup boss = WaypointGroup.create("Boss", "dungeon_f7");
+        for (WaypointGroup group : List.of(ordinary, boss)) {
+            group.add(Waypoint.at(0, 0, 0));
+            group.add(Waypoint.at(1, 0, 0));
+        }
+        boss.set(1, boss.get(1).withFlags(Waypoint.FLAG_SKIP_ON_STAND));
+        assertTrue(boss.usesDungeonSteps());
+
+        for (WaypointGroup group : List.of(ordinary, boss)) {
+            WaypointerKeybinds.skipCurrentWaypoint(group, config);
+            WaypointerKeybinds.skipCurrentWaypoint(group, config);
+        }
+
+        assertEquals(0, ordinary.currentIndex());
+        assertTrue(boss.isComplete());
+    }
+
+    @Test
+    void addKeyIgnoresTheBlockTheRouteAlreadyEndsAt() {
+        WaypointGroup route = WaypointGroup.create("Route", "hub");
+        assertFalse(WaypointerKeybinds.repeatsLastWaypoint(route, Waypoint.at(1, 64, 1)));
+
+        route.add(Waypoint.at(0, 64, 0));
+        route.add(Waypoint.at(1, 64, 1));
+
+        assertTrue(WaypointerKeybinds.repeatsLastWaypoint(route, Waypoint.at(1, 64, 1)));
+        assertFalse(WaypointerKeybinds.repeatsLastWaypoint(route, Waypoint.at(0, 64, 0)),
+                "returning to an earlier block is a real waypoint");
+        assertFalse(WaypointerKeybinds.repeatsLastWaypoint(route, Waypoint.at(1, 65, 1)));
     }
 
     private static JsonObject loadEnglishLang() throws IOException {

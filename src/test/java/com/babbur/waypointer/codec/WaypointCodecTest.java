@@ -996,6 +996,15 @@ class WaypointCodecTest {
     }
 
     @Test
+    void string_pool_refuses_to_index_a_string_it_never_stored() {
+        WaypointCodec.StringPool pool = new WaypointCodec.StringPool();
+        int stored = pool.intern("route");
+
+        assertEquals(stored, pool.index("route"));
+        assertThrows(IllegalStateException.class, () -> pool.index("other"));
+    }
+
+    @Test
     void label_sanitization_strips_section_signs_and_caps_visible_chars() {
 
         String hostile = "\u00A7c" + "Pwned " + "\u00A74".repeat(5);
@@ -1241,6 +1250,23 @@ class WaypointCodecTest {
         assertGroupsEqual(g, decoded);
         assertEquals(5, debug.version());
         assertEquals("ASCII base-91 stream + extended coord modes", debug.textEncoding());
+    }
+
+    @Test
+    void legacy_v8_payload_with_a_changed_body_is_not_read_as_an_older_version() throws Exception {
+        WaypointGroup g = sampleGroup("legacy-v8", "dungeon_f7");
+        String legacyV8 = WaypointCodec.encodeLegacyForTest(List.of(g), FULL_FIDELITY,
+                WaypointCodec.PackingMode.FORCE_VECTOR, WaypointCodec.LEGACY_V8_WIRE_VERSION);
+
+        assertGroupsEqual(g, WaypointCodec.decode(legacyV8).get(0));
+        assertEquals(WaypointCodec.LEGACY_V8_WIRE_VERSION, WaypointCodec.debugDecode(legacyV8).version());
+
+        byte[] framed = inflateForTest(currentCompressedBody(legacyV8));
+        framed[1] ^= 1;
+        String damaged = encodeCompressedForTest(deflateForTest(framed));
+
+        assertThrows(IllegalArgumentException.class, () -> WaypointCodec.decodeFull(damaged));
+        assertThrows(IllegalArgumentException.class, () -> WaypointCodec.debugDecode(damaged));
     }
 
     @Test

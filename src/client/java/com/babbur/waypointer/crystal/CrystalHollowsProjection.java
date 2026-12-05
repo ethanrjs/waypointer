@@ -17,10 +17,16 @@ public final class CrystalHollowsProjection {
 
     private static final int WAYPOINT_FLAGS =
             Waypoint.FLAG_THROUGH_WALL | Waypoint.FLAG_LOCKED_COLOR;
+    private static final double INSTANCE_DISTANCE_SQUARED = 60.0 * 60.0;
+
+    private record InstanceVisibility(
+            CrystalHollowsStructure structure, CrystalHollowsPosition position, boolean enabled) {}
 
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final Map<String, Boolean> enabledByGroupId = new HashMap<>();
+    // Group ids of a multi-instance structure are ordinals and shift when an instance goes away.
+    private final List<InstanceVisibility> enabledByInstance = new ArrayList<>();
     private final List<StructureSighting> arrivals = new ArrayList<>();
     private CrystalHollowsLobbyState arrivalLobby;
 
@@ -47,6 +53,7 @@ public final class CrystalHollowsProjection {
         if (config.crystalHollowsHideStructuresFolder()) {
             clear();
             enabledByGroupId.clear();
+            enabledByInstance.clear();
             return;
         }
         rememberVisibility();
@@ -81,6 +88,7 @@ public final class CrystalHollowsProjection {
         clear();
         arrivalSession(null);
         enabledByGroupId.clear();
+        enabledByInstance.clear();
         if (config.crystalHollowsHideStructuresFolder()) {
             config.setCrystalHollowsHideStructuresFolder(false);
         }
@@ -127,7 +135,7 @@ public final class CrystalHollowsProjection {
         group.setStyleOverride(config.crystalHollowsStyle(plan.structureId()));
         group.setRouteKind(WaypointGroup.RouteKind.REGULAR);
         group.setLoadMode(WaypointGroup.LoadMode.STATIC);
-        group.setEnabled(enabledByGroupId.getOrDefault(group.id(), true));
+        group.setEnabled(rememberedEnabled(plan));
         List<Waypoint> waypoints = new ArrayList<>(plan.waypoints().size());
         for (int index = 0; index < plan.waypoints().size(); index++) {
             CrystalHollowsStructureFolder.PlannedWaypoint planned = plan.waypoints().get(index);
@@ -226,10 +234,48 @@ public final class CrystalHollowsProjection {
     }
 
     private void rememberVisibility() {
+        List<InstanceVisibility> instances = new ArrayList<>();
         for (String groupId : generatedGroupIds()) {
             WaypointGroup group = manager.get(groupId);
-            if (group != null) enabledByGroupId.put(groupId, group.enabled());
+            if (group == null) continue;
+            CrystalHollowsStructure structure = structureById(structureIdForGroup(group));
+            if (structure != null && structure.multiInstance() && group.size() > 0) {
+                Waypoint waypoint = group.get(0);
+                instances.add(new InstanceVisibility(structure, new CrystalHollowsPosition(
+                        waypoint.x(), waypoint.y(), waypoint.z()), group.enabled()));
+            } else {
+                enabledByGroupId.put(groupId, group.enabled());
+            }
         }
+        for (InstanceVisibility instance : instances) {
+            enabledByInstance.removeIf(remembered -> sameInstance(remembered, instance.structure(),
+                    instance.position()));
+        }
+        enabledByInstance.addAll(instances);
+    }
+
+    private boolean rememberedEnabled(CrystalHollowsStructureFolder.PlannedGroup plan) {
+        CrystalHollowsStructure structure = structureById(plan.structureId());
+        if (structure == null || !structure.multiInstance() || plan.waypoints().isEmpty()) {
+            return enabledByGroupId.getOrDefault(plan.id(), true);
+        }
+        CrystalHollowsPosition position = plan.waypoints().getFirst().position();
+        InstanceVisibility nearest = null;
+        for (InstanceVisibility remembered : enabledByInstance) {
+            if (!sameInstance(remembered, structure, position)) continue;
+            if (nearest == null || remembered.position().distanceSquared(position)
+                    < nearest.position().distanceSquared(position)) {
+                nearest = remembered;
+            }
+        }
+        return nearest == null || nearest.enabled();
+    }
+
+    private static boolean sameInstance(InstanceVisibility remembered,
+                                        CrystalHollowsStructure structure,
+                                        CrystalHollowsPosition position) {
+        return remembered.structure() == structure
+                && remembered.position().distanceSquared(position) <= INSTANCE_DISTANCE_SQUARED;
     }
 
     private List<String> generatedGroupIds() {

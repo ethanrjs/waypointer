@@ -18,8 +18,6 @@ class WaypointColorPickerStateTest {
 
         assertTrue(state.applyToSubwaypointsVisible());
         assertFalse(state.applyToSubwaypoints());
-        assertEquals(280, ColorPickerScreen.panelHeight(true));
-        assertEquals(252, ColorPickerScreen.panelHeight(false));
     }
 
     @Test

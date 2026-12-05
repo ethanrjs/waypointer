@@ -635,6 +635,49 @@ class ActiveGroupManagerTest {
         assertEquals(folder, manager.folderForGroup(replacement.id()));
     }
 
+    @Test
+    void rejectedReplaceAllLeavesTheManagerAsItWas() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup kept = new WaypointGroup("kept", "Kept", "hub");
+        manager.add(kept);
+        RouteFolder folder = new RouteFolder("folder", "Folder", "hub", false);
+        manager.addFolder(folder, List.of(kept.id()));
+        AtomicInteger changes = new AtomicInteger();
+        manager.addDataListener(changes::incrementAndGet);
+        WaypointGroup incoming = new WaypointGroup("incoming", "Incoming", "hub");
+        RouteFolder incomingFolder = new RouteFolder("incoming-folder", "Incoming", "hub", false);
+
+        assertThrows(IllegalArgumentException.class, () -> manager.replaceAll(
+                List.of(incoming), List.of(incomingFolder), Map.of(incoming.id(), "missing-folder")));
+        assertThrows(IllegalArgumentException.class, () -> manager.replaceAll(
+                List.of(incoming), List.of(incomingFolder, incomingFolder), Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> manager.replaceAll(
+                List.of(incoming), List.of(incomingFolder), Map.of("not-incoming", incomingFolder.id())));
+
+        assertEquals(List.of(kept), manager.allGroupsList());
+        assertEquals(List.of(folder), manager.folders());
+        assertEquals(folder, manager.folderForGroup(kept.id()));
+        assertEquals(0, changes.get());
+
+        manager.replaceAll(List.of(incoming), List.of(incomingFolder),
+                Map.of(incoming.id(), incomingFolder.id()));
+        assertEquals(List.of(incoming), manager.allGroupsList());
+        assertEquals(incomingFolder, manager.folderForGroup(incoming.id()));
+        assertEquals(1, changes.get());
+    }
+
+    @Test
+    void theSameZoneUnderAnotherNameIsNotAZoneChange() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        AtomicInteger changes = new AtomicInteger();
+        manager.addZoneListener(zone -> changes.incrementAndGet());
+
+        manager.onZoneChanged(new Zone("mineshaft_unknown", "Glacite Mineshafts"));
+        manager.onZoneChanged(new Zone("mineshaft_unknown", "Unknown Mineshaft"));
+
+        assertEquals(1, changes.get());
+    }
+
     private static WaypointGroup dungeonGroup(String id, String roomId) {
         WaypointGroup group = new WaypointGroup(id, id, roomId);
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);

@@ -40,6 +40,17 @@ class RoutePublishScreenTest {
     }
 
     @Test
+    void anInsertThatOverflowsTheDescriptionIsRefusedInsteadOfCuttingItsEnd() {
+        String full = "a".repeat(499) + "z";
+        assertEquals(full, RoutePublishScreen.descriptionAfterEdit(
+                full, "a".repeat(10) + "X" + full.substring(10)));
+        assertEquals(full, RoutePublishScreen.descriptionAfterEdit(full, full + "X"));
+        assertEquals("b".repeat(500), RoutePublishScreen.descriptionAfterEdit("", "b".repeat(600)));
+        assertEquals("abXc", RoutePublishScreen.descriptionAfterEdit("abc", "abXc"));
+        assertEquals(full.substring(1), RoutePublishScreen.descriptionAfterEdit(full, full.substring(1)));
+    }
+
+    @Test
     void backCannotDestroyAnInFlightPublishSession() {
         assertFalse(RoutePublishScreen.canNavigateBack(
                 CatalogPublishSession.Phase.LOADING_IDENTITY));

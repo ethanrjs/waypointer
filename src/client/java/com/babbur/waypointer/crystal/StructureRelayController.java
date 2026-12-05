@@ -16,6 +16,9 @@ public final class StructureRelayController {
     private static final String ENDPOINT = "wss://waypointer-structures.ethanmrettinger.workers.dev/v1/structures";
     private static final long SYNC_INTERVAL_MILLIS = 5 * 60_000L;
     private static final long STABLE_SESSION_MILLIS = 15_000;
+    private static String checkedAddress;
+    private static String checkedServerId;
+    private static boolean checkedHypixelLobby;
     private final CrystalHollowsTracker tracker;
     private final WaypointerConfig config;
     private final StructureRelayConnection connection = new StructureRelayConnection();
@@ -81,11 +84,21 @@ public final class StructureRelayController {
         if (!config.crystalHollowsEnabled() || !config.crystalHollowsRemoteSharing()
                 || !tracker.active() || tracker.lobby() == null || client.level == null
                 || client.getCurrentServer() == null || tracker.serverId() == null) return false;
-        String host = client.getCurrentServer().ip.toLowerCase(Locale.ROOT).split(":", 2)[0];
-        return (host.equals("hypixel.net") || host.endsWith(".hypixel.net"))
-                && StructureRelayProtocol.validServer(tracker.serverId().toLowerCase(Locale.ROOT))
+        return hypixelLobby(client.getCurrentServer().ip, tracker.serverId())
                 && client.level.getGameTime() >= 0
                 && client.level.getGameTime() <= StructureRelayProtocol.MAX_AGE;
+    }
+
+    /** Asked every client tick; the answer only changes with the server address or the lobby id. */
+    static boolean hypixelLobby(String address, String serverId) {
+        if (!address.equals(checkedAddress) || !serverId.equals(checkedServerId)) {
+            String host = address.toLowerCase(Locale.ROOT).split(":", 2)[0];
+            checkedHypixelLobby = (host.equals("hypixel.net") || host.endsWith(".hypixel.net"))
+                    && StructureRelayProtocol.validServer(serverId.toLowerCase(Locale.ROOT));
+            checkedAddress = address;
+            checkedServerId = serverId;
+        }
+        return checkedHypixelLobby;
     }
 
     private void tick(Minecraft client) {

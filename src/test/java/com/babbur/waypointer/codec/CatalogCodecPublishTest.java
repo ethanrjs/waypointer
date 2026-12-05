@@ -12,6 +12,7 @@ import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Publishing must fall back to v11 rather than fail when the v9 self-check refuses its payload. */
@@ -45,6 +46,19 @@ class CatalogCodecPublishTest {
             }
         }
         assertTrue(v9 > 0);
+    }
+
+    @Test
+    void routesTheV9EncoderRefusesArePublishedAsV11() {
+        WaypointGroup formatted = route(new Random(7), 6);
+        formatted.setName("§cRuby");
+        List<WaypointGroup> groups = List.of(formatted);
+        assertThrows(IllegalArgumentException.class, () -> WaypointCodec.encodeCatalog(groups));
+
+        String payload = CatalogCodec.encode(groups);
+
+        assertTrue(CatalogCodec.isV11(payload));
+        assertEquals(formatted.size(), CatalogCodec.decodeV11(payload).groups().getFirst().size());
     }
 
     private static WaypointGroup route(Random random, int size) {

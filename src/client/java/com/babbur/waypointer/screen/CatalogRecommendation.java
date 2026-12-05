@@ -22,7 +22,7 @@ final class CatalogRecommendation {
     static List<String> here(Zone current, String structureZoneId) {
         List<String> zones = new ArrayList<>();
         if (structureZoneId != null) zones.add(structureZoneId);
-        if (current != null && current != Zone.UNKNOWN) {
+        if (current != null && !Zone.UNKNOWN.equals(current)) {
             String id = Zone.canonicalId(current.id());
             if (!zones.contains(id)) zones.add(id);
             String parent = parent(id);

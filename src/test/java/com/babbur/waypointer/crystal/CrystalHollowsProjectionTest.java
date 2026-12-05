@@ -236,6 +236,37 @@ class CrystalHollowsProjectionTest {
         assertTrue(manager.get("crystal_hollows:structure:odawa").enabled());
     }
 
+    @Test
+    void hiddenStateStaysWithItsGrottoWhenAnEarlierOneIsRemoved() {
+        String first = CrystalHollowsStructureFolder.GROUP_PREFIX + "fairy_grotto";
+        String second = first + ":2";
+        for (boolean hideFirst : new boolean[] {true, false}) {
+            ActiveGroupManager manager = new ActiveGroupManager();
+            CrystalHollowsProjection projection =
+                    new CrystalHollowsProjection(manager, structureWaypointsOn());
+            CrystalHollowsLobbyState lobby = new CrystalHollowsLobbyState("test", 0L, 0);
+            lobby.merge(new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
+                    300, 100, 300, SightingConfidence.ENTITY, "test", 1L));
+            lobby.merge(new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
+                    600, 100, 600, SightingConfidence.ENTITY, "test", 2L));
+            projection.rebuild(lobby);
+            manager.get(hideFirst ? first : second).setEnabled(false);
+
+            assertTrue(lobby.removeSighting(CrystalHollowsSightingSelector.parse("fairy_grotto")));
+            projection.rebuild(lobby);
+
+            assertNull(manager.get(second));
+            assertEquals(600, manager.get(first).get(0).x());
+            assertEquals(hideFirst, manager.get(first).enabled(), "hid the first: " + hideFirst);
+
+            lobby.merge(new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
+                    303, 100, 300, SightingConfidence.ENTITY, "test", 3L));
+            projection.rebuild(lobby);
+            assertEquals(303, manager.get(second).get(0).x());
+            assertEquals(!hideFirst, manager.get(second).enabled(), "hid the first: " + hideFirst);
+        }
+    }
+
     private static WaypointerConfig structureWaypointsOn() {
         WaypointerConfig config = new WaypointerConfig();
         config.setCrystalHollowsStructureWaypoints(true);

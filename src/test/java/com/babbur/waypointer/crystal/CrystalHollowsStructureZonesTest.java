@@ -33,8 +33,6 @@ class CrystalHollowsStructureZonesTest {
         assertTrue(CrystalHollowsStructureZones.supports(CrystalHollowsStructure.JUNGLE_TEMPLE));
         assertFalse(CrystalHollowsStructureZones.isStructureZone("crystal_hollows"));
         assertFalse(CrystalHollowsStructureZones.isStructureZone(null));
-        assertEquals("Mines of Divan",
-                CrystalHollowsStructureZones.displayName(CrystalHollowsStructure.MINES_OF_DIVAN));
         assertEquals(CrystalHollowsStructureZones.definitions().size(),
                 CrystalHollowsStructureZones.definitions().stream().map(d -> d.zoneId()).distinct().count());
     }

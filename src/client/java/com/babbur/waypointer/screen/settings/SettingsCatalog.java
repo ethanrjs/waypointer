@@ -48,8 +48,6 @@ public final class SettingsCatalog {
 
     public static final String ACTION_CONFIG_CODE = "action.configCode";
     public static final String ACTION_PRESETS = "action.presets";
-    public static final String ACTION_DISABLE_ALL = "action.disableAll";
-    public static final String ACTION_RESET_DEFAULTS = "action.resetDefaults";
     public static final String ACTION_MINIMAP_EDITOR = "action.minimapEditor";
     public static final String ACTION_WAYPOINT_PAINT = "waypointPaint";
     public static final String ACTION_FEEDBACK = "action.feedback";
@@ -206,7 +204,14 @@ public final class SettingsCatalog {
                         Setting.bool("focusTempWaypoints", MAIN, "Focus mode for temporary waypoints",
                                 null,
                                 (c, d) -> c.focusTempWaypoints(),
-                                (c, d, v) -> c.setFocusTempWaypoints((Boolean) v))));
+                                (c, d, v) -> c.setFocusTempWaypoints((Boolean) v))),
+                Group.plain("glacite_mineshafts", "Glacite Mineshafts",
+                        Setting.bool("mineshaftCorpseWaypoints", MAIN, "Frozen corpse waypoints",
+                                "Marks every spot a Lapis, Tungsten or Umber corpse can be. Spots fade out once you've checked them, and turn blue when a corpse is there.",
+                                (c, d) -> c.mineshaftCorpseWaypoints(),
+                                (c, d, v) -> c.setMineshaftCorpseWaypoints((Boolean) v))
+                                .localOnly()
+                                .aliases("corpse", "mineshaft", "glacite", "lapis", "umber", "tungsten")));
     }
 
     private static Category appearance() {
@@ -599,7 +604,7 @@ public final class SettingsCatalog {
                                 (c, d, v) -> c.setRestartRouteWhenComplete((Boolean) v))
                                 .aliases("loop"),
                         Setting.bool("allowBackwardProgress", MAIN, "Allow stepping back",
-                                null,
+                                "Turns off waypoint skipping. /wp skip still works.",
                                 (c, d) -> c.allowBackwardProgress(),
                                 (c, d, v) -> c.setAllowBackwardProgress((Boolean) v))
                                 .impact(Setting.Impact.LOW),
@@ -627,7 +632,7 @@ public final class SettingsCatalog {
                                 .aliases("checklist")),
                 Group.parented((c, d) -> c.skipAheadMechanicEnabled(),
                         Setting.bool("skipAheadMechanicEnabled", MAIN, "Enable waypoint skipping",
-                                null,
+                                "Turns off stepping back. /wp unskip still works.",
                                 (c, d) -> c.skipAheadMechanicEnabled(),
                                 (c, d, v) -> c.setSkipAheadMechanicEnabled((Boolean) v)),
                         Setting.bool("skipAheadOnlyVisibleWaypoints", MAIN, "Only skip to visible waypoints",
@@ -787,7 +792,8 @@ public final class SettingsCatalog {
                                         null,
                                         (c, d) -> (double) c.crystalHollowsMinimapSize(),
                                         (c, d, v) -> c.setCrystalHollowsMinimapSize(((Number) v).intValue()))
-                                        .range(96, 224),
+                                        .range(96, 224)
+                                        .wholeNumber(),
                                 Setting.enumCycle("crystalHollowsMinimapCorner", MAIN, "Crystal Hollows minimap corner",
                                         null,
                                         List.of(new Setting.EnumOption("top_left", "Top left", 0),
@@ -952,9 +958,14 @@ public final class SettingsCatalog {
                                         "waypointer.screen.settings.preset.nothing", "Disable All"))
                                 .aliases("profile", "minimal", "default")),
                 new Group(null, null, null, null, List.of(
+                        // Shared by config codes but not shown, so imports still count it.
+                        Setting.hidden("crystalHollowsCompassRays",
+                                (c, d) -> c.crystalHollowsCompassRays(),
+                                (c, d, v) -> c.setCrystalHollowsCompassRays((Boolean) v)),
                         Setting.hidden("dungeonWaypointsFeatureEnabled",
                                 (c, d) -> c.dungeonWaypointsFeatureEnabled(),
                                 (c, d, v) -> c.setDungeonWaypointsFeatureEnabled((Boolean) v)),
+                        // Personal: it names other players, so config codes never carry it.
                         Setting.hidden("chatCoordSenderBlacklist",
                                 (c, d) -> c.chatCoordSenderBlacklist(),
                                 (c, d, v) -> {

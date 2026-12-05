@@ -85,7 +85,8 @@ final class OdinWaypointImporter {
             if (waypoint == null) continue;
             String area = point.get("area").getAsString().strip();
             WaypointGroup group = byArea.computeIfAbsent(area, key -> {
-                WaypointGroup created = WaypointGroup.create(routeName(key), zone(key));
+                WaypointGroup created = WaypointGroup.create(
+                        WaypointCodec.Options.sanitizeLabel(routeName(key)), zone(key));
                 created.setLoadMode(WaypointGroup.LoadMode.STATIC);
                 created.setGradientMode(WaypointGroup.GradientMode.MANUAL);
                 return created;
@@ -146,7 +147,7 @@ final class OdinWaypointImporter {
         String digits = hex.startsWith("#") ? hex.substring(1) : hex;
         if (digits.length() != 8 && digits.length() != 6) return Waypoint.DEFAULT_COLOR;
         try {
-            return Integer.parseInt(digits.substring(0, 6), 16);
+            return Integer.parseInt(digits.substring(0, 6), 16) & 0xFFFFFF;
         } catch (NumberFormatException invalid) {
             return Waypoint.DEFAULT_COLOR;
         }
@@ -191,6 +192,7 @@ final class OdinWaypointImporter {
         int floor = floor(area);
         if (floor > 0) {
             String phase = area.substring(area.indexOf('_') + 1).toLowerCase(Locale.ROOT);
+            if (phase.isEmpty()) return "F" + floor;
             return "F" + floor + " " + Character.toUpperCase(phase.charAt(0)) + phase.substring(1);
         }
         return area.isEmpty() ? "Odin waypoints" : area;

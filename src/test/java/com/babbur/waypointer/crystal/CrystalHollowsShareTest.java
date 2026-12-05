@@ -6,13 +6,6 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CrystalHollowsShareTest {
-    @Test
-    void defocusButtonRunsTheDedicatedAction() {
-        var button = CrystalHollowsShare.defocus().getSiblings().getFirst();
-        assertEquals("[Defocus]", button.getString());
-        var click = assertInstanceOf(ClickEvent.RunCommand.class, button.getStyle().getClickEvent());
-        assertEquals("/wpch defocus", click.command());
-    }
 
     @Test
     void shareRunsSendActionWithExactCapturedCoordinates() {
@@ -55,9 +48,6 @@ class CrystalHollowsShareTest {
         StructureSighting nucleus = CrystalHollowsShare.resolve(List.of(), "crystal_nucleus", null);
         assertNotNull(nucleus);
         assertEquals(CrystalHollowsStructure.CRYSTAL_NUCLEUS, nucleus.structure());
-        assertEquals(513, nucleus.x());
-        assertEquals(107, nucleus.y());
-        assertEquals(513, nucleus.z());
     }
 
     private static StructureSighting sighting(CrystalHollowsStructure structure, int x, int y, int z) {

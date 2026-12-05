@@ -209,7 +209,7 @@ public final class RouteIconPickerScreen extends Screen {
         g.text(font, GuiTokens.ellipsize(font, name.getString(), panelX + panelW - PAD_OUTER - textX),
                 textX, top + 19, TEXT_DIM, false);
 
-        hovered = null;
+        hovered = entryAt(mouseX, mouseY);
         g.fill(gridX, gridY, gridX + gridW, gridY + gridH, 0x28000000);
         g.enableScissor(gridX, gridY, gridX + gridW, gridY + gridH);
         int suggested = suggestedRows();
@@ -224,8 +224,7 @@ public final class RouteIconPickerScreen extends Screen {
             if (y + CELL < gridY) continue;
             int x = gridX + 3 + (cell % cols) * CELL;
             Entry entry = shown.get(i);
-            boolean over = mouseX >= x && mouseX < x + CELL && mouseY >= y && mouseY < y + CELL
-                    && mouseY >= gridY && mouseY < gridY + gridH;
+            boolean over = entry == hovered;
             boolean chosen = entry.id().equals(selectedId);
             if (chosen) {
                 g.fill(x, y, x + CELL, y + CELL, 0x404FB3C4);
@@ -233,7 +232,6 @@ public final class RouteIconPickerScreen extends Screen {
             } else if (over) {
                 g.fill(x, y, x + CELL, y + CELL, HOVER);
             }
-            if (over) hovered = entry;
             RouteIcons.draw(g, chosen && glint ? entry.id() + "*" : entry.id(), x + 2, y + 2, 16);
         }
         g.disableScissor();
@@ -275,13 +273,28 @@ public final class RouteIconPickerScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && hovered != null) {
-            boolean same = hovered.id().equals(selectedId);
-            selectedId = hovered.id();
+        Entry clicked = event.button() == InputConstants.MOUSE_BUTTON_LEFT
+                ? entryAt(event.x(), event.y()) : null;
+        if (clicked != null) {
+            boolean same = clicked.id().equals(selectedId);
+            selectedId = clicked.id();
             if (doubleClick && same) save();
             return true;
         }
         return super.mouseClicked(event, doubleClick);
+    }
+
+    private Entry entryAt(double mouseX, double mouseY) {
+        if (mouseY < gridY || mouseY >= gridY + gridH) return null;
+        for (int i = 0; i < shown.size(); i++) {
+            int cell = cell(i);
+            int y = rowY(cell / cols) + 3;
+            if (y > gridY + gridH) break;
+            if (y + CELL < gridY) continue;
+            int x = gridX + 3 + (cell % cols) * CELL;
+            if (mouseX >= x && mouseX < x + CELL && mouseY >= y && mouseY < y + CELL) return shown.get(i);
+        }
+        return null;
     }
 
     @Override

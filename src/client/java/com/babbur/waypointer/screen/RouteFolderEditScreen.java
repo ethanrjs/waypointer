@@ -13,6 +13,7 @@ import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 
@@ -87,7 +88,7 @@ final class RouteFolderEditScreen extends Screen {
                 Component.translatable("waypointer.screen.route_folder.color.default"),
                 button -> {
                     colorBox.setValue(formatColor(RouteFolder.DEFAULT_COLOR));
-                    colorBox.setFocused(true);
+                    setFocused(colorBox);
                 }, null));
 
         saveButton = null;
@@ -237,7 +238,7 @@ final class RouteFolderEditScreen extends Screen {
         if (hex.startsWith("#")) hex = hex.substring(1);
         if (hex.length() != 6) return null;
         try {
-            return Integer.parseInt(hex, 16);
+            return HexFormat.fromHexDigits(hex);
         } catch (NumberFormatException ignored) {
             return null;
         }

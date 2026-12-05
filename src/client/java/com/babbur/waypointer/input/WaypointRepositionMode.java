@@ -418,7 +418,7 @@ public final class WaypointRepositionMode {
     private static boolean isDungeonRoomGroup(WaypointGroup group) {
         return group != null
                 && !group.temp()
-                && group.routeKind() == WaypointGroup.RouteKind.DUNGEON;
+                && group.usesDungeonSteps();
     }
 
     private static boolean isShiftDown() {

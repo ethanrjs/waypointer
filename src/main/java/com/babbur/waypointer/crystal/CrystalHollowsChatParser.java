@@ -9,6 +9,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -52,7 +53,12 @@ public final class CrystalHollowsChatParser {
     private static final String JADE_KEEPER = "You found all of the items! Behold... the Jade Crystal!";
     private static final String SHATTERED = "Your Wishing Compass shattered into pieces!";
     private static final String NO_TARGET = "The Wishing Compass can't seem to locate anything!";
+    // Everyday words. A command argument may name a structure with one, a chat sentence may not.
+    private static final Set<String> COMMAND_ONLY_ALIASES = Set.of(
+            "mod", "boss", "city", "king", "queen", "den", "temple", "village", "guardian");
     private static final List<Alias> ALIASES = buildAliases();
+    private static final List<Alias> CHAT_ALIASES = ALIASES.stream()
+            .filter(alias -> !COMMAND_ONLY_ALIASES.contains(alias.text())).toList();
 
     private CrystalHollowsChatParser() {}
 
@@ -130,7 +136,7 @@ public final class CrystalHollowsChatParser {
         named = parseNamedCoordinates(stripped, AT_COORDS, "dsm_plain");
         if (!named.isEmpty()) return named;
 
-        CrystalHollowsStructure structure = structureFromText(stripped);
+        CrystalHollowsStructure structure = structureFromChat(stripped);
         if (structure == null) return List.of();
         List<SharedCoordinate> results = new ArrayList<>();
         for (CoordScanner.Match match : CoordScanner.scanWithPositions(stripped)) {
@@ -169,9 +175,28 @@ public final class CrystalHollowsChatParser {
     }
 
     public static CrystalHollowsStructure structureFromText(String text) {
+        return structureFromText(text, ALIASES);
+    }
+
+    private static CrystalHollowsStructure structureFromChat(String text) {
+        return structureFromText(text, CHAT_ALIASES);
+    }
+
+    /** The name written before shared coordinates: an everyday word counts when it is the whole label. */
+    private static CrystalHollowsStructure structureFromLabel(String label) {
+        CrystalHollowsStructure structure = structureFromChat(label);
+        if (structure != null) return structure;
+        String normalized = CrystalHollowsSidebar.normalizeName(label).replace('’', '\'').strip();
+        for (Alias alias : ALIASES) {
+            if (alias.text().equals(normalized)) return alias.structure();
+        }
+        return null;
+    }
+
+    private static CrystalHollowsStructure structureFromText(String text, List<Alias> aliases) {
         String normalized = CrystalHollowsSidebar.normalizeName(text)
                 .replace('’', '\'');
-        for (Alias alias : ALIASES) {
+        for (Alias alias : aliases) {
             if (containsWholePhrase(normalized, alias.text())) return alias.structure();
         }
         return null;
@@ -186,7 +211,7 @@ public final class CrystalHollowsChatParser {
             int y = Integer.parseInt(matcher.group(3));
             int z = Integer.parseInt(matcher.group(4));
             if (!insideShareBounds(x, y, z)) continue;
-            CrystalHollowsStructure structure = structureFromText(matcher.group(1));
+            CrystalHollowsStructure structure = structureFromLabel(matcher.group(1));
             results.add(new SharedCoordinate(structure, x, y, z, "dsm_sbe"));
         }
         return List.copyOf(results);
@@ -200,8 +225,8 @@ public final class CrystalHollowsChatParser {
             int y = Integer.parseInt(matcher.group(3));
             int z = Integer.parseInt(matcher.group(4));
             if (!insideShareBounds(x, y, z)) continue;
-            CrystalHollowsStructure structure = structureFromText(matcher.group(1));
-            if (structure == null) structure = structureFromText(text);
+            CrystalHollowsStructure structure = structureFromLabel(matcher.group(1));
+            if (structure == null) structure = structureFromChat(text);
             results.add(new SharedCoordinate(structure, x, y, z, tag));
         }
         return List.copyOf(results);

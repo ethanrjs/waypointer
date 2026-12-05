@@ -46,6 +46,23 @@ class UniversalShareCodecTest {
     }
 
     @Test
+    void aSharedRouteDecodesToWhatADirectImportGives() {
+        WaypointGroup group = WaypointGroup.create("Route", "hub");
+        group.add(Waypoint.at(12, 64, -8));
+        String code = UniversalShareCodec.encodeWaypoints(List.of(group),
+                WaypointCodec.Options.FULL_FIDELITY.toBuilder().label("Shared").build());
+
+        WaypointImporter.ImportResult shared = assertInstanceOf(
+                UniversalShareCodec.Waypoints.class, UniversalShareCodec.decode(code)).result();
+        WaypointImporter.ImportResult direct = WaypointImporter.importAny(code);
+
+        assertEquals(direct.source(), shared.source());
+        assertEquals(direct.label(), shared.label());
+        assertEquals(direct.groups().getFirst().name(), shared.groups().getFirst().name());
+        assertEquals(direct.groups().getFirst().waypoints(), shared.groups().getFirst().waypoints());
+    }
+
+    @Test
     void dispatchesRouteLibraryWaypointWrappers() {
         WaypointGroup group = WaypointGroup.create("Route", "hub");
         group.add(Waypoint.at(12, 64, -8));

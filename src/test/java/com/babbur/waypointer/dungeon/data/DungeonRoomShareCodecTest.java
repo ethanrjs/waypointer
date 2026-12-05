@@ -16,7 +16,9 @@ import java.util.List;
 import java.util.zip.DeflaterOutputStream;
 import java.util.zip.GZIPOutputStream;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -207,6 +209,14 @@ class DungeonRoomShareCodecTest {
         WaypointGroup decoded = DungeonRoomShareCodec.decode(payload).routes().getFirst();
 
         assertEquals("Route", decoded.name());
+    }
+
+    @Test
+    void rejectsRoutesWrittenWithAnotherSchema() throws Exception {
+        String payload = DungeonRoomShareCodec.MAGIC + gzipBase64(
+                currentJson("").replace("\"schema\":2", "\"schema\":3"));
+
+        assertThrows(IllegalArgumentException.class, () -> DungeonRoomShareCodec.decode(payload));
     }
 
     private static WaypointGroup route(String room, String name) {

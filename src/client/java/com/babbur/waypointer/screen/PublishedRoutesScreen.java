@@ -70,11 +70,13 @@ public final class PublishedRoutesScreen extends Screen {
     private final PublishedRoutesModel model = new PublishedRoutesModel();
     private final Map<String, CatalogRouteSummary> summaries = new HashMap<>();
     private final Map<String, CatalogRoutePreview> previews = new HashMap<>();
+    private final Set<String> previewFailures = new HashSet<>();
     private final Set<String> requested = new HashSet<>();
     private final Map<String, LinkState> links = new HashMap<>();
     private PublisherIdentity identity;
     private MinecraftAccountLinker linker;
     private boolean syncing;
+    private boolean syncedWhileHidden;
     private boolean loading = true;
     private boolean recordsPending = true;
     private boolean loadFailed;
@@ -136,8 +138,11 @@ public final class PublishedRoutesScreen extends Screen {
         searchBox.setResponder(query -> {
             model.setQuery(query);
             scroll = 0;
+            int caret = searchBox.getCursorPosition();
             rebuildWidgets();
             setFocused(searchBox);
+            searchBox.setCursorPosition(caret);
+            searchBox.setHighlightPos(caret);
         });
         addRenderableWidget(searchBox);
 
@@ -172,6 +177,10 @@ public final class PublishedRoutesScreen extends Screen {
         if (listH > 0) addRows();
         refreshButtons();
         if (loading) loadRecords();
+        if (syncedWhileHidden) {
+            syncedWhileHidden = false;
+            reloadModel();
+        }
     }
 
     /**
@@ -319,7 +328,11 @@ public final class PublishedRoutesScreen extends Screen {
         }
         sync.whenComplete((changed, failure) -> runOnClient(() -> {
             syncing = false;
-            if (!screenActive) return;
+            if (!screenActive) {
+                // A child screen is on top; the list is re-read when this one is shown again.
+                if (failure == null && changed != null && changed > 0) syncedWhileHidden = true;
+                return;
+            }
             if (failure != null) {
                 if (status.getString().isBlank()) {
                     status = Component.translatable("waypointer.screen.published_routes.status.sync_failed");
@@ -351,12 +364,17 @@ public final class PublishedRoutesScreen extends Screen {
     private void fetch(CatalogPublication publication) {
         String id = publication.routeId();
         if (!requested.add(id)) return;
+        previewFailures.remove(id);
         CompletableFuture<CatalogRouteDetails> details = catalogClient.getRoute(id);
         details.whenComplete((loaded, failure) -> runOnClient(() -> {
             if (failure == null && loaded != null) summaries.put(id, loaded.summary());
         }));
         catalogClient.getRoutePreview(id).whenComplete((data, failure) -> runOnClient(() -> {
-            if (failure == null && data != null) previews.put(id, CatalogRoutePreview.of(data));
+            if (failure == null && data != null) {
+                previews.put(id, CatalogRoutePreview.of(data));
+            } else {
+                previewFailures.add(id);
+            }
         }));
         checkLink(publication, details);
     }
@@ -505,7 +523,8 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     private void select(String routeId) {
-        boolean changed = model.select(routeId);
+        boolean changed = !routeId.equals(model.selectedRouteId());
+        model.select(routeId);
         if (!wide) showingDetail = true;
         if (!changed && wide) return;
         status = Component.empty();
@@ -828,7 +847,8 @@ public final class PublishedRoutesScreen extends Screen {
             if (preview != null) {
                 hovered = preview.render(g, font, left, y, right, y + mapH, mouseX, mouseY);
             } else {
-                CatalogRoutePreview.drawPlaceholder(g, font, left, y, right, y + mapH, false);
+                CatalogRoutePreview.drawPlaceholder(g, font, left, y, right, y + mapH,
+                        previewFailures.contains(publication.routeId()));
             }
             y += mapH + GAP;
         }

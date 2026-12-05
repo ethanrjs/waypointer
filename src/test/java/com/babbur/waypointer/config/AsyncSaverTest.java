@@ -2,11 +2,14 @@ package com.babbur.waypointer.config;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,6 +59,150 @@ class AsyncSaverTest {
         saver.flush();
         saver.flush();
         assertEquals(2, writes.get(), "the failed write is retried once, then nothing is left");
+    }
+
+    @Test
+    void changesThatKeepComingAreStillWritten() {
+        ManualScheduler scheduler = new ManualScheduler();
+        AtomicInteger writes = new AtomicInteger();
+        AsyncSaver saver = new AsyncSaver("test", writes::incrementAndGet, 400, scheduler, scheduler::now);
+
+        for (int i = 0; i < 2_000 && writes.get() == 0; i++) {
+            saver.markDirty();
+            scheduler.advance(300);
+        }
+
+        assertTrue(writes.get() > 0, "a change every 300 ms postponed the save indefinitely");
+    }
+
+    @Test
+    void aFailedBackgroundWriteIsRetriedLaterEachTimeWithoutAnotherChange() {
+        ManualScheduler scheduler = new ManualScheduler();
+        AtomicInteger writes = new AtomicInteger();
+        AsyncSaver saver = new AsyncSaver("test", () -> {
+            if (writes.incrementAndGet() <= 2) throw new IllegalStateException("file busy");
+        }, 400, scheduler, scheduler::now);
+
+        saver.markDirty();
+        scheduler.runNext();
+        assertEquals(1, writes.get());
+        long firstRetryDelay = scheduler.delayOfNext();
+        scheduler.runNext();
+        assertEquals(2, writes.get());
+        long secondRetryDelay = scheduler.delayOfNext();
+        scheduler.runNext();
+
+        assertEquals(3, writes.get(), "the write that finally works");
+        assertTrue(secondRetryDelay > firstRetryDelay, firstRetryDelay + " then " + secondRetryDelay);
+        assertTrue(scheduler.idle(), "nothing is left to retry after a successful write");
+    }
+
+    @Test
+    void retriesStopWhileTheWriteKeepsFailingAndStartAgainWithTheNextChange() {
+        ManualScheduler scheduler = new ManualScheduler();
+        AtomicInteger writes = new AtomicInteger();
+        boolean[] fail = {true};
+        AsyncSaver saver = new AsyncSaver("test", () -> {
+            writes.incrementAndGet();
+            if (fail[0]) throw new IllegalStateException("disk full");
+        }, 400, scheduler, scheduler::now);
+
+        saver.markDirty();
+        int steps = 0;
+        while (!scheduler.idle() && steps < 1_000) {
+            scheduler.runNext();
+            steps++;
+        }
+        assertTrue(scheduler.idle(), "a write that never works was retried without end");
+        assertTrue(writes.get() > 1, "the failed write was retried");
+
+        int failedWrites = writes.get();
+        fail[0] = false;
+        saver.markDirty();
+        scheduler.runNext();
+        assertEquals(failedWrites + 1, writes.get());
+        assertTrue(scheduler.idle());
+    }
+
+    @Test
+    void flushWritesAtOnceAndLeavesNothingForThePendingRetry() {
+        ManualScheduler scheduler = new ManualScheduler();
+        AtomicInteger writes = new AtomicInteger();
+        boolean[] fail = {true};
+        AsyncSaver saver = new AsyncSaver("test", () -> {
+            writes.incrementAndGet();
+            if (fail[0]) throw new IllegalStateException("file busy");
+        }, 400, scheduler, scheduler::now);
+
+        saver.markDirty();
+        scheduler.runNext();
+        assertFalse(scheduler.idle(), "a retry is pending");
+
+        fail[0] = false;
+        saver.flush();
+        assertEquals(2, writes.get());
+        scheduler.advance(600_000);
+        assertEquals(2, writes.get(), "the flushed change is not written again");
+    }
+
+    /** Runs scheduled work on the test thread, in due order, against a clock the test moves. */
+    private static final class ManualScheduler implements AsyncSaver.Scheduler {
+        private final List<Entry> queue = new ArrayList<>();
+        private long nowMs;
+
+        long now() {
+            return nowMs;
+        }
+
+        boolean idle() {
+            return queue.isEmpty();
+        }
+
+        long delayOfNext() {
+            return next(Long.MAX_VALUE).dueMs - nowMs;
+        }
+
+        @Override
+        public Runnable schedule(Runnable task, long delayMs) {
+            Entry entry = new Entry(task, nowMs + delayMs);
+            queue.add(entry);
+            return () -> queue.remove(entry);
+        }
+
+        void runNext() {
+            Entry entry = next(Long.MAX_VALUE);
+            queue.remove(entry);
+            nowMs = Math.max(nowMs, entry.dueMs);
+            entry.task.run();
+        }
+
+        void advance(long millis) {
+            long target = nowMs + millis;
+            for (Entry entry = next(target); entry != null; entry = next(target)) {
+                queue.remove(entry);
+                nowMs = Math.max(nowMs, entry.dueMs);
+                entry.task.run();
+            }
+            nowMs = target;
+        }
+
+        private Entry next(long dueByMs) {
+            Entry next = null;
+            for (Entry entry : queue) {
+                if (entry.dueMs <= dueByMs && (next == null || entry.dueMs < next.dueMs)) next = entry;
+            }
+            return next;
+        }
+
+        private static final class Entry {
+            final Runnable task;
+            final long dueMs;
+
+            Entry(Runnable task, long dueMs) {
+                this.task = task;
+                this.dueMs = dueMs;
+            }
+        }
     }
 
     private static void await(CountDownLatch latch) {

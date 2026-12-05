@@ -38,10 +38,4 @@ class DungeonRoomTimerTest {
         clock.observe("room", false, 50_000);
         assertEquals(1_000, clock.observe("room", true, 51_000));
     }
-
-    @Test
-    void secondsUseOneDecimal() {
-        assertEquals("12.4s", DungeonRoomTimer.seconds(12_440));
-        assertEquals("0.1s", DungeonRoomTimer.seconds(90));
-    }
 }

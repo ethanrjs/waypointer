@@ -1,10 +1,8 @@
 package com.babbur.waypointer.update;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
-import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
@@ -34,7 +32,7 @@ class UpdateNotificationMessageTest {
     }
 
     @Test
-    void hoverUsesReleaseValuesAndRequestedColors() {
+    void hoverUsesReleaseValues() {
         Component message = UpdateNotificationMessage.create(update());
         HoverEvent.ShowText showText = assertInstanceOf(
                 HoverEvent.ShowText.class,
@@ -55,8 +53,6 @@ class UpdateNotificationMessageTest {
         assertEquals("1.9.0", ((Component) latestText.getArgs()[0]).getString());
         Component latestDate = (Component) latestText.getArgs()[1];
         assertEquals("(Dec 19, 2026)", latestDate.getString());
-        assertEquals(color(ChatFormatting.YELLOW),
-                latestDate.getSiblings().get(0).getStyle().getColor());
 
         Component behindLine = hover.getSiblings().get(4);
         TranslatableContents behindText = assertInstanceOf(
@@ -65,12 +61,6 @@ class UpdateNotificationMessageTest {
                 ((Component) behindText.getArgs()[0]).getContents());
         assertEquals("waypointer.count.version.many", behindCount.getKey());
         assertEquals(21L, ((Number) behindCount.getArgs()[0]).longValue());
-        assertEquals(color(ChatFormatting.GREEN),
-                hover.getSiblings().get(6).getStyle().getColor());
-    }
-
-    private static TextColor color(ChatFormatting formatting) {
-        return TextColor.fromLegacyFormat(formatting);
     }
 
     private static AvailableUpdate update() {

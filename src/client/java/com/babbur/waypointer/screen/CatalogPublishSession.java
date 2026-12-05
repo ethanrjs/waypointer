@@ -110,8 +110,14 @@ final class CatalogPublishSession {
 
     void beginPublish() {
         long token;
+        Draft draft;
         synchronized (this) {
             if (!form.valid() || phase.busy()) return;
+            // Routes are live client-thread objects, so they are copied here rather than on the worker.
+            draft = new Draft(
+                    form.groups().stream().map(WaypointGroup::exportSnapshot).toList(),
+                    form.zoneId(), form.normalizedTitle(), form.normalizedDescription(),
+                    form.visibility());
             clearOutcomeLocked();
             phase = Phase.LOADING_IDENTITY;
             token = ++attempt;
@@ -119,7 +125,7 @@ final class CatalogPublishSession {
         notifyListeners(snapshot());
         CompletableFuture.supplyAsync(identityLoader, worker)
                 .whenComplete((loaded, loadFailure) -> identityLoaded(
-                        token, loaded, loadFailure));
+                        token, draft, loaded, loadFailure));
     }
 
     void markCopied() {
@@ -131,7 +137,7 @@ final class CatalogPublishSession {
     }
 
     private void identityLoaded(
-            long token, PublisherIdentity loaded, Throwable loadFailure) {
+            long token, Draft draft, PublisherIdentity loaded, Throwable loadFailure) {
         synchronized (this) {
             if (token != attempt || phase != Phase.LOADING_IDENTITY) return;
             if (loadFailure != null) {
@@ -142,40 +148,31 @@ final class CatalogPublishSession {
             }
             identity = Objects.requireNonNull(loaded, "loaded identity");
         }
-        startPublishing(token, loaded);
+        startPublishing(token, draft, loaded);
     }
 
-    private void startPublishing(long token, PublisherIdentity signer) {
-        List<WaypointGroup> routes;
-        String zoneId;
-        String title;
-        String description;
-        CatalogPublishRequest.Visibility visibility;
+    private void startPublishing(long token, Draft draft, PublisherIdentity signer) {
         synchronized (this) {
-            if (token != attempt || !form.valid()) return;
+            if (token != attempt) return;
             phase = Phase.PUBLISHING;
             failure = null;
             bodySent = false;
-            routes = form.groups().stream().map(WaypointGroup::exportSnapshot).toList();
-            zoneId = form.zoneId();
-            title = form.normalizedTitle();
-            description = form.normalizedDescription();
-            visibility = form.visibility();
         }
         notifyListeners(snapshot());
 
         CompletableFuture.supplyAsync(
-                        () -> CatalogProtocol.prepareCatalogPayload(routes), worker)
+                        () -> CatalogProtocol.prepareCatalogPayload(draft.routes()), worker)
                 .thenCompose(prepared -> {
                     CatalogPublishRequest request = new CatalogPublishRequest(
-                            prepared.payload(), title, description, visibility, zoneId);
+                            prepared.payload(), draft.title(), draft.description(),
+                            draft.visibility(), draft.zoneId());
                     return publisher.publish(request, signer, prepared,
                                     active -> verifying(token, active), () -> bodySent(token))
                             .thenApply(completion -> new Published(
                                     completion, prepared.payload()));
                 })
                 .whenComplete((published, publishFailure) -> finishPublish(
-                        token, published, publishFailure));
+                        token, draft, published, publishFailure));
     }
 
     /** The account check runs before the upload, and again if the catalog asks for a fresh one. */
@@ -204,7 +201,7 @@ final class CatalogPublishSession {
     }
 
     private void finishPublish(
-            long token, Published published, Throwable publishFailure) {
+            long token, Draft draft, Published published, Throwable publishFailure) {
         synchronized (this) {
             if (token != attempt || !phase.busy() || phase == Phase.LOADING_IDENTITY) return;
             if (publishFailure != null) {
@@ -216,7 +213,7 @@ final class CatalogPublishSession {
                 var sources = PublishedSources.active();
                 if (sources != null && completion.result() != null && completion.result().route() != null) {
                     sources.remember(completion.result().route().id(),
-                            form.groups().stream().map(WaypointGroup::id).toList());
+                            draft.routes().stream().map(WaypointGroup::id).toList());
                 }
                 phase = Phase.SUCCEEDED;
                 result = completion.result();
@@ -299,6 +296,11 @@ final class CatalogPublishSession {
 
     private record Published(
             CatalogPublishLifecycle.Completion completion, String payload) {
+    }
+
+    private record Draft(
+            List<WaypointGroup> routes, String zoneId, String title, String description,
+            CatalogPublishRequest.Visibility visibility) {
     }
 
     @FunctionalInterface

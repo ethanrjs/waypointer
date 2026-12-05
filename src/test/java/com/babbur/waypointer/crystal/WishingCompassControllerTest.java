@@ -3,6 +3,7 @@ package com.babbur.waypointer.crystal;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
@@ -229,6 +230,23 @@ class WishingCompassControllerTest {
         CompassMarkerState.markArrived(first);
         assertTrue(CompassMarkerState.arrived(first));
         assertFalse(CompassMarkerState.arrived(second));
+    }
+
+    @Test
+    void clearingForgetsEveryMarkAndChangesTheVersion() {
+        Waypoint marker = Waypoint.at(300, 100, 300);
+        CompassMarkerState.markTarget(marker);
+        CompassMarkerState.markArrived(marker);
+        CompassMarkerState.markDefocused(marker);
+        CompassMarkerState.markRegionExited(marker);
+        int version = CompassMarkerState.version();
+        CompassMarkerState.clear();
+        assertFalse(CompassMarkerState.isTarget(marker));
+        assertFalse(CompassMarkerState.navigationStopped(marker));
+        assertNotEquals(version, CompassMarkerState.version());
+        version = CompassMarkerState.version();
+        CompassMarkerState.clear();
+        assertEquals(version, CompassMarkerState.version());
     }
 
     @Test

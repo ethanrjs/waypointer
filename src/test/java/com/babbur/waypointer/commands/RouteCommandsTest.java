@@ -438,4 +438,48 @@ class RouteCommandsTest {
         for (int i = 0; i < 9; i++) route("Filler " + i, 1);
         assertEquals(List.of("@1#", "@10#", "@11#"), suggestions("@1", true));
     }
+
+    @Test
+    void clearRemovesTheListedRoutesAndLeavesTempAndRuntimeOnes() {
+        manager.onZoneChanged(new Zone("dungeon_m7", "Master Mode M7"));
+        WaypointGroup here = route("Here", 1);
+        here.setZoneId("dungeon_m7");
+        WaypointGroup shared = route("Shared", 1);
+        shared.setZoneId("dungeon_f7");
+        WaypointGroup elsewhere = route("Elsewhere", 1);
+        WaypointGroup temp = manager.getOrCreateTempGroup();
+        WaypointGroup markers = WaypointGroup.create("Markers", "dungeon_m7");
+        markers.setRuntimeOnly(true);
+        manager.add(markers);
+        assertEquals(List.of(here, shared), targets.listed());
+
+        assertEquals(0, routes.runClearZone(messages.source(), false));
+        assertEquals(5, manager.allGroupsList().size(), "nothing goes before the confirm");
+
+        assertEquals(2, routes.runClearZone(messages.source(), true));
+        assertNull(manager.get(here.id()));
+        assertNull(manager.get(shared.id()));
+        assertSame(elsewhere, manager.get(elsewhere.id()));
+        assertSame(temp, manager.get(temp.id()));
+        assertSame(markers, manager.get(markers.id()));
+        assertEquals(0, routes.runClearZone(messages.source(), true), "only temp and runtime routes are left");
+    }
+
+    @Test
+    void routesMoveOnlyToZonesThatExist() {
+        manager.onZoneChanged(new Zone("hub", "Hub"));
+        WaypointGroup first = route("First", 1);
+        WaypointGroup second = route("Second", 1);
+        route("Custom", 1).setZoneId("new_island");
+
+        assertEquals(0, routes.runSetZone(messages.source(), "hbu"));
+        assertEquals(0, routes.runSetZone(messages.source(), "Hbu Island"));
+        assertEquals("hub", first.zoneId());
+        assertEquals(2, messages.errors.size());
+
+        assertEquals(1, routes.runSetZone(messages.source(), "new_island"), "a zone that already holds a route");
+        assertEquals("new_island", first.zoneId());
+        assertEquals(1, routes.runSetZone(messages.source(), "the_park"));
+        assertEquals("the_park", second.zoneId());
+    }
 }

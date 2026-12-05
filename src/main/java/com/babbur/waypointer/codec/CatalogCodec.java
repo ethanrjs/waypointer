@@ -13,8 +13,14 @@ public final class CatalogCodec {
     private CatalogCodec() {}
 
     public static String encode(List<WaypointGroup> groups) {
-        String v9 = WaypointCodec.encodeCatalog(groups);
-        if (installsAsSameRoutes(groups, v9)) return v9;
+        if (groups == null) throw new IllegalArgumentException("groups cannot be null");
+        String v9 = null;
+        try {
+            v9 = WaypointCodec.encodeCatalog(groups);
+        } catch (IllegalArgumentException | IllegalStateException refused) {
+
+        }
+        if (v9 != null && installsAsSameRoutes(groups, v9)) return v9;
         return V11Codec.encodeBest(groups, WaypointCodec.Options.FULL_FIDELITY, RouteLibraryMetadata.empty());
     }
 

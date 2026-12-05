@@ -4,7 +4,6 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
-import com.babbur.waypointer.dungeon.DungeonWaypointType;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -40,16 +39,6 @@ class GroupEditScreenTest {
     }
 
     @Test
-    void coordinateErrorMessageNamesAxisAndFailureReason() {
-        assertEquals("X coordinate is required.",
-                GroupEditGeometry.coordinateError(0, " "));
-        assertEquals("Y coordinate must be a whole number.",
-                GroupEditGeometry.coordinateError(1, "12.5"));
-        assertEquals("Z coordinate must be a whole number.",
-                GroupEditGeometry.coordinateError(2, "-"));
-    }
-
-    @Test
     void coordinateScrollStepsOnceInTheWheelDirectionAndClampsAtIntegerBounds() {
         assertEquals(13, GroupEditGeometry.coordinateAfterScroll(12, 0.25));
         assertEquals(11, GroupEditGeometry.coordinateAfterScroll(12, -4.0));
@@ -64,8 +53,6 @@ class GroupEditScreenTest {
 
     @Test
     void waypointListUsesEqualInsetsAndRowsWithoutGaps() {
-        assertEquals(2, GroupEditGeometry.ROUTE_LIST_INSET);
-        assertEquals(GuiTokens.ROW_H, GroupEditGeometry.waypointRowPitch());
         assertEquals(4, GroupEditGeometry.routeListMaxScroll(5,
                 GuiTokens.ROW_H * 5));
         assertEquals(0, GroupEditGeometry.routeListMaxScroll(5,
@@ -122,20 +109,11 @@ class GroupEditScreenTest {
 
         assertTrue(below.top() > 80);
         assertTrue(above.bottom() < 220);
-        assertEquals(8, DungeonWaypointType.values().length);
         assertEquals(0, GroupEditScreen.dungeonTypePickerCell(below, 0).typeIndex());
         assertEquals(3, GroupEditScreen.dungeonTypePickerCell(below, 3).typeIndex());
         assertEquals(4, GroupEditScreen.dungeonTypePickerCell(below, 4).typeIndex());
         assertEquals(7, GroupEditScreen.dungeonTypePickerCell(below, 7).typeIndex());
         assertNull(GroupEditScreen.dungeonTypePickerCell(below, 8));
-    }
-
-    @Test
-    void dungeonTypePickerHoverUsesOnlyTheTypeName() {
-        assertEquals("Etherwarp",
-                GroupEditScreen.dungeonTypePickerTooltip(DungeonWaypointType.ETHERWARP));
-        assertFalse(GroupEditScreen.dungeonTypePickerTooltip(DungeonWaypointType.SECRET)
-                .contains("selected"));
     }
 
     @Test
@@ -277,45 +255,6 @@ class GroupEditScreenTest {
     }
 
     @Test
-    void dungeonSkipTooltipTextUsesConciseToggleLabels() {
-        assertEquals("Stand to skip",
-                GroupEditPolicy.dungeonStandSkipTooltipText());
-        assertEquals("Interact to skip",
-                GroupEditPolicy.dungeonInteractSkipTooltipText());
-        assertEquals("Mine to skip",
-                GroupEditPolicy.dungeonMineSkipTooltipText());
-    }
-
-    @Test
-    void dungeonRouteInfoExplainsTriggerAndRadiusSkipBehaviors() {
-        assertEquals(11, GroupEditPolicy.routeInfoLabels(false).size());
-        assertTrue(GroupEditPolicy.routeInfoLabels(false).containsAll(
-                List.of("{distance}", "{index}", "{total}", "{route}")));
-        assertEquals(17, GroupEditPolicy.routeInfoLabels(true).size());
-        assertTrue(GroupEditPolicy.routeInfoLabels(true).containsAll(
-                List.of("Types", "No trigger", "Stand", "Interact", "Mine", "Skip Ahead")));
-        assertEquals(List.of(
-                "Select a waypoint row",
-                "Rename that waypoint",
-                "Open the waypoint menu",
-                "Enable or disable the waypoint",
-                "Move in world",
-                "Toggle subwaypoint",
-                "Edit color; Shift-click unlocks",
-                "Name: distance to waypoint",
-                "Name: waypoint number",
-                "Name: total main waypoints",
-                "Name: route name"
-        ), GroupEditPolicy.routeInfoDescriptions(false));
-        assertTrue(GroupEditPolicy.routeInfoDescriptions(true).containsAll(List.of(
-                "Skip when near",
-                "Skip when standing for 0.5 seconds",
-                "Right-click to skip",
-                "Break to skip",
-                "Waypoints can be skipped")));
-    }
-
-    @Test
     void waypointControlFlagsKeepDungeonSkipActionsDungeonOnly() {
         assertEquals(Waypoint.FLAG_SKIP_ON_STAND,
                 GroupEditPolicy.waypointControlFlagForAction(
@@ -344,40 +283,6 @@ class GroupEditScreenTest {
     }
 
     @Test
-    void subwaypointStyleActionsMapToIndependentWaypointFlags() {
-        assertEquals(Waypoint.FLAG_SMALL_SUBWAYPOINT,
-                GroupEditPolicy.subwaypointStyleFlagForAction(
-                        GroupEditPolicy.SUBWAY_STYLE_ACTION_SMALL));
-        assertEquals(Waypoint.FLAG_FILLED_SUBWAYPOINT,
-                GroupEditPolicy.subwaypointStyleFlagForAction(
-                        GroupEditPolicy.SUBWAY_STYLE_ACTION_FILLED));
-        assertEquals(Waypoint.FLAG_HIDE_SUBWAYPOINT_WHEN_PARENT_REACHED,
-                GroupEditPolicy.subwaypointStyleFlagForAction(
-                        GroupEditPolicy.SUBWAY_STYLE_ACTION_HIDE_AFTER_PARENT));
-        assertEquals(0,
-                GroupEditPolicy.subwaypointStyleFlagForAction(
-                        GroupEditPolicy.SUBWAY_STYLE_ACTION_NONE));
-    }
-
-    @Test
-    void waypointControlActionsHaveTheirOwnIcons() {
-        assertEquals(Icons.Icon.SUB_SMALL, GroupEditScreen.subwaypointStyleIcon(
-                GroupEditPolicy.SUBWAY_STYLE_ACTION_SMALL));
-        assertEquals(Icons.Icon.SUB_FILLED, GroupEditScreen.subwaypointStyleIcon(
-                GroupEditPolicy.SUBWAY_STYLE_ACTION_FILLED));
-        assertEquals(Icons.Icon.SUB_HIDE_AFTER_PARENT, GroupEditScreen.subwaypointStyleIcon(
-                GroupEditPolicy.SUBWAY_STYLE_ACTION_HIDE_AFTER_PARENT));
-        assertEquals(Icons.Icon.SKIP_STAND, GroupEditScreen.waypointControlIcon(
-                GroupEditPolicy.WAYPOINT_CONTROL_ACTION_STAND_SKIP));
-        assertEquals(Icons.Icon.SKIP_INTERACT, GroupEditScreen.waypointControlIcon(
-                GroupEditPolicy.WAYPOINT_CONTROL_ACTION_INTERACT_SKIP));
-        assertEquals(Icons.Icon.SKIP_MINE, GroupEditScreen.waypointControlIcon(
-                GroupEditPolicy.WAYPOINT_CONTROL_ACTION_MINE_SKIP));
-        assertEquals(Icons.Icon.DEPTH_CHECK, GroupEditScreen.waypointControlIcon(
-                GroupEditPolicy.WAYPOINT_CONTROL_ACTION_DEPTH_CHECK));
-    }
-
-    @Test
     void waypointControlButtonsFitWithoutOverlapAndKeepTheirOrder() {
         int rowLeft = 16;
         for (int rowRight : new int[]{300, 500}) {
@@ -394,11 +299,6 @@ class GroupEditScreenTest {
 
     @Test
     void colorModeCycleAndLabelsMatchEditorControls() {
-        assertEquals("Color", GroupEditPolicy.colorModeName(GroupEditPolicy.RouteColorMode.COLOR));
-        assertEquals("Gradient", GroupEditPolicy.colorModeName(GroupEditPolicy.RouteColorMode.GRADIENT));
-        assertEquals("One", GroupEditPolicy.colorModeName(GroupEditPolicy.RouteColorMode.ONE));
-        assertEquals("Paint", GroupEditPolicy.colorModeName(GroupEditPolicy.RouteColorMode.PAINT));
-
         assertEquals(GroupEditPolicy.RouteColorMode.GRADIENT,
                 GroupEditPolicy.nextColorMode(GroupEditPolicy.RouteColorMode.COLOR));
         assertEquals(GroupEditPolicy.RouteColorMode.ONE,

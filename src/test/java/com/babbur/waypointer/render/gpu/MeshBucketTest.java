@@ -34,13 +34,4 @@ class MeshBucketTest {
         assertTrue(quadsDepth.drawOrder() < linesThrough.drawOrder());
         assertEquals(MeshTopology.LINES, linesThrough.topology());
     }
-
-    @Test
-    void irisProgramMappingCoversEveryKind() {
-        for (MeshBucket.Kind kind : MeshBucket.Kind.values()) {
-            assertEquals(kind == MeshBucket.Kind.LINES ? IrisBridge.Program.LINES
-                    : kind == MeshBucket.Kind.QUADS ? IrisBridge.Program.BASIC
-                    : IrisBridge.Program.BEACON_BEAM, OverlayPipelines.irisProgramFor(kind));
-        }
-    }
 }

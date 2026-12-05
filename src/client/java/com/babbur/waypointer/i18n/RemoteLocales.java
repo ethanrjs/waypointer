@@ -25,6 +25,7 @@ public final class RemoteLocales {
     private static final Set<String> CACHE_CHECKED = ConcurrentHashMap.newKeySet();
     private static final RemoteLocaleReloadState RELOADS = new RemoteLocaleReloadState();
     private static final ConcurrentHashMap<String, Long> RETRY_AFTER = new ConcurrentHashMap<>();
+    private static final Set<String> REJECTED = ConcurrentHashMap.newKeySet();
     private static final ConcurrentHashMap<String, CompletableFuture<byte[]>> IN_FLIGHT =
             new ConcurrentHashMap<>();
     private static final long RETRY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(60);
@@ -73,15 +74,20 @@ public final class RemoteLocales {
     }
 
     static byte[] overlay(String locale) {
+        byte[] loaded = loadedOverlay(locale);
+        return loaded == null ? null : Arrays.copyOf(loaded, loaded.length);
+    }
+
+    /** The shared array itself, for callers that only ask whether there is one. */
+    private static byte[] loadedOverlay(String locale) {
         if (!isSupported(locale)) return null;
         byte[] loaded = OVERLAYS.get(locale);
-        if (loaded != null) return Arrays.copyOf(loaded, loaded.length);
+        if (loaded != null) return loaded;
         if (CACHE_CHECKED.add(locale)) {
             RemoteLocaleManifest.Entry entry = MANIFEST.entry(locale);
             CACHE.load(MANIFEST.commit(), locale, entry).ifPresent(bytes -> OVERLAYS.put(locale, bytes));
         }
-        loaded = OVERLAYS.get(locale);
-        return loaded == null ? null : Arrays.copyOf(loaded, loaded.length);
+        return OVERLAYS.get(locale);
     }
 
     private static void checkSelectedLocale(Minecraft minecraft) {
@@ -97,10 +103,11 @@ public final class RemoteLocales {
             if (now < retryAfter) return;
             RETRY_AFTER.remove(locale, retryAfter);
         }
-        if (overlay(locale) != null) {
+        if (loadedOverlay(locale) != null) {
             requestReload(minecraft, locale, token);
             return;
         }
+        if (REJECTED.contains(locale)) return;
 
         SharedOperation<byte[]> shared = shareOperation(
                 IN_FLIGHT, locale, () -> downloadAndCache(locale, entry));
@@ -136,13 +143,27 @@ public final class RemoteLocales {
         DownloadCompletion completion = finishDownloadState(
                 IN_FLIGHT, RETRY_AFTER, OVERLAYS, locale, operation, bytes, failure,
                 System.nanoTime(), RETRY_DELAY_NANOS);
-        if (completion == DownloadCompletion.FAILED) {
+        if (completion == DownloadCompletion.FAILED && permanent(failure)) {
+            REJECTED.add(locale);
+            RETRY_AFTER.remove(locale);
+            Waypointer.LOGGER.warn(
+                    "The {} language file does not match this build's manifest; English remains active",
+                    locale, failure);
+        } else if (completion == DownloadCompletion.FAILED) {
             Waypointer.LOGGER.debug(
                     "Could not download the selected language file; English remains active",
                     failure);
         } else if (completion == DownloadCompletion.STORED) {
             requestReload(minecraft, locale, token);
         }
+    }
+
+    /** Whether the same download would fail the same way again: the pinned bytes were rejected. */
+    static boolean permanent(Throwable failure) {
+        for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
+            if (cause instanceof RemoteLocaleCache.RejectedException) return true;
+        }
+        return false;
     }
 
     static DownloadCompletion finishDownloadState(

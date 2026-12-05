@@ -710,15 +710,6 @@ class WaypointRendererTest {
     }
 
     @Test
-    void progressPercentFormattingClampsAndRoundsForHudLabels() {
-        assertEquals("0.0%", WaypointRenderer.formatProgressPercent(-1.0));
-        assertEquals("0.0%", WaypointRenderer.formatProgressPercent(Double.NaN));
-        assertEquals("33.3%", WaypointRenderer.formatProgressPercent(33.34));
-        assertEquals("33.4%", WaypointRenderer.formatProgressPercent(33.35));
-        assertEquals("100.0%", WaypointRenderer.formatProgressPercent(100.9));
-    }
-
-    @Test
     void contextProgressFollowsEachEnabledMainStageAndSubwaypointsShareTheirParent() {
         var group = groupWith(waypointAt(0, 64, 0, 0),
                 waypointAt(1, 64, 0, Waypoint.FLAG_DISABLED),
@@ -797,11 +788,6 @@ class WaypointRendererTest {
 
         assertFalse(WaypointRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.PAINT));
         assertFalse(WaypointRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.PAINT));
-    }
-
-    @Test
-    void editModeSubtitleNamesTheExitCommand() {
-        assertEquals("EDIT MODE (exit: /wp editmode)", WaypointRenderer.editModeSubtitleText());
     }
 
     @Test

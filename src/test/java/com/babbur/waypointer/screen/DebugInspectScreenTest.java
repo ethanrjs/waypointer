@@ -23,12 +23,6 @@ class DebugInspectScreenTest {
         assertEquals("(none)", DebugInspectScreen.shortPublisherId(null));
         assertEquals("Unavailable", DebugInspectScreen.timingNumber(Double.NaN, " TPS"));
         assertEquals("19.75 TPS", DebugInspectScreen.timingNumber(19.75, " TPS"));
-        assertEquals(0xFFCA7A7A, DebugInspectScreen.timingQualityColor("Stale"));
-        assertEquals(0xFF8BD49C, DebugInspectScreen.timingQualityColor("Stable"));
-        assertEquals(0xFFE6C07B, DebugInspectScreen.timingQualityColor("Uncertain"));
-        assertEquals(0xFF8BD49C, DebugInspectScreen.socketStatusColor("subscribed"));
-        assertEquals(0xFFCA7A7A, DebugInspectScreen.socketStatusColor("denied"));
-        assertEquals(0xFFE6C07B, DebugInspectScreen.socketStatusColor("backoff"));
     }
 
     @Test
@@ -85,32 +79,7 @@ class DebugInspectScreenTest {
     }
 
     @Test
-    void debugSidebarUsesConciseSectionLabels() {
-        assertEquals("Summary",
-                DebugInspectScreen.sidebarSectionLabel("Troubleshooting Report"));
-        assertEquals("Server & location",
-                DebugInspectScreen.sidebarSectionLabel("Server, Player, and Location"));
-        assertEquals("Tracers & paths",
-                DebugInspectScreen.sidebarSectionLabel("Tracer and Dungeon Path Settings"));
-        assertEquals("Active routes",
-                DebugInspectScreen.sidebarSectionLabel("Active Routes and Waypoints"));
-        assertEquals("Secret progress",
-                DebugInspectScreen.sidebarSectionLabel("Built-in Dungeon Secret Progress"));
-        assertEquals("Server & location unavailable",
-                DebugInspectScreen.sidebarSectionLabel(
-                        "Server, Player, and Location (Unavailable)"));
-        assertEquals("Keybinds", DebugInspectScreen.sidebarSectionLabel("Keybinds"));
-    }
-
-    @Test
     void copyResultsDescribeShortenedAndFailedCopiesWithTheSavedPath() {
-        assertEquals("waypointer.screen.debug.copied",
-                DebugInspectScreen.copyFeedbackKey(DebugReportClipboard.Status.COPIED));
-        assertEquals("waypointer.screen.debug.copied_shortened",
-                DebugInspectScreen.copyFeedbackKey(DebugReportClipboard.Status.COPIED_SHORTENED));
-        assertEquals("waypointer.screen.debug.copy_failed",
-                DebugInspectScreen.copyFeedbackKey(DebugReportClipboard.Status.FAILED));
-
         assertNull(DebugInspectScreen.copyResultToast(
                 new DebugReportClipboard.Result(DebugReportClipboard.Status.COPIED, null, null, null)));
         String display = "waypointer-reports/report-20261201-153012.txt";

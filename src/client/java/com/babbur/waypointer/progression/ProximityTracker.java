@@ -11,6 +11,7 @@ import com.babbur.waypointer.dungeon.DungeonItemIdentity;
 import com.babbur.waypointer.dungeon.DungeonSecretCompletionSound;
 import com.babbur.waypointer.dungeon.DungeonStepProgress;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
+import com.babbur.waypointer.mineshaft.FrozenCorpseController;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseItemCallback;
@@ -266,7 +267,8 @@ public final class ProximityTracker {
                                        boolean hideReachedStatic,
                                        SequenceVisibility visibility,
                                        boolean allowBackwardProgress) {
-        if (group.temp() || MetalDetectorController.isDetectorGroup(group)) return false;
+        if (group.temp() || MetalDetectorController.isDetectorGroup(group)
+                || FrozenCorpseController.isCorpseGroup(group)) return false;
         boolean releasedSubwaypointParentHold =
                 releaseCompletionWrappedSubwaypointParentHoldIfOutsideReach(group, px, py, pz);
 
@@ -381,7 +383,10 @@ public final class ProximityTracker {
         if (group.isComplete() && !allowBackwardProgress) return false;
         updateProximitySuppression(group, px, py, pz);
         resetStandSkipHoldIfNotStanding(group, px, py, pz);
-        if (allowBackwardProgress && group.proximitySuppressedIndex() >= 0) return false;
+        // Suppression only blocks re-reaching the waypoint just left (and stepping back, which
+        // checks it itself): a next waypoint inside its radius must still be reachable. After a
+        // loop wraps, though, nothing moves until the player leaves the waypoint it wrapped at.
+        if (group.progressHeldUntilExit()) return false;
 
         int from = group.currentIndex();
 
@@ -620,7 +625,9 @@ public final class ProximityTracker {
             }
         }
         boolean restart = restartWhenComplete && !isDungeonRoomRouteGroup(group);
+        boolean completed = group.isComplete();
         group.restartIfRouteCompleted(restart);
+        boolean wrapped = completed && !group.isComplete();
         if (suppressDepartedWaypoint && group.proximitySuppressedIndex() < 0 && reachedRetained
                 && retainedReachedIndex >= 0 && retainedReachedIndex < group.size()
                 && group.get(retainedReachedIndex) == reachedWaypoint) {
@@ -628,6 +635,11 @@ public final class ProximityTracker {
         }
         if (restart && group.enabledMainWaypointCount() == 1) {
             group.suppressProximityUntilExit(group.currentIndex());
+        } else if (wrapped && reachedRetained
+                && retainedReachedIndex >= 0 && retainedReachedIndex < group.size()
+                && group.get(retainedReachedIndex) == reachedWaypoint) {
+            // Standing on the last waypoint of a looping route must not wrap it every tick.
+            group.holdProgressUntilExit(retainedReachedIndex);
         }
         return true;
     }

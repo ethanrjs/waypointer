@@ -40,6 +40,7 @@ public final class WaypointPainterScreen extends Screen {
     private static final float PREVIEW_MIN_FILL = 0.2f;
     private static final int SWATCH_H = 16;
     private static final int SWATCH_GAP = 2;
+    private static final long REMOVE_CONFIRM_MS = 2500L;
 
     private final Screen parent;
     private final WaypointerConfig config;
@@ -69,6 +70,7 @@ public final class WaypointPainterScreen extends Screen {
     private Button importButton;
     private Button applyButton;
     private Button removeButton;
+    private long removeConfirmUntil;
     private final PaletteButton[] paletteButtons = new PaletteButton[WaypointPaint.PALETTE_SIZE];
     private CanvasButton canvasButton;
 
@@ -93,7 +95,7 @@ public final class WaypointPainterScreen extends Screen {
         if (!config.hasWaypointPainterPalette()) {
             config.setWaypointPainterPalette(initial.paletteCopy());
         }
-        this.palette = config.waypointPainterPalette();
+        this.palette = initial.paletteCopy();
         this.pixels = initial.pixelsCopy();
         this.faceView = initial.hasIdenticalFaces() ? FaceView.ONE : FaceView.ALL;
         history = new EditHistory<>(capture());
@@ -145,13 +147,20 @@ public final class WaypointPainterScreen extends Screen {
 
         addRenderableWidget(styledButton(PAD_OUTER, height - FOOTER_H,
                 64, BTN_H, Component.translatable("gui.back"), b -> onClose(), null));
-        importButton = addRenderableWidget(styledButton((width - 112) / 2, height - FOOTER_H,
-                112, BTN_H, Component.translatable("waypointer.screen.painter.import"),
+        int applyX = width - PAD_OUTER - 72;
+        int removeX = applyX - GAP - 72;
+        int importLeft = PAD_OUTER + 64 + GAP;
+        int importRight = (scope.ownPaint(config) != null ? removeX : applyX) - GAP;
+        int importW = Math.max(BTN_H, Math.min(112, importRight - importLeft));
+        int importX = Math.max(importLeft, Math.min((width - importW) / 2, importRight - importW));
+        importButton = addRenderableWidget(styledButton(importX, height - FOOTER_H,
+                importW, BTN_H, Component.translatable("waypointer.screen.painter.import"),
                 b -> importFromFiles(), null));
-        applyButton = addRenderableWidget(styledButton(width - PAD_OUTER - 72, height - FOOTER_H,
+        applyButton = addRenderableWidget(styledButton(applyX, height - FOOTER_H,
                 72, BTN_H, Component.translatable("waypointer.screen.painter.apply"),
                 b -> apply(), null));
-        removeButton = addRenderableWidget(styledButton(width - PAD_OUTER - 72 - GAP - 72, height - FOOTER_H,
+        removeConfirmUntil = 0;
+        removeButton = addRenderableWidget(styledButton(removeX, height - FOOTER_H,
                 72, BTN_H, Component.translatable("waypointer.screen.painter.remove"),
                 b -> removeOwnPaint(), null));
         undoButton = addRenderableWidget(new HistoryButton(width - PAD_OUTER - 48, 4, false, () -> moveHistory(false)));
@@ -161,6 +170,10 @@ public final class WaypointPainterScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
+        if (removeConfirmUntil != 0 && System.currentTimeMillis() > removeConfirmUntil) {
+            removeConfirmUntil = 0;
+            removeButton.setMessage(Component.translatable("waypointer.screen.painter.remove"));
+        }
         Layout layout = layout();
         g.fill(0, 0, width, height, SURFACE);
         String title = getTitle().getString();
@@ -291,7 +304,6 @@ public final class WaypointPainterScreen extends Screen {
                 Component.translatable("waypointer.screen.painter.picker.swatch"),
                 palette[selectedPalette], picked -> {
             palette[selectedPalette] = picked & 0xFFFFFF;
-            config.setWaypointPainterPalette(palette);
             refreshPaletteTooltip(selectedPalette);
             remember();
             snapshot = null;
@@ -354,7 +366,6 @@ public final class WaypointPainterScreen extends Screen {
             }
             System.arraycopy(imported.paletteCopy(), 0, palette, 0, palette.length);
             System.arraycopy(imported.pixelsCopy(), 0, pixels, 0, pixels.length);
-            config.setWaypointPainterPalette(palette);
             remember();
             refreshPaletteTooltips();
             snapshot = null;
@@ -393,7 +404,7 @@ public final class WaypointPainterScreen extends Screen {
         if (button != null) {
             button.setTooltip(Tooltip.create(Component.translatable(
                     "waypointer.screen.painter.palette.tooltip",
-                    slot + 1, String.format("%06X", palette[slot]))));
+                    slot + 1, String.format(Locale.ROOT, "%06X", palette[slot]))));
         }
     }
 
@@ -418,11 +429,19 @@ public final class WaypointPainterScreen extends Screen {
     }
 
     private void apply() {
+        config.setWaypointPainterPalette(palette);
         scope.apply(config, manager, snapshot());
         onClose();
     }
 
     private void removeOwnPaint() {
+        long now = System.currentTimeMillis();
+        if (now > removeConfirmUntil) {
+            removeConfirmUntil = now + REMOVE_CONFIRM_MS;
+            removeButton.setMessage(GuiTokens.colored(
+                    Component.translatable("waypointer.common.confirm"), GuiTokens.DANGER));
+            return;
+        }
         scope.clear(config, manager);
         onClose();
     }
@@ -631,7 +650,6 @@ public final class WaypointPainterScreen extends Screen {
         System.arraycopy(state.paint().pixelsCopy(), 0, pixels, 0, pixels.length);
         faceView = state.faceView();
         if (faceView == FaceView.ONE) cursorFace = WaypointPaint.Face.NORTH;
-        config.setWaypointPainterPalette(palette);
         refreshPaletteTooltips();
         if (faceViewButton != null) faceViewButton.setMessage(faceViewComponent());
         snapshot = null;

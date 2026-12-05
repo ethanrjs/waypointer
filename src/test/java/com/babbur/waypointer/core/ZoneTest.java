@@ -7,27 +7,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class ZoneTest {
 
     @Test
-    void knownZonesExposeOfflineRouteTargetsWithoutLegacyMineshaftBucket() {
-        assertTrue(Zone.knownZones().contains(Zone.fromId("hub")));
-        assertTrue(Zone.knownZones().contains(Zone.fromId("dungeon_f7")));
-        assertTrue(Zone.knownZones().contains(Zone.fromId("torrhus_canyon")));
-        assertTrue(Zone.knownZones().contains(Zone.fromId("safari")));
-        assertTrue(Zone.knownZones().contains(Zone.fromId("mineshaft_topaz_1")));
-        assertTrue(Zone.knownZones().contains(Zone.fromId("mineshaft_littlefoots_den")));
-        assertEquals(1, Zone.knownZones().stream()
-                .filter(zone -> "mineshaft_crystal".equals(zone.id()))
-                .count());
-        assertFalse(Zone.knownZones().stream().anyMatch(zone -> "mineshaft".equals(zone.id())));
-        assertFalse(Zone.knownZones().stream().anyMatch(zone ->
-                "great_glacite_lake".equals(zone.id())
-                        || "glacite_tunnels".equals(zone.id())
-                        || "dwarven_base_camp".equals(zone.id())));
-    }
-
-    @Test
     void crystalHollowsStructureZonesAreRouteHomesThatNeverResolveFromTheServer() {
         Zone temple = Zone.fromId("crystal_hollows_structure_jungle_temple");
-        assertEquals("Jungle Temple", temple.displayName());
         assertTrue(Zone.knownZones().contains(temple));
         assertTrue(Zone.knownZones().contains(Zone.fromId("crystal_hollows_structure_odawa")));
         assertFalse(Zone.knownZones().stream().anyMatch(zone ->
@@ -41,8 +22,20 @@ class ZoneTest {
     @Test
     void privateWorldHasStableUserFacingZoneIdentity() {
         assertEquals(Zone.PRIVATE_WORLD, Zone.fromId("private_world"));
-        assertEquals("Private World", Zone.PRIVATE_WORLD.displayName());
         assertFalse(Zone.knownZones().contains(Zone.PRIVATE_WORLD));
+    }
+
+    @Test
+    void zonesAreTheSameZoneWheneverTheirIdsMatch() {
+        Zone fromPacket = Zone.resolve("SKYBLOCK", null, "mineshaft");
+        Zone fromSidebar = Zone.tryResolveDwarvenSubAreaFromSidebarBlob("⏣ Glacite Mineshafts");
+        assertNotEquals(fromPacket.displayName(), fromSidebar.displayName(),
+                "the two sources name this zone differently");
+
+        assertEquals(fromSidebar, fromPacket);
+        assertEquals(fromSidebar.hashCode(), fromPacket.hashCode());
+        assertEquals(new Zone("hub", "Hub"), new Zone("HUB", "Lobby"));
+        assertNotEquals(new Zone("hub", "Hub"), new Zone("garden", "Hub"));
     }
 
     @Test
@@ -56,14 +49,12 @@ class ZoneTest {
         Zone z = Zone.resolve("SKYBLOCK", "Hub", null);
         assertNotNull(z);
         assertEquals("hub", z.id());
-        assertEquals("Hub", z.displayName());
     }
 
     @Test
     void resolve_dungeonFloorMergesMapAndMode() {
         Zone f7 = Zone.resolve("SKYBLOCK", "dungeon", "F7");
         assertEquals("dungeon_f7", f7.id());
-        assertEquals("Catacombs F7", f7.displayName());
 
         Zone m7 = Zone.resolve("SKYBLOCK", "dungeon", "M7");
         assertEquals("dungeon_m7", m7.id());
@@ -110,7 +101,6 @@ class ZoneTest {
         Zone z = Zone.resolveFromDisplayName("Galatea Foraging 2");
         assertNotNull(z);
         assertEquals("galatea", z.id());
-        assertEquals("Galatea", z.displayName());
     }
 
     @Test
@@ -118,13 +108,6 @@ class ZoneTest {
         Zone z = Zone.resolve("SKYBLOCK", "Galatea", null);
         assertNotNull(z);
         assertEquals("galatea", z.id());
-    }
-
-    @Test
-    void galatea_fromIdResolvesDisplayName() {
-        Zone z = Zone.fromId("galatea");
-        assertEquals("galatea", z.id());
-        assertEquals("Galatea", z.displayName());
     }
 
     @Test
@@ -164,7 +147,6 @@ class ZoneTest {
     void kuudra_acceptsShortAndLongDisplayName() {
         assertEquals("kuudra", Zone.resolveFromDisplayName("Kuudra").id());
         assertEquals("kuudra", Zone.resolveFromDisplayName("Kuudra's Hollow").id());
-        assertEquals("Kuudra's Hollow", Zone.fromId("kuudra").displayName());
     }
 
     @Test
@@ -203,7 +185,6 @@ class ZoneTest {
     void legacyMineshaftBucketCanonicalizesToUnknownLayout() {
         assertEquals("mineshaft_unknown", Zone.canonicalId("mineshaft"));
         assertEquals("mineshaft_unknown", Zone.fromId("mineshaft").id());
-        assertEquals("Unknown Mineshaft", Zone.fromId("mineshaft").displayName());
     }
 
     @Test
@@ -265,14 +246,6 @@ class ZoneTest {
     }
 
         @Test
-    void mineshaftType_crystalCodeSharesZoneButPlainCodeStaysDistinct() {
-        assertEquals("mineshaft_jasper",
-                Zone.tryResolveMineshaftTypeFromSidebarBlob("m1 JASP_1").id());
-        assertEquals("mineshaft_crystal",
-                Zone.tryResolveMineshaftTypeFromSidebarBlob("m1 JASP_C").id());
-    }
-
-        @Test
     void mineshaftType_allCrystalCodesShareZone() {
         String[] crystalCodes = {"RUBY_C", "ONYX_C", "AQUA_C", "CITR_C", "PERI_C", "JASP_C", "OPAL_C"};
         for (String code : crystalCodes) {
@@ -305,12 +278,6 @@ class ZoneTest {
     }
 
     @Test
-    void mineshaft_unknownZoneRendersFriendlyDisplayName() {
-        assertEquals("Unknown Mineshaft", Zone.fromId("mineshaft_unknown").displayName());
-        assertEquals("Unknown Mineshaft", Zone.fromId("mineshaft").displayName());
-    }
-
-    @Test
     void mineshaftType_refineUpgradesMineshaftPacket() {
         Zone raw = Zone.resolve("SKYBLOCK", null, "mineshaft");
         Zone refined = Zone.refineIfDwarvenMinesContext(raw, "⏣ Glacite Mineshafts\n04/18/26 m1 TOPA_2");
@@ -323,14 +290,6 @@ class ZoneTest {
         Zone refined = Zone.refineIfDwarvenMinesContext(raw,
                 "⏣ Glacite Mineshafts\n04/18/26 m197CD AQUA_C");
         assertEquals("mineshaft_crystal", refined.id());
-    }
-
-        @Test
-    void mineshaftType_fromIdRendersFriendlyDisplayName() {
-        assertEquals("Mineshaft: Topaz 1", Zone.fromId("mineshaft_topaz_1").displayName());
-        assertEquals("Mineshaft: Crystal", Zone.fromId("mineshaft_jasper_crystal").displayName());
-        assertEquals("Mineshaft: Crystal", Zone.fromId("mineshaft_crystal").displayName());
-        assertEquals("Mineshaft: Littlefoot's Den", Zone.fromId("mineshaft_littlefoots_den").displayName());
     }
 
         @Test

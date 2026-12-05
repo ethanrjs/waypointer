@@ -4,20 +4,14 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class DungeonStateTrackerTest {
-
-    @Test
-    void rejectsNullListeners() {
-        DungeonStateTracker tracker = tracker();
-
-        assertThrows(NullPointerException.class, () -> tracker.addRoomListener(null));
-    }
 
     @Test
     void dispatchUsesSnapshotAndContinuesAfterListenerFailure() {
@@ -39,6 +33,22 @@ class DungeonStateTrackerTest {
 
         assertEquals(2, laterCalls.get());
         assertEquals(1, addedDuringDispatchCalls.get());
+    }
+
+    @Test
+    void disconnectingLeavesTheCurrentRoom() {
+        DungeonStateTracker tracker = tracker();
+        List<DungeonRoom> seen = new ArrayList<>();
+        tracker.addRoomListener(seen::add);
+        tracker.setCurrentRoom(room(0));
+
+        tracker.onDisconnect();
+
+        assertEquals(2, seen.size());
+        assertNull(seen.get(1));
+        assertNull(tracker.currentRoom());
+        tracker.onDisconnect();
+        assertEquals(2, seen.size());
     }
 
     private static DungeonStateTracker tracker() {

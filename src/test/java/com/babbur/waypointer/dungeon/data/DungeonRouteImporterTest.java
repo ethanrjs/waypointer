@@ -445,6 +445,22 @@ class DungeonRouteImporterTest {
             """;
 
     @Test
+    void odinKeysForTheSameRoomKeepTheFirstAndCountTheRest() {
+        DungeonRouteImporter.Result result = DungeonRouteImporter.parse("""
+                {
+                  "Altar": [{"blockPos": {"x": 10, "y": 70, "z": 12}, "filled": false, "type": "SECRET"}],
+                  "Altar-2": [{"blockPos": {"x": 20, "y": 70, "z": 12}, "filled": false, "type": "SECRET"}]
+                }
+                """);
+
+        assertEquals(1, result.groups().size());
+        assertEquals(10, result.groups().getFirst().get(0).x());
+        assertEquals(1, result.waypointCount());
+        assertEquals(1, result.skippedVariants());
+        assertTrue(result.unmatchedRooms().isEmpty());
+    }
+
+    @Test
     void importsOdinPackWaypointsWithTypesTitlesAndColors() {
         DungeonRouteImporter.Result result = DungeonRouteImporter.parse(ODIN_PACK_JSON);
 
@@ -538,7 +554,8 @@ class DungeonRouteImporterTest {
         DungeonRouteImporter.Result aliases = DungeonRouteImporter.parse(odinAliases);
         assertEquals(1, aliases.groups().size());
         assertEquals(1, aliases.waypointCount());
-        assertEquals(2, aliases.groups().getFirst().get(0).x());
+        assertEquals(1, aliases.groups().getFirst().get(0).x());
+        assertEquals(1, aliases.skippedVariants());
     }
 
     @Test

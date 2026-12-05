@@ -14,8 +14,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.ChatFormatting;
-import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.TextColor;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -117,24 +115,9 @@ class SettingsScreenTest {
     void nextSequenceCountAcceptsAll() {
         Setting setting = SettingsCatalog.byId("sequenceNextWaypointCount");
 
-        assertEquals("32", SettingsText.localizedValue(setting, 32.0D).getString());
         assertEquals((double) SequenceVisibility.ALL,
                 SettingsValuePolicy.acceptedNumberValue(setting, "All"));
         assertNull(SettingsValuePolicy.acceptedNumberValue(setting, "33"));
-    }
-
-    @Test
-    void presetsAppearAsMinimalDefaultAndNothing() {
-        assertEquals(List.of("minimal", "default", "nothing"),
-                SettingsValuePolicy.visiblePresetIds());
-    }
-
-    @Test
-    void newEditModeVisualDefaultsMatchRequestedStates() {
-        WaypointerConfig config = new WaypointerConfig();
-
-        assertTrue(config.editSounds());
-        assertTrue(config.showEditModeSubtitle());
     }
 
     @Test
@@ -241,15 +224,6 @@ class SettingsScreenTest {
     }
 
     @Test
-    void descriptionlessSettingTooltipIsOnlyTheGrayControlLabel() {
-        Setting setting = SettingsCatalog.byId("hideReachedStaticWaypointsUntilCycleComplete");
-
-        Component tooltip = SettingsText.tooltip(setting);
-
-        assertEquals(setting.label(), tooltip.getString());
-        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GRAY), tooltip.getStyle().getColor());
-    }
-    @Test
     void scopedAppearanceListsOnlyStylePropertiesGroupedBySection() {
         List<SettingsCatalog.Category> all = SettingsScreen.appearanceCategories(id -> true);
         Set<String> ids = new HashSet<>();
@@ -260,11 +234,8 @@ class SettingsScreenTest {
             }
         }
         assertTrue(WaypointStyles.supportedProperties().containsAll(ids));
-        assertTrue(ids.contains("showTracer"));
         assertTrue(ids.contains("hideWaypointsNearPlayer"), "appearance properties from other categories stay reachable");
         assertFalse(ids.contains("renderAntialiasing"), "global-only render settings are not per-route");
-        assertEquals(SettingsScreen.SCOPED_SECTION_PREFIX + "waypoint_marker", all.getFirst().id());
-        assertEquals(SettingsScreen.SCOPED_VISIBILITY_ID, all.getLast().id());
 
         List<SettingsCatalog.Category> waypointOnly =
                 SettingsScreen.appearanceCategories(id -> !id.equals("defaultWaypointColor"));

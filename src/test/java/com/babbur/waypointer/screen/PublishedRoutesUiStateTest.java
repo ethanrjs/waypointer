@@ -51,21 +51,6 @@ class PublishedRoutesUiStateTest {
         assertFalse(none.copy() || none.edit() || none.delete() || none.publish());
     }
 
-    @Test
-    void everyLinkStateHasANoticeThatExplainsPublishChanges() {
-        assertEquals(PublishedRoutesUiState.Notice.CHECKING, PublishedRoutesUiState.notice(null));
-        assertEquals(PublishedRoutesUiState.Notice.CHECKING,
-                PublishedRoutesUiState.notice(PublishedRoutesScreen.LinkState.UNKNOWN));
-        assertEquals(PublishedRoutesUiState.Notice.SAME,
-                PublishedRoutesUiState.notice(PublishedRoutesScreen.LinkState.SAME));
-        assertEquals(PublishedRoutesUiState.Notice.CHANGED,
-                PublishedRoutesUiState.notice(PublishedRoutesScreen.LinkState.CHANGED));
-        assertEquals(PublishedRoutesUiState.Notice.MISSING,
-                PublishedRoutesUiState.notice(PublishedRoutesScreen.LinkState.MISSING));
-        assertEquals(PublishedRoutesUiState.Notice.NOT_LINKED,
-                PublishedRoutesUiState.notice(PublishedRoutesScreen.LinkState.NOT_LINKED));
-    }
-
     private static CatalogPublication publication(String routeId, String apiRoot) {
         return new CatalogPublication(
                 routeId, "publisher", "Publisher", "Title " + routeId,

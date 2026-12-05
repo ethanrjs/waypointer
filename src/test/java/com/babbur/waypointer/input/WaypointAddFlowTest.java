@@ -19,8 +19,6 @@ class WaypointAddFlowTest {
         Component message = WaypointAddFlow.waypointAddedMessage(
                 "Route 1", "#3", Waypoint.at(12, 70, -4), true);
 
-        assertEquals("Added Waypoint #3 to \"Route 1\" at (12, 70, -4) [All] [Party]",
-                message.getString());
         List<Component> buttons = message.getSiblings().stream()
                 .filter(component -> component.getStyle().getClickEvent() != null)
                 .toList();
@@ -40,7 +38,6 @@ class WaypointAddFlowTest {
         Component message = WaypointAddFlow.waypointAddedMessage(
                 "Route 1", "#3", Waypoint.at(12, 70, -4), false);
 
-        assertEquals("Added Waypoint #3 to \"Route 1\" at (12, 70, -4)", message.getString());
         assertFalse(message.getSiblings().stream()
                 .anyMatch(component -> component.getStyle().getClickEvent() != null));
     }

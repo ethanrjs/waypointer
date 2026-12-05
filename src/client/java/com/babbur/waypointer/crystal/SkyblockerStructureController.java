@@ -8,7 +8,6 @@ import java.net.http.HttpClient;
 import java.net.http.WebSocketHandshakeException;
 import java.time.Duration;
 import java.util.EnumSet;
-import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -141,9 +140,7 @@ public final class SkyblockerStructureController {
             leaveLobby();
             return;
         }
-        String host = client.getCurrentServer().ip.toLowerCase(Locale.ROOT).split(":", 2)[0];
-        if (!(host.equals("hypixel.net") || host.endsWith(".hypixel.net"))
-                || !StructureRelayProtocol.validServer(tracker.serverId().toLowerCase(Locale.ROOT))) {
+        if (!StructureRelayController.hypixelLobby(client.getCurrentServer().ip, tracker.serverId())) {
             leaveLobby();
             return;
         }

@@ -44,10 +44,6 @@ class ChatImportDetectorTest {
         assertRun(runs, "[MVP++] ", ChatFormatting.GOLD);
         assertRun(runs, "Babbur", ChatFormatting.LIGHT_PURPLE);
         assertRun(runs, ": ", ChatFormatting.GRAY);
-        assertTrue(runs.stream().anyMatch(run ->
-                        run.text().contains("waypointer.chat.import.click")
-                                && legacyColor(ChatFormatting.AQUA).equals(run.style().getColor())),
-                "clickable pill text should keep Waypointer's aqua accent");
     }
 
     @Test

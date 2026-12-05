@@ -434,9 +434,10 @@ public final class WaypointCodec {
             }
             failures.append("v9=").append(e.getMessage());
             Exception lastFailure = e;
+            LegacyStreamBody stream = new LegacyStreamBody(payload);
             for (int version = LEGACY_V8_WIRE_VERSION; version >= LEGACY_V1_WIRE_VERSION; version--) {
                 try {
-                    return decodeLegacyPayload(payload, version);
+                    return decodeLegacyPayload(payload, version, stream);
                 } catch (IOException | IllegalArgumentException legacyFailure) {
                     if (legacyFailure instanceof InflatedPayloadLimitException) {
                         throw new IllegalArgumentException("codec decode failed: "
@@ -533,9 +534,28 @@ public final class WaypointCodec {
         if (text == null) return Optional.empty();
         String trimmed = text.trim();
         if (!trimmed.startsWith(MAGIC)) return Optional.empty();
+        // V11 frames carry a CRC: read the label from a checked decode. The legacy peekers below
+        // inflate unchecked prefixes and invent labels from V11 (and some V10) bytes.
+        if (V11Codec.isPayload(trimmed)) {
+            try {
+                String label = V11Codec.decode(trimmed).label();
+                return label == null || label.isBlank() ? Optional.empty() : Optional.of(label);
+            } catch (IllegalArgumentException invalid) {
+                return Optional.empty();
+            }
+        }
         String payload = trimmed.substring(MAGIC.length(),
                 Math.min(trimmed.length(), MAGIC.length() + MAX_PEEK_PAYLOAD_CHARS));
         Optional<String> v10 = peekLabelV10(payload);
+        if (v10.isEmpty() && V10Transport.looksLikeV10(payload)) {
+            try {
+                // A whole V10 frame decodes (and is CRC-checked); only an unlabeled one gets here.
+                String label = decodeFull(trimmed).label();
+                return label == null || label.isBlank() ? Optional.empty() : Optional.of(label);
+            } catch (IllegalArgumentException notV10) {
+                // Not really V10: fall through to the legacy versions.
+            }
+        }
         if (v10.isPresent()) return v10;
         Optional<String> current = peekLabelCurrent(payload);
         if (current.isPresent()) return current;
@@ -576,7 +596,7 @@ public final class WaypointCodec {
         String label = "";
     }
 
-    private static final class InflatedPayloadLimitException extends IOException {
+    static final class InflatedPayloadLimitException extends IOException {
         InflatedPayloadLimitException(int maxOutputBytes) {
             super("inflated payload exceeds " + maxOutputBytes + " bytes");
         }
@@ -628,9 +648,10 @@ public final class WaypointCodec {
             }
             failures.append("v9=").append(e.getMessage());
             Exception lastFailure = e;
+            LegacyStreamBody stream = new LegacyStreamBody(payload);
             for (int version = LEGACY_V8_WIRE_VERSION; version >= LEGACY_V1_WIRE_VERSION; version--) {
                 try {
-                    return debugDecodeLegacyPayload(text, payload, t0, version);
+                    return debugDecodeLegacyPayload(text, payload, t0, version, stream);
                 } catch (IOException | IllegalArgumentException legacyFailure) {
                     if (legacyFailure instanceof InflatedPayloadLimitException) {
                         throw new IllegalArgumentException("codec debug decode failed: "
@@ -662,12 +683,13 @@ public final class WaypointCodec {
         return V10RouteCodec.decode(frame);
     }
 
-    private static Decoded decodeLegacyPayload(String payload, int version) throws IOException {
+    private static Decoded decodeLegacyPayload(String payload, int version, LegacyStreamBody stream)
+            throws IOException {
         return switch (version) {
-            case LEGACY_V8_WIRE_VERSION -> decodePayloadLegacyV8(payload);
-            case LEGACY_V7_WIRE_VERSION -> decodePayloadLegacyV7(payload);
-            case LEGACY_V6_WIRE_VERSION -> decodePayloadLegacyV6(payload);
-            case LEGACY_V5_WIRE_VERSION -> decodePayloadLegacyV5(payload);
+            case LEGACY_V8_WIRE_VERSION ->
+                    decodeBody(verifyAndStripChecksum(stream.inflated()), LEGACY_V8_WIRE_VERSION, false);
+            case LEGACY_V7_WIRE_VERSION, LEGACY_V6_WIRE_VERSION, LEGACY_V5_WIRE_VERSION ->
+                    decodeBody(stream.inflated(), version, false);
             case LEGACY_V4_WIRE_VERSION -> decodePayloadLegacyV4(payload);
             case LEGACY_V3_WIRE_VERSION -> decodePayloadV3(payload);
             case LEGACY_V2_WIRE_VERSION -> decodePayloadV2(payload);
@@ -676,22 +698,38 @@ public final class WaypointCodec {
         };
     }
 
-    private static Decoded decodePayloadLegacyV8(String payload) throws IOException {
-        byte[] compressed = AsciiStreamCodec.decode(unescapeHypixelEmotes(payload));
-        byte[] raw = verifyAndStripChecksum(inflate(compressed));
-        return decodeBody(raw, LEGACY_V8_WIRE_VERSION, false);
-    }
+    /**
+     * Wire v5 to v8 share one text decoding and one deflate stream and differ only in the body,
+     * so the stream is inflated once and each version reads the same bytes (or the same failure).
+     */
+    private static final class LegacyStreamBody {
+        private byte[] compressed;
+        private byte[] inflated;
+        private Exception failure;
 
-    private static Decoded decodePayloadLegacyV7(String payload) throws IOException {
-        return decodePayloadV3Shape(unescapeHypixelEmotes(payload), LEGACY_V7_WIRE_VERSION);
-    }
+        LegacyStreamBody(String payload) {
+            try {
+                compressed = AsciiStreamCodec.decode(unescapeHypixelEmotes(payload));
+                inflated = inflate(compressed);
+            } catch (IOException | IllegalArgumentException unreadable) {
+                failure = unreadable;
+            }
+        }
 
-    private static Decoded decodePayloadLegacyV6(String payload) throws IOException {
-        return decodePayloadV3Shape(unescapeHypixelEmotes(payload), LEGACY_V6_WIRE_VERSION);
-    }
+        byte[] compressed() throws IOException {
+            rethrowFailure();
+            return compressed;
+        }
 
-    private static Decoded decodePayloadLegacyV5(String payload) throws IOException {
-        return decodePayloadV3Shape(unescapeHypixelEmotes(payload), LEGACY_V5_WIRE_VERSION);
+        byte[] inflated() throws IOException {
+            rethrowFailure();
+            return inflated;
+        }
+
+        private void rethrowFailure() throws IOException {
+            if (failure instanceof IOException io) throw io;
+            if (failure instanceof IllegalArgumentException illegal) throw illegal;
+        }
     }
 
     private static Decoded decodePayloadLegacyV4(String payload) throws IOException {
@@ -1170,12 +1208,15 @@ public final class WaypointCodec {
     }
 
     private static DecodeDebug debugDecodeLegacyPayload(String input, String payload, long startNanos,
-                                                        int version) throws IOException {
+                                                        int version, LegacyStreamBody stream)
+            throws IOException {
         return switch (version) {
-            case LEGACY_V8_WIRE_VERSION -> debugDecodePayloadLegacyV8(input, payload, startNanos);
-            case LEGACY_V7_WIRE_VERSION -> debugDecodePayloadLegacyV7(input, payload, startNanos);
-            case LEGACY_V6_WIRE_VERSION -> debugDecodePayloadLegacyV6(input, payload, startNanos);
-            case LEGACY_V5_WIRE_VERSION -> debugDecodePayloadLegacyV5(input, payload, startNanos);
+            case LEGACY_V8_WIRE_VERSION -> buildDebugDecode(input, payload, startNanos,
+                    LEGACY_V8_WIRE_VERSION, false, stream.compressed(),
+                    verifyAndStripChecksum(stream.inflated()));
+            case LEGACY_V7_WIRE_VERSION, LEGACY_V6_WIRE_VERSION, LEGACY_V5_WIRE_VERSION ->
+                    buildDebugDecode(input, payload, startNanos, version, false,
+                            stream.compressed(), stream.inflated());
             case LEGACY_V4_WIRE_VERSION -> debugDecodePayload(input, payload,
                     unescapeHypixelEmotes(payload), startNanos, version, false);
             case LEGACY_V3_WIRE_VERSION -> debugDecodePayload(input, payload, startNanos, version, false);
@@ -1183,33 +1224,6 @@ public final class WaypointCodec {
                     debugDecodePayload(input, payload, startNanos, version, true);
             default -> throw new IllegalArgumentException("unsupported legacy wire version " + version);
         };
-    }
-
-    private static DecodeDebug debugDecodePayloadLegacyV8(String input, String payload, long startNanos)
-            throws IOException {
-        String decodePayload = unescapeHypixelEmotes(payload);
-        byte[] compressed = AsciiStreamCodec.decode(decodePayload);
-        byte[] raw = verifyAndStripChecksum(inflate(compressed));
-        return buildDebugDecode(input, payload, startNanos,
-                LEGACY_V8_WIRE_VERSION, false, compressed, raw);
-    }
-
-    private static DecodeDebug debugDecodePayloadLegacyV7(String input, String payload, long startNanos)
-            throws IOException {
-        return debugDecodePayload(input, payload, unescapeHypixelEmotes(payload),
-                startNanos, LEGACY_V7_WIRE_VERSION, false);
-    }
-
-    private static DecodeDebug debugDecodePayloadLegacyV6(String input, String payload, long startNanos)
-            throws IOException {
-        return debugDecodePayload(input, payload, unescapeHypixelEmotes(payload),
-                startNanos, LEGACY_V6_WIRE_VERSION, false);
-    }
-
-    private static DecodeDebug debugDecodePayloadLegacyV5(String input, String payload, long startNanos)
-            throws IOException {
-        return debugDecodePayload(input, payload, unescapeHypixelEmotes(payload),
-                startNanos, LEGACY_V5_WIRE_VERSION, false);
     }
 
     private static DecodeDebug debugDecodePayload(String input, String payload, long startNanos,
@@ -3481,7 +3495,8 @@ public final class WaypointCodec {
 
         int index(String s) {
             Integer v = idx.get(s == null ? "" : s);
-            return v == null ? 0 : v;
+            if (v == null) throw new IllegalStateException("string was never added to the pool");
+            return v;
         }
 
         void internWaypointName(String s) {

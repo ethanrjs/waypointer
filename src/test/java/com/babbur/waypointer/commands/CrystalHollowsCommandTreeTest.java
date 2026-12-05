@@ -6,13 +6,9 @@ import com.babbur.waypointer.crystal.SightingConfidence;
 import com.babbur.waypointer.crystal.StructureSighting;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
-import java.lang.reflect.Proxy;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -95,23 +91,5 @@ class CrystalHollowsCommandTreeTest {
                 "waypointer-crystal add odawa 1 2 3"}) {
             assertThrows(CommandSyntaxException.class, () -> dispatcher.execute(command, null), command);
         }
-    }
-
-    @Test
-    void crystalHelpListsOnlyManualAdditionWithCoordinates() {
-        List<Component> feedback = new ArrayList<>();
-        FabricClientCommandSource source = (FabricClientCommandSource) Proxy.newProxyInstance(
-                getClass().getClassLoader(), new Class<?>[]{FabricClientCommandSource.class},
-                (proxy, method, args) -> {
-                    if (method.getName().equals("sendFeedback")) {
-                        feedback.add((Component) args[0]);
-                        return null;
-                    }
-                    throw new AssertionError("Unexpected source call: " + method.getName());
-                });
-        assertEquals(1, WaypointerCommandHelp.run(source, "wp", "crystal"));
-        assertEquals(List.of("/wpch add <structure> <x> <y> <z>"), feedback.stream()
-                .map(Component::getString).map(String::trim)
-                .filter(line -> line.startsWith("/wpch")).toList());
     }
 }

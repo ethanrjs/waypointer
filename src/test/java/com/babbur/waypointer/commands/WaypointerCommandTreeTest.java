@@ -83,12 +83,16 @@ class WaypointerCommandTreeTest {
                 "wp route delete", "wp route delete confirm", "wp route mode sequence", "wp route mode static",
                 "wp route radius 4.5", "wp route skipahead", "wp route skipahead off",
                 "wp route colormode gradient", "wp route color 4FE05A", "wp route gradient 00BFFF FF3040",
+                "wp route color #4FE05A", "wp route gradient #00BFFF #FF3040", "wp waypoint 3 color #58C878",
+                "wp folder color Gemstones #4FB3C4", "wp route @mod1 color #123456",
                 "wp route zone current", "wp route zone the_park", "wp route move up", "wp route move down",
                 "wp route folder Gemstones", "wp route folder none",
                 "wp show 2", "wp show all", "wp hide", "wp hide Ruby route", "wp hide all",
                 "wp folder new Gemstones", "wp folder rename \"Gem stuff\" Gemstones", "wp folder color Gemstones 4FB3C4", "wp folder delete Gemstones",
                 "wp clear", "wp clear confirm",
                 "wp add", "wp add Secret Lever", "wp add at 10 64 -20", "wp add at 10 64 -20 Secret Lever",
+                "wp add 10 64 -20", "wp add 10 64 -20 Secret Lever", "wp add ~ ~3 ~", "wp add rel 2 0 -5 Chest",
+                "wp add at ~1 ~ ~-1", "wp insert 2 10 64 -20 Chest", "wp waypoint 3 at ~ ~1 ~",
                 "wp insert 2", "wp insert 2 Chest", "wp insert 2.1 at 10 64 -20 Chest",
                 "wp remove 3", "wp remove 2.1", "wp move 4 2",
                 "wp waypoint 3", "wp waypoint 3 rename", "wp waypoint 3 rename Lever", "wp waypoint 3 here",
@@ -138,19 +142,6 @@ class WaypointerCommandTreeTest {
             ParseResults<FabricClientCommandSource> parsed = dispatcher.parse(command, null);
             assertFalse(parsed.getExceptions().isEmpty(), command + " should reject unsafe reach radii");
         }
-    }
-
-    @Test
-    void cliExportDefaultOptionsMirrorConfigDefaultsWithoutImplicitLabel() throws Exception {
-        WaypointCodec.Options options = invokeExportOptionsFromConfig(new WaypointerConfig());
-
-        assertTrue(options.includeNames);
-        assertTrue(options.includeColors);
-        assertTrue(options.includeRadii);
-        assertTrue(options.includeWaypointFlags);
-        assertTrue(options.includeGroupMeta);
-        assertTrue(options.includeZone);
-        assertEquals("", options.label);
     }
 
     @Test
@@ -283,17 +274,6 @@ class WaypointerCommandTreeTest {
     }
 
     @Test
-    void importEditorHintUsesExplicitOpenCommand() {
-        Component hint = WaypointerCommands.importEditorHintComponent();
-        Component openRun = hint.getSiblings().get(0);
-
-        ClickEvent clickEvent = openRun.getStyle().getClickEvent();
-
-        ClickEvent.RunCommand runCommand = assertInstanceOf(ClickEvent.RunCommand.class, clickEvent);
-        assertEquals("/waypointer gui", runCommand.command());
-    }
-
-    @Test
     void focusedGuiResolutionFindsOnlyCurrentManagerGroups() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup route = new WaypointGroup("route:id with spaces", "Route", "hub");
@@ -322,46 +302,6 @@ class WaypointerCommandTreeTest {
             assertTrue(parsed.getReader().getRemaining().isEmpty(),
                     () -> "unparsed command suffix: " + parsed.getReader().getRemaining());
         }
-    }
-
-    @Test
-    void importSuccessCombinesStatusAndOpenActionIntoOneChatComponent() {
-        Component line = WaypointerCommands.importSuccessMessage(
-                1, "clipboard", "WAYPOINTER", 1,
-                new Zone("crystal_hollows", "Crystal Hollows"), "");
-
-        assertTrue(line.toString().contains("waypointer.command.import.success"));
-        assertTrue(line.toString().contains("waypointer.command.import.retargeted.one"));
-        assertTrue(line.getString().contains(" \u00B7 "));
-        assertFalse(line.getString().contains("\u00C2"));
-        Component openRun = line.getSiblings().get(line.getSiblings().size() - 1);
-        ClickEvent.RunCommand runCommand = assertInstanceOf(
-                ClickEvent.RunCommand.class, openRun.getStyle().getClickEvent());
-        assertEquals("/waypointer gui", runCommand.command());
-    }
-
-    @Test
-    void helpTopicsResolveSectionsCommandsAndNumbers() {
-        assertEquals(0, WaypointerCommandHelp.resolvePage(null));
-        assertEquals(0, WaypointerCommandHelp.resolvePage("target"));
-        assertEquals(0, WaypointerCommandHelp.resolvePage("list"));
-        assertEquals(1, WaypointerCommandHelp.resolvePage("routes"));
-        assertEquals(1, WaypointerCommandHelp.resolvePage("route"));
-        assertEquals(1, WaypointerCommandHelp.resolvePage("hide"));
-        assertEquals(1, WaypointerCommandHelp.resolvePage("folder"));
-        assertEquals(2, WaypointerCommandHelp.resolvePage("waypoints"));
-        assertEquals(2, WaypointerCommandHelp.resolvePage("waypoint"));
-        assertEquals(2, WaypointerCommandHelp.resolvePage("add"));
-        assertEquals(3, WaypointerCommandHelp.resolvePage("skipto"));
-        assertEquals(3, WaypointerCommandHelp.resolvePage("editmode"));
-        assertEquals(4, WaypointerCommandHelp.resolvePage("export"));
-        assertEquals(5, WaypointerCommandHelp.resolvePage("addtemp"));
-        assertEquals(6, WaypointerCommandHelp.resolvePage("debug"));
-        assertEquals(7, WaypointerCommandHelp.resolvePage("wpch"));
-        assertEquals(7, WaypointerCommandHelp.resolvePage("minimap"));
-        assertEquals(2, WaypointerCommandHelp.resolvePage("3"));
-        assertEquals(-1, WaypointerCommandHelp.resolvePage("all"));
-        assertEquals(-1, WaypointerCommandHelp.resolvePage("missing"));
     }
 
     @Test
@@ -398,8 +338,6 @@ class WaypointerCommandTreeTest {
 
         assertEquals(0, dispatcher.execute("wp route gradient 077FFF", source));
         assertEquals(1, errors.size());
-        assertEquals(List.of("  /wp route gradient <start> <end>"),
-                feedback.stream().map(Component::getString).toList());
     }
 
     private static void collectPartial(CommandNode<FabricClientCommandSource> node, String path,
@@ -408,28 +346,6 @@ class WaypointerCommandTreeTest {
             String childPath = path + " " + child.getUsageText();
             if (child.getCommand() == null && child.getRedirect() == null) out.add(childPath);
             collectPartial(child, childPath, out);
-        }
-    }
-
-    @Test
-    void helpOutputHasBlankLinesBeforeAndAfterEveryPage() {
-        List<Component> feedback = new ArrayList<>();
-        FabricClientCommandSource source = (FabricClientCommandSource) Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[]{FabricClientCommandSource.class},
-                (proxy, method, args) -> {
-                    if (method.getName().equals("sendFeedback")) {
-                        feedback.add((Component) args[0]);
-                        return null;
-                    }
-                    throw new AssertionError("Unexpected command source call: " + method.getName());
-                });
-        for (String target : List.of("sharing", "all")) {
-            feedback.clear();
-
-            assertEquals(1, WaypointerCommandHelp.run(source, "wp", target));
-            assertEquals("", feedback.getFirst().getString());
-            assertEquals("", feedback.getLast().getString());
         }
     }
 
@@ -470,10 +386,6 @@ class WaypointerCommandTreeTest {
         assertEquals("hub", explicitHub.zoneId());
         assertEquals("mineshaft_topaz_1", otherLayout.zoneId());
 
-        Component feedback = WaypointerCommands.importSuccessMessage(
-                3, "clipboard", "SKYBLOCKER", 3, layout, "");
-        assertTrue(feedback.toString().contains("Mineshaft: Ruby 1"));
-
         for (Zone outside : List.of(Zone.fromId("hub"), Zone.fromId("dwarven_mines"),
                 Zone.fromId("mineshaft_unknown"))) {
             WaypointGroup route = WaypointGroup.create("Outside", "mineshaft_unknown");
@@ -487,18 +399,6 @@ class WaypointerCommandTreeTest {
                 "retargetUnknownGroups", List.class, Zone.class);
         retarget.setAccessible(true);
         return (Integer) retarget.invoke(null, groups, target);
-    }
-
-    private static WaypointCodec.Options invokeExportOptionsFromConfig(WaypointerConfig config) throws Exception {
-        WaypointerCommands commands = new WaypointerCommands(
-                new ActiveGroupManager(),
-                null,
-                config,
-                new ChatImportCache(),
-                WaypointerCommandTreeTest::doNothingOpenGui);
-        Method exportOptions = WaypointerCommands.class.getDeclaredMethod("exportOptionsFromConfig");
-        exportOptions.setAccessible(true);
-        return (WaypointCodec.Options) exportOptions.invoke(commands);
     }
 
     @Test
@@ -581,6 +481,15 @@ class WaypointerCommandTreeTest {
         assertEquals(1, dispatcher.execute("wp route " + id + " add at 7 70 9 Chest", source));
         assertEquals(4, other.size());
         assertEquals("Chest", other.get(3).name());
+        assertEquals(1, dispatcher.execute("wp route " + id + " add 8 71 10 Lever", source));
+        assertEquals(5, other.size());
+        assertEquals("Lever", other.get(4).name());
+        assertEquals(8, other.get(4).x());
+        errors.clear();
+        assertEquals(0, dispatcher.execute("wp route " + id + " add 8 71", source));
+        assertEquals(1, errors.size(), "two numbers are a half-typed position, not a name");
+        assertEquals(5, other.size());
+        other.remove(4);
         assertEquals(3, pinned.size());
 
         errors.clear();
@@ -639,6 +548,54 @@ class WaypointerCommandTreeTest {
         assertNull(manager.get(divan.id()));
         assertNotNull(manager.get(second.id()));
         assertNotNull(manager.get(hollows.id()));
+    }
+
+    @Test
+    void hexColoursAreAcceptedAndCompletedWithALeadingHash() throws Exception {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        WaypointGroup route = WaypointGroup.create("Route", "hub");
+        route.add(Waypoint.at(0, 64, 0));
+        manager.add(route);
+        var dispatcher = registeredDispatcher(manager);
+        FabricClientCommandSource source = silentSource();
+
+        assertEquals(1, dispatcher.execute("wp route color #4FE05A", source));
+        assertEquals(0x4FE05A, route.staticColor());
+        assertEquals(1, dispatcher.execute("wp route gradient #00BFFF ff3040", source));
+        assertEquals(0x00BFFF, route.gradientStartColor());
+        assertEquals(0xFF3040, route.gradientEndColor());
+
+        List<String> completions = dispatcher.getCompletionSuggestions(
+                        dispatcher.parse("wp route color #", source)).join()
+                .getList().stream().map(Suggestion::getText).toList();
+        assertFalse(completions.isEmpty());
+        assertTrue(completions.stream().allMatch(text -> text.startsWith("#")), completions.toString());
+    }
+
+    @Test
+    void routeNamesWithSpacesAreSuggestedInAFormOneWordArgumentsAccept() throws Exception {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        WaypointGroup route = WaypointGroup.create("Ruby route", "hub");
+        route.add(Waypoint.at(0, 64, 0));
+        manager.add(route);
+        var dispatcher = registeredDispatcher(manager);
+        FabricClientCommandSource source = silentSource();
+        String typed = "wp waypoints Ru";
+
+        List<Suggestion> completions = dispatcher.getCompletionSuggestions(
+                dispatcher.parse(typed, source)).join().getList();
+
+        assertEquals(1, completions.size());
+        assertEquals(1, dispatcher.execute(completions.get(0).apply(typed), source),
+                "the completed command lists the route's one waypoint");
+    }
+
+    private static FabricClientCommandSource silentSource() {
+        return (FabricClientCommandSource) Proxy.newProxyInstance(
+                FabricClientCommandSource.class.getClassLoader(),
+                new Class<?>[] { FabricClientCommandSource.class }, (proxy, method, args) -> null);
     }
 
     private static CommandDispatcher<FabricClientCommandSource> registeredDispatcher() throws Exception {

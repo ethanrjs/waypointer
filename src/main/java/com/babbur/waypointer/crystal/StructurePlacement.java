@@ -5,7 +5,8 @@ import com.babbur.waypointer.core.Waypoint;
 /**
  * Where a structure-relative route sits in the world: the world block its stored origin maps to,
  * and how many quarter turns (clockwise seen from above) the structure is rotated. Points turn about
- * the centre of the pivot block, so block centres stay block centres.
+ * the centre of the pivot block like whole blocks do ({@link Waypoint#mirrorPrecise}), so block
+ * centres stay block centres and every point stays in the block {@link #blockToWorld} names.
  */
 public record StructurePlacement(CrystalHollowsPosition pivot, int quarterTurns) {
 
@@ -47,9 +48,9 @@ public record StructurePlacement(CrystalHollowsPosition pivot, int quarterTurns)
 
     static int[] turnPoint(int x, int z, int turns) {
         return switch (Math.floorMod(turns, 4)) {
-            case 1 -> new int[] { S - z, x };
-            case 2 -> new int[] { S - x, S - z };
-            case 3 -> new int[] { z, S - x };
+            case 1 -> new int[] { Waypoint.mirrorPrecise(z), x };
+            case 2 -> new int[] { Waypoint.mirrorPrecise(x), Waypoint.mirrorPrecise(z) };
+            case 3 -> new int[] { z, Waypoint.mirrorPrecise(x) };
             default -> new int[] { x, z };
         };
     }

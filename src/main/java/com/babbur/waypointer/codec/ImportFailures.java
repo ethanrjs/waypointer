@@ -59,7 +59,7 @@ public final class ImportFailures {
 
     public static Kind classify(String payload, Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause.getClass().getSimpleName().equals("InflatedPayloadLimitException")) return Kind.TOO_LARGE;
+            if (cause instanceof WaypointCodec.InflatedPayloadLimitException) return Kind.TOO_LARGE;
             if (cause.getCause() == cause) break;
         }
         String message = failure == null || failure.getMessage() == null ? "" : failure.getMessage().trim();

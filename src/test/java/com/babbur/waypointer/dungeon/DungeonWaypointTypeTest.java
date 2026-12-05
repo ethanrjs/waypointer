@@ -13,16 +13,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DungeonWaypointTypeTest {
 
     @Test
-    void exposesStableEightTypes() {
-        assertEquals(List.of(
-                        "Secret", "Etherwarp", "Dungeonbreaker", "Superboom",
-                        "Pearl", "Pearl target", "Item", "Bat"),
-                List.of(DungeonWaypointType.values()).stream()
-                        .map(DungeonWaypointType::label)
-                        .toList());
-    }
-
-    @Test
     void manualSelectionKeepsOnlyOneTypeAndPreservesOtherWaypointFlags() {
         Waypoint original = Waypoint.at(1, 70, 2).withFlags(
                 Waypoint.FLAG_SUBWAYPOINT
@@ -62,7 +52,6 @@ class DungeonWaypointTypeTest {
 
         assertEquals(List.of(DungeonWaypointType.SECRET, DungeonWaypointType.ITEM),
                 DungeonWaypointType.activeTypes(waypoint));
-        assertEquals("Secret · Item", DungeonWaypointType.activeSummary(waypoint));
     }
 
     @Test

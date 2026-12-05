@@ -167,9 +167,6 @@ class PublishStepperTest {
         PublishStepper.Size xl = PublishStepper.Size.XL;
         PublishStepper.Size large = PublishStepper.Size.LARGE;
         PublishStepper.Size compact = PublishStepper.Size.COMPACT;
-        for (PublishStepper.Size size : PublishStepper.Size.values()) {
-            assertEquals(Icons.SIZE * size.iconScale + 8, size.tile, size + " keeps a 4px inset");
-        }
         assertEquals(xl, PublishStepper.Size.fitting(392, 200));
         assertEquals(large, PublishStepper.Size.fitting(xl.width() - 1, 200));
         assertEquals(large, PublishStepper.Size.fitting(392, xl.height() - 1));

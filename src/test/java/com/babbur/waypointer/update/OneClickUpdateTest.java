@@ -5,11 +5,15 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -172,6 +176,102 @@ class OneClickUpdateTest {
 
         Files.writeString(staged, "planted");
         assertFalse(pending.isRelease("1.12.2", listed));
+    }
+
+    @Test
+    void theLatestBackupAndTheInstallerLogSurviveTheNextLaunch(@TempDir Path root) throws IOException {
+        Path mods = Files.createDirectories(root.resolve("mods"));
+        Path staging = Files.createDirectories(root.resolve("update"));
+        Path current = Files.writeString(mods.resolve("waypointer-1.12.1-mc26.2.jar"), "old");
+        Path staged = Files.writeString(staging.resolve("waypointer-1.12.2-mc26.2.jar"), "new");
+        Path log = Files.writeString(staging.resolve(UpdateInstaller.LOG_FILE), "installed");
+        Path helper = Files.createDirectories(staging.resolve("installer"));
+        Files.writeString(helper.resolve("stdin"), "");
+        Path backups = staging.resolve(UpdateInstaller.BACKUP_DIR);
+        assertTrue(UpdateInstaller.install(staging, staged, UpdateInstaller.sha512(staged), current, 1));
+        Path updated = mods.resolve("waypointer-1.12.2-mc26.2.jar");
+
+        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.2", updated).isEmpty());
+
+        assertEquals("old", Files.readString(backups.resolve(current.getFileName())));
+        assertEquals("installed", Files.readString(log));
+        assertFalse(Files.exists(helper));
+
+        Path next = Files.writeString(staging.resolve("waypointer-1.12.3-mc26.2.jar"), "newer");
+        assertTrue(UpdateInstaller.install(staging, next, UpdateInstaller.sha512(next), updated, 1));
+        try (var kept = Files.list(backups)) {
+            assertEquals(List.of(updated.getFileName()), kept.map(Path::getFileName).toList());
+        }
+        assertEquals("new", Files.readString(backups.resolve(updated.getFileName())));
+    }
+
+    @Test
+    void aStagedUpdateWhoseInstallerKeepsFailingIsDiscarded(@TempDir Path root) throws IOException {
+        Path staging = Files.createDirectories(root.resolve("update"));
+        Path running = Files.writeString(root.resolve("waypointer-1.12.1-mc26.2.jar"), "old");
+        Path staged = Files.writeString(staging.resolve("waypointer-1.12.2-mc26.2.jar"), "new");
+        new StagedUpdate(staging, "1.12.2", staged, HASH, running).save();
+
+        for (int attempt = 0; attempt < StagedUpdate.MAX_INSTALL_ATTEMPTS; attempt++) {
+            StagedUpdate.resumeOrClean(staging, "1.12.1", running).orElseThrow().recordInstallAttempt();
+        }
+
+        assertTrue(StagedUpdate.resumeOrClean(staging, "1.12.1", running).isEmpty());
+        assertFalse(Files.exists(staged));
+        assertFalse(Files.exists(staging.resolve(UpdateInstaller.PENDING_FILE)));
+        assertEquals("old", Files.readString(running));
+    }
+
+    @Test
+    void aDownloadWhoseReadsStopIsClosedOnceTheStallLimitPasses() {
+        AtomicLong now = new AtomicLong();
+        AtomicInteger closes = new AtomicInteger();
+        WaypointerUpdates.DownloadGuard guard = new WaypointerUpdates.DownloadGuard(now::get, 100);
+        guard.check();
+        guard.watch(closes::incrementAndGet);
+
+        now.set(99);
+        guard.check();
+        assertFalse(guard.stalled());
+
+        guard.progressed();
+        now.set(198);
+        guard.check();
+        assertFalse(guard.stalled(), "progress restarts the wait");
+        assertEquals(0, closes.get());
+
+        now.set(199);
+        guard.check();
+        assertTrue(guard.stalled());
+        assertEquals(1, closes.get());
+    }
+
+    @Test
+    void cancellingADownloadClosesItsBodyEvenWhenTheBodyArrivesLater() throws IOException {
+        AtomicInteger closes = new AtomicInteger();
+        WaypointerUpdates.DownloadGuard guard = new WaypointerUpdates.DownloadGuard(() -> 0L, 100);
+        guard.requireActive();
+
+        guard.cancel();
+        guard.watch(closes::incrementAndGet);
+
+        assertEquals(1, closes.get());
+        assertThrows(IOException.class, guard::requireActive);
+        assertFalse(guard.stalled());
+    }
+
+    @Test
+    void aDownloadFailureIsNeverShownInTheExceptionsOwnWords() {
+        for (Throwable error : List.of(
+                new IllegalStateException("api.github.com", new UnknownHostException("api.github.com")),
+                new IllegalStateException(null, new ConnectException()),
+                new IllegalStateException(new IOException("secret-folder/download.part")),
+                new RuntimeException())) {
+            String shown = WaypointerUpdates.failureText(error);
+            assertFalse(shown.isBlank());
+            assertFalse(shown.contains("github"));
+            assertFalse(shown.contains("secret-folder"));
+        }
     }
 
     private static String version(String number, String type, String gameVersion, String fileName, String url) {

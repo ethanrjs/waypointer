@@ -580,6 +580,108 @@ class DefaultWaypointerApiTest {
     }
 
     @Test
+    void createdRoutesKeepTheColorsTheirSpecsName() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointerApi api = new DefaultWaypointerApi(manager);
+
+        for (RouteLoadMode mode : RouteLoadMode.values()) {
+            String groupId = api.createRoute(RouteSpec.builder()
+                    .name("Colored")
+                    .zoneId("hub")
+                    .loadMode(mode)
+                    .waypoint(WaypointSpec.at(0, 64, 0).color(0xFF0000))
+                    .waypoint(WaypointSpec.at(1, 64, 0).color(0x00FF00))
+                    .waypoint(WaypointSpec.at(2, 64, 0).color(0x0000FF))
+                    .build());
+            assertEquals(List.of(0xFF0000, 0x00FF00, 0x0000FF), colorsOf(api, groupId), mode.toString());
+
+            assertTrue(api.addWaypoint(groupId, WaypointSpec.at(3, 64, 0).color(0x123456)));
+            assertEquals(List.of(0xFF0000, 0x00FF00, 0x0000FF, 0x123456), colorsOf(api, groupId),
+                    mode.toString());
+        }
+    }
+
+    @Test
+    void aColoredWaypointAddedToAGradientRouteKeepsItsColor() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointerApi api = new DefaultWaypointerApi(manager);
+        String groupId = api.createRoute(RouteSpec.builder()
+                .name("Gradient")
+                .loadMode(RouteLoadMode.SEQUENCE)
+                .waypoint(WaypointSpec.at(0, 64, 0))
+                .waypoint(WaypointSpec.at(1, 64, 0))
+                .build());
+        assertEquals(WaypointGroup.GradientMode.AUTO, manager.get(groupId).gradientMode(),
+                "a route whose specs name no colors keeps its gradient");
+
+        assertTrue(api.addWaypoint(groupId, WaypointSpec.at(2, 64, 0).color(0x123456)));
+        assertTrue(api.addWaypoint(groupId, WaypointSpec.at(3, 64, 0)));
+
+        assertEquals(0x123456, colorsOf(api, groupId).get(2));
+    }
+
+    @Test
+    void routeOverlaysKeepTheColorsTheirSpecsName() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointerApi api = new DefaultWaypointerApi(manager);
+
+        WaypointerHandle overlay = api.showRouteOverlay(RouteOverlaySpec.builder()
+                .name("Overlay")
+                .zoneId("hub")
+                .loadMode(RouteLoadMode.SEQUENCE)
+                .waypoint(WaypointSpec.at(1, 2, 3).color(0xFF0000))
+                .waypoint(WaypointSpec.at(4, 5, 6).color(0x0000FF))
+                .build());
+
+        assertEquals(List.of(0xFF0000, 0x0000FF), api.allGroups().stream()
+                .filter(WaypointGroupSnapshot::temporary)
+                .findFirst().orElseThrow()
+                .waypoints().stream().map(WaypointSnapshot::color).toList());
+        overlay.close();
+    }
+
+    @Test
+    void waypointReferencesSurviveAGradientRepaint() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointerApi api = new DefaultWaypointerApi(manager);
+        String groupId = api.createRoute(RouteSpec.builder()
+                .name("Route")
+                .loadMode(RouteLoadMode.SEQUENCE)
+                .waypoint(WaypointSpec.at(1, 2, 3).name("first"))
+                .waypoint(WaypointSpec.at(4, 5, 6).name("second"))
+                .build());
+        WaypointReference second = api.savedRoutes().get(0).waypointReferences().get(1);
+
+        assertTrue(api.addWaypoint(groupId, WaypointSpec.at(7, 8, 9).name("third")));
+        assertNotEquals(second.expected().color(), manager.get(groupId).get(1).color(),
+                "adding a waypoint repainted the route");
+
+        assertTrue(api.updateWaypoint(second, WaypointSpec.at(4, 5, 7).name("second")));
+        assertEquals(7, manager.get(groupId).get(1).z());
+    }
+
+    @Test
+    void offThreadCallFailsInsteadOfWaitingForeverAndNeverLandsLate() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        List<Runnable> neverRun = new ArrayList<>();
+        WaypointerApi api = new DefaultWaypointerApi(
+                manager, () -> false, neverRun::add, new WaypointerConfig(), 50L);
+
+        assertThrows(IllegalStateException.class,
+                () -> api.createRoute(RouteSpec.builder().name("Late").build()));
+
+        neverRun.forEach(Runnable::run);
+        assertTrue(manager.allGroups().isEmpty(), "a call reported as failed must not take effect later");
+    }
+
+    private static List<Integer> colorsOf(WaypointerApi api, String groupId) {
+        return api.savedRoutes().stream()
+                .filter(group -> group.id().equals(groupId))
+                .findFirst().orElseThrow()
+                .waypoints().stream().map(WaypointSnapshot::color).toList();
+    }
+
+    @Test
     void listenerHandlesUnsubscribeCleanly() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointerApi api = new DefaultWaypointerApi(manager);

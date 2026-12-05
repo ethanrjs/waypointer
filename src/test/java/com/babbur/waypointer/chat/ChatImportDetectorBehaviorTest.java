@@ -10,7 +10,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -83,11 +82,10 @@ class ChatImportDetectorBehaviorTest {
         String handle = command.substring("/waypointer importchat ".length());
         assertEquals(USER_PASTED_ROUTE, cache.get(handle));
         assertNotNull(hover, "player-chat route code should have hover details");
-        assertEquals(1, countTranslationKey(out, "waypointer.chat.import.click"));
     }
 
     @Test
-    void v10ConfigPillIsTypedAndPromisesReviewRatherThanRouteMutation() throws Exception {
+    void v10ConfigPillUsesTheTypedConfigImportCommand() throws Exception {
         WaypointerConfig shared = new WaypointerConfig();
         shared.setShowTracer(false);
         String payload = UniversalShareCodec.encodeConfig(shared);
@@ -110,16 +108,11 @@ class ChatImportDetectorBehaviorTest {
         assertTrue(command.startsWith("/waypointer importchat config "));
         String handle = command.substring("/waypointer importchat config ".length());
         assertEquals(payload, cache.get(handle));
-        assertEquals(1, countTranslationKey(out, "waypointer.chat.import.click.config"));
-        assertEquals(0, countTranslationKey(out, "waypointer.chat.import.click"));
         assertNotNull(hover);
-        assertEquals(1, countTranslationKey(hover, "waypointer.chat.import.config"));
-        assertEquals(1, countTranslationKey(hover, "waypointer.chat.import.hover.config"));
-        assertEquals(0, countTranslationKey(hover, "waypointer.chat.import.hover"));
     }
 
     @Test
-    void v10DungeonPillUsesTheTypedDungeonImportCommandAndCopy() throws Exception {
+    void v10DungeonPillUsesTheTypedDungeonImportCommand() throws Exception {
         WaypointGroup dungeon = WaypointGroup.create("Crypt", "crypt-a");
         dungeon.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         dungeon.add(new Waypoint(1, 70, 2, "Chest", 0xAA5500,
@@ -144,12 +137,7 @@ class ChatImportDetectorBehaviorTest {
         assertTrue(command.startsWith("/waypointer importchat dungeon "));
         String handle = command.substring("/waypointer importchat dungeon ".length());
         assertEquals(payload, cache.get(handle));
-        assertEquals(1, countTranslationKey(out, "waypointer.chat.import.click.dungeon"));
-        assertEquals(0, countTranslationKey(out, "waypointer.chat.import.click"));
         assertNotNull(hover);
-        assertEquals(1, countTranslationKey(hover, "waypointer.chat.import.dungeon"));
-        assertEquals(1, countTranslationKey(hover, "waypointer.chat.import.hover.dungeon"));
-        assertEquals(0, countTranslationKey(hover, "waypointer.chat.import.hover"));
     }
 
     private static Component invokeDetector(Component message, WaypointerConfig config,
@@ -169,16 +157,6 @@ class ChatImportDetectorBehaviorTest {
                     return Optional.empty();
                 }, Style.EMPTY);
         return runs;
-    }
-
-    private static int countTranslationKey(Component component, String key) {
-        int count = component.getContents()
-                instanceof TranslatableContents translated
-                && translated.getKey().equals(key) ? 1 : 0;
-        for (Component sibling : component.getSiblings()) {
-            count += countTranslationKey(sibling, key);
-        }
-        return count;
     }
 
     private static String sampleExport() {

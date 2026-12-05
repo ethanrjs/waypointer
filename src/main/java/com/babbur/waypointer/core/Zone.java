@@ -36,6 +36,17 @@ public record Zone(String id, String displayName) {
         }
     }
 
+    /** A zone is its id; the display name depends on which source reported it. */
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof Zone zone && id.equals(zone.id);
+    }
+
+    @Override
+    public int hashCode() {
+        return id.hashCode();
+    }
+
     private record Def(String id, String displayName,
                        BiPredicate<String, String> matches,
                        Predicate<String> displayMatches) {
@@ -239,6 +250,21 @@ public record Zone(String id, String displayName) {
         return isCrystalMineshaftType(t) ? MINESHAFT_CRYSTAL_DISPLAY_NAME : "Mineshaft: " + t.rawName();
     }
 
+    /** Layout code every crystal mineshaft shares; they all use one layout. */
+    public static final String MINESHAFT_CRYSTAL_LAYOUT_CODE = "CRYSTAL";
+
+    /**
+     * The scoreboard layout code of a mineshaft zone, such as {@code TUNG_1}, or
+     * {@link #MINESHAFT_CRYSTAL_LAYOUT_CODE} for the shared crystal layout; null for anything else.
+     */
+    public static String mineshaftLayoutCode(String zoneId) {
+        if (zoneId == null || zoneId.isBlank()) return null;
+        String canonical = canonicalId(zoneId);
+        if (MINESHAFT_CRYSTAL_ZONE_ID.equals(canonical)) return MINESHAFT_CRYSTAL_LAYOUT_CODE;
+        MineshaftType type = mineshaftTypeById(canonical);
+        return type == null ? null : type.code();
+    }
+
     private static boolean isCrystalMineshaftType(MineshaftType t) {
         return t.idSuffix().endsWith("_crystal");
     }
@@ -313,6 +339,11 @@ public record Zone(String id, String displayName) {
                 return new Zone(canonicalMineshaftId(t), canonicalMineshaftDisplayName(t));
             }
         }
+        // A known zone's own display name maps back to it: sanitising "Mineshaft: Littlefoot's Den"
+        // or "Goblin Queen's Den" would invent a zone nothing ever shows.
+        for (Zone known : KNOWN_ZONES) {
+            if (cleaned.equalsIgnoreCase(known.displayName())) return known;
+        }
         return new Zone(sanitizeId(cleaned), cleaned);
     }
 
@@ -358,7 +389,7 @@ public record Zone(String id, String displayName) {
         Zone mineshaftType = tryResolveMineshaftTypeFromSidebarBlob(colorStrippedSidebarText);
         if (mineshaftType != null) return mineshaftType;
         Zone sub = tryResolveDwarvenSubAreaFromSidebarBlob(colorStrippedSidebarText);
-        if (sub != null) return sub.equals(packetZone) ? packetZone : sub;
+        if (sub != null && !sub.equals(packetZone)) return sub;
         if ("mineshaft_unknown".equals(id)) return fromId("mineshaft_unknown");
         return packetZone;
     }
@@ -366,6 +397,8 @@ public record Zone(String id, String displayName) {
     public static String canonicalId(String id) {
         if (id == null || id.isBlank()) return "unknown";
         String normalized = id.trim().toLowerCase(Locale.ROOT);
+        // trim() also drops control characters isBlank() keeps, so "" must not become "".
+        if (normalized.isEmpty()) return "unknown";
         if (isLegacyDwarvenSurfaceZoneId(normalized)) {
             return DWARVEN_MINES_ZONE_ID;
         }

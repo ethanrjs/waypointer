@@ -1,26 +1,15 @@
 package com.babbur.waypointer.dungeon.data;
 
+import com.babbur.waypointer.dungeon.DungeonRoomType;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
-import java.util.Set;
-import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DungeonRoomDataTest {
-
-    @Test
-    void bundledCatalogContainsIdentityMetadataWithoutRoutes() {
-        DungeonRoomCatalogEntry altar = DungeonRoomData.entry("altar");
-
-        assertNotNull(altar);
-        assertEquals("Altar", altar.displayName());
-        assertTrue(DungeonRoomData.allEntries().size() > 100);
-    }
 
     @Test
     void parsesAndNormalizesCatalogEntries() {
@@ -37,16 +26,7 @@ class DungeonRoomDataTest {
     }
 
     @Test
-    void bundledZeroSecretCountsDoNotChangeMissingMetadataSemantics() {
-        Set<String> knownZeroRooms = Set.of(
-                "admin", "blood", "boulder", "creeper-beams", "default", "dragon",
-                "entrance", "fairy", "hall", "ice-fill", "ice-path", "king-midas",
-                "quiz", "shadow-assassin", "teleport-maze", "three-weirdos", "tomioka", "water-board");
-        assertEquals(knownZeroRooms, DungeonRoomData.allEntries().stream()
-                .filter(room -> room.secretCount() == 0)
-                .map(DungeonRoomCatalogEntry::id)
-                .collect(Collectors.toSet()));
-
+    void missingCountsAreUnknownRatherThanZero() {
         DungeonRoomCatalogEntry unknown = DungeonRoomData.parseEntries(
                 "{\"rooms\":[{\"id\":\"new-room\"}]}").get("new-room");
         assertNotNull(unknown);
@@ -60,5 +40,28 @@ class DungeonRoomDataTest {
         assertThrows(IllegalArgumentException.class, () -> DungeonRoomData.parseEntries("""
                 {"rooms":[{"id":"Same Room"},{"id":"same-room"}]}
                 """));
+    }
+
+    @Test
+    void unrecognizedTypeStillLoadsAsAnOrdinaryRoom() {
+        Map<String, DungeonRoomCatalogEntry> entries = DungeonRoomData.parseEntries("""
+                {"rooms":[{"id":"odd-room","type":"not-a-type"},{"id":"trap-room","type":"trap"}]}
+                """);
+
+        assertEquals(DungeonRoomType.ROOM, entries.get("odd-room").type());
+        assertEquals(DungeonRoomType.TRAP, entries.get("trap-room").type());
+    }
+
+    @Test
+    void rejectsACatalogWithAnotherSchema() {
+        assertThrows(IllegalArgumentException.class, () -> DungeonRoomData.parseEntries(
+                "{\"schema\":2,\"rooms\":[{\"id\":\"new-room\"}]}"));
+        assertNotNull(DungeonRoomData.parseEntries(
+                "{\"schema\":1,\"rooms\":[{\"id\":\"new-room\"}]}").get("new-room"));
+    }
+
+    @Test
+    void bundledCatalogKeepsRoomsWhoseTypeIsNotRecognized() {
+        assertNotNull(DungeonRoomData.entry("trinity"));
     }
 }

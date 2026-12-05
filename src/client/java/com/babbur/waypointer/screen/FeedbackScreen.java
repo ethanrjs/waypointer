@@ -265,6 +265,7 @@ public final class FeedbackScreen extends Screen {
                 status = tr("images.picker.failed", "The file picker could not open. Try again or send without images.").getString();
                 rebuild = true;
             } else if (path != null) attachImage(path);
+            else rebuild = true;
         });
     }
 
@@ -348,6 +349,7 @@ public final class FeedbackScreen extends Screen {
             if (!controls.isEmpty()) {
                 int direction = (event.modifiers() & InputCompat.MOD_SHIFT) != 0 ? -1 : 1;
                 int index = controls.indexOf(getFocused());
+                if (index < 0 && direction < 0) index = 0;
                 AbstractWidget next = controls.get(Math.floorMod(index + direction, controls.size()));
                 for (BodyWidget row : bodyWidgets) {
                     if (row.widget() != next) continue;

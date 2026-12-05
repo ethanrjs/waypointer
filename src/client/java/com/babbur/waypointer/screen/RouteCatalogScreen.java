@@ -183,6 +183,10 @@ public final class RouteCatalogScreen extends Screen {
     private int dropdownBottom;
     private int descriptionScroll;
     private int descriptionMaxScroll;
+    private CatalogRouteSummary detailTextRoute;
+    private int detailTextWidth;
+    private String detailFactsText = "";
+    private List<FormattedCharSequence> detailDescriptionLines = List.of();
 
     public RouteCatalogScreen(Screen parent, RouteCatalogClient catalogClient) {
         this(parent, catalogClient, WaypointerClient.manager());
@@ -947,6 +951,7 @@ public final class RouteCatalogScreen extends Screen {
         manualRefreshAllowedAtNanos = now + MANUAL_REFRESH_COOLDOWN_NANOS;
         displayedRefreshCooldownSeconds = -1;
         session.clearPages();
+        previewFailures.clear();
         refreshCatalog();
     }
 
@@ -1223,15 +1228,18 @@ public final class RouteCatalogScreen extends Screen {
         return null;
     }
 
-    private CatalogRouteDetails validateDetails(
+    static CatalogRouteDetails validateDetails(
             CatalogRouteSummary requested, CatalogRouteDetails details) {
         try {
             return CatalogProtocol.validateDetails(requested, details);
         } catch (IllegalArgumentException changed) {
-            throw new IllegalArgumentException(
-                    Component.translatable(
-                            "waypointer.screen.route_catalog.error.route_changed").getString(),
-                    changed);
+            throw new RouteChangedException(changed);
+        }
+    }
+
+    static final class RouteChangedException extends IllegalArgumentException {
+        RouteChangedException(IllegalArgumentException cause) {
+            super(cause.getMessage(), cause);
         }
     }
 
@@ -1334,7 +1342,8 @@ public final class RouteCatalogScreen extends Screen {
     }
 
     private void renderListState(GuiGraphicsExtractor graphics) {
-        if (listLoading && !appending) {
+        // An edited search has cleared the list but not asked yet: that is loading, not "no results".
+        if ((listLoading && !appending) || browser.searchPending()) {
             GuiTokens.drawPlaceholder(graphics, font, listX, listY, listX + listW, listY + routeRowsHeight(),
                     Icons.Icon.CLOCK, Component.translatable("waypointer.screen.route_catalog.status.loading"),
                     TEXT_DIM);
@@ -1398,6 +1407,15 @@ public final class RouteCatalogScreen extends Screen {
                             : "waypointer.screen.route_catalog.details.select"), TEXT_DIM);
             return null;
         }
+        int wrapWidth = Math.max(1, available - GAP);
+        if (route != detailTextRoute || wrapWidth != detailTextWidth) {
+            detailTextRoute = route;
+            detailTextWidth = wrapWidth;
+            detailFactsText = detailFacts(route);
+            detailDescriptionLines = font.split(route.description().isBlank()
+                    ? Component.translatable("waypointer.screen.route_catalog.description.empty")
+                    : Component.literal(route.description()), wrapWidth);
+        }
 
         int y = detailY + pad;
         int iconTop = y - 1;
@@ -1417,7 +1435,7 @@ public final class RouteCatalogScreen extends Screen {
         y += DETAIL_LINE_H + 3;
         CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, route, x, y, available, mouseX, mouseY);
         y += DETAIL_LINE_H + 1;
-        String facts = detailFacts(route);
+        String facts = detailFactsText;
         String shownFacts = GuiTokens.ellipsize(font, facts, available);
         graphics.text(font, shownFacts, x, y, TEXT_MUTED, false);
         dateTooltip(graphics, route, facts.equals(shownFacts) ? x + font.width(facts) : -1, y, mouseX, mouseY);
@@ -1431,8 +1449,7 @@ public final class RouteCatalogScreen extends Screen {
 
         // The map takes whatever the description does not need, so short descriptions no longer
         // leave the lower half of the panel empty and long ones keep at least three lines.
-        int descriptionLines = font.split(Component.literal(route.description().isBlank() ? " "
-                : route.description()), Math.max(1, available - GAP)).size();
+        int descriptionLines = route.description().isBlank() ? 1 : detailDescriptionLines.size();
         int descriptionNeed = DETAIL_LINE_H * Math.max(3, Math.min(descriptionLines, 8));
         int mapH = Math.max(0, Math.min(300, bottom - y - stateH - GAP - descriptionNeed));
         CatalogRoutePreview.Point hovered = null;
@@ -1450,10 +1467,7 @@ public final class RouteCatalogScreen extends Screen {
 
         int bodyMaxH = Math.max(0, bottom - y);
         if (bodyMaxH >= DETAIL_LINE_H) {
-            Component body = route.description().isBlank()
-                    ? Component.translatable("waypointer.screen.route_catalog.description.empty")
-                    : Component.literal(route.description());
-            drawWrapped(graphics, body, x, y, available, bodyMaxH,
+            drawWrapped(graphics, detailDescriptionLines, x, y, available, bodyMaxH,
                     route.description().isBlank() ? TEXT_MUTED : TEXT_DIM);
         }
         return hovered;
@@ -1484,7 +1498,7 @@ public final class RouteCatalogScreen extends Screen {
 
     static void dateTooltip(GuiGraphicsExtractor graphics, Font font,
                             CatalogRouteSummary route, int factsRight, int y, int mouseX, int mouseY) {
-        if (factsRight < 0) return;
+        if (factsRight < 0 || mouseX >= factsRight || mouseY < y - 1 || mouseY >= y + 9) return;
         Component age = ageLabel(route.updatedAt().isBlank() ? route.createdAt() : route.updatedAt());
         if (age == null) return;
         int ageLeft = factsRight - font.width(age);
@@ -1566,11 +1580,9 @@ public final class RouteCatalogScreen extends Screen {
                 : Component.translatable(base + "years", years);
     }
 
-    private void drawWrapped(GuiGraphicsExtractor graphics, Component text,
+    private void drawWrapped(GuiGraphicsExtractor graphics, List<FormattedCharSequence> split,
                              int x, int y, int width, int maxHeight, int color) {
         maxHeight = Math.max(DETAIL_LINE_H, maxHeight / DETAIL_LINE_H * DETAIL_LINE_H);
-        List<FormattedCharSequence> split = font.split(
-                text, Math.max(1, width - GAP));
         int contentHeight = split.size() * DETAIL_LINE_H;
         descriptionMaxScroll = Math.max(0, contentHeight - maxHeight);
         descriptionScroll = Math.min(descriptionScroll, descriptionMaxScroll);
@@ -1849,6 +1861,9 @@ public final class RouteCatalogScreen extends Screen {
                 default -> "waypointer.screen.route_catalog.error.request_failed";
             };
             return Component.translatable(key);
+        }
+        if (cause instanceof RouteChangedException) {
+            return Component.translatable("waypointer.screen.route_catalog.error.route_changed");
         }
         if (cause instanceof IllegalArgumentException || cause instanceof IllegalStateException) {
             return Component.translatable("waypointer.screen.route_catalog.error.unreadable");

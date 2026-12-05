@@ -1,7 +1,9 @@
 package com.babbur.waypointer.crystal;
 
 import java.text.Normalizer;
+import java.util.HashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,6 +21,7 @@ public final class CrystalHollowsSidebar {
     private static final Pattern FORMATTING = Pattern.compile("§.");
     private static final Pattern COMBINING_MARK = Pattern.compile("\\p{M}+");
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Map<String, CrystalHollowsStructure> STRUCTURES_BY_AREA = structuresByArea();
 
     private CrystalHollowsSidebar() {}
 
@@ -31,13 +34,19 @@ public final class CrystalHollowsSidebar {
 
     public static CrystalHollowsStructure structureForArea(String area) {
         String normalized = normalizeName(area);
+        CrystalHollowsStructure structure = STRUCTURES_BY_AREA.get(normalized);
+        if (structure != null) return structure;
+        return "khazad-dm".equals(normalized) ? CrystalHollowsStructure.KHAZAD_DUM : null;
+    }
+
+    private static Map<String, CrystalHollowsStructure> structuresByArea() {
+        Map<String, CrystalHollowsStructure> byArea = new HashMap<>();
         for (CrystalHollowsStructure structure : CrystalHollowsStructure.values()) {
-            if (structure.sidebarName() != null
-                    && normalizeName(structure.sidebarName()).equals(normalized)) {
-                return structure;
+            if (structure.sidebarName() != null) {
+                byArea.putIfAbsent(normalizeName(structure.sidebarName()), structure);
             }
         }
-        return "khazad-dm".equals(normalized) ? CrystalHollowsStructure.KHAZAD_DUM : null;
+        return Map.copyOf(byArea);
     }
 
     public static CrystalHollowsZone zoneForArea(String area) {

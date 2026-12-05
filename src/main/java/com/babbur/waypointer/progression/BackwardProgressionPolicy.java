@@ -46,6 +46,12 @@ public final class BackwardProgressionPolicy {
     public static boolean retreatIfReached(WaypointGroup group, boolean enabled,
                                            double px, double py, double pz) {
         int target = reachedEarlierIndex(group, enabled, px, py, pz);
+        if (group != null && group.stepBackPaused()) {
+            // A manual skip or jump paused stepping back; it resumes once no earlier waypoint
+            // is in reach, so the waypoint the player skipped from cannot pull them back.
+            if (target < 0) group.resumeStepBack();
+            return false;
+        }
         if (target < 0) return false;
         group.setCurrentTargetIndex(target);
         if (group.currentIndex() != target) return false;

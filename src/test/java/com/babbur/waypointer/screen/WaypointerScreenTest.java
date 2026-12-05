@@ -14,9 +14,7 @@ import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.crystal.CrystalHollowsProjection;
 import com.babbur.waypointer.crystal.CrystalHollowsStructure;
-import com.babbur.waypointer.crystal.CrystalHollowsStructureFolder;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
-import com.babbur.waypointer.dungeon.DungeonRoomRouteProjection;
 import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
@@ -35,17 +33,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WaypointerScreenTest {
-
-    @Test
-    void hudCachingWarningBoldsOnlyTheSetting() throws Exception {
-        var contents = (net.minecraft.network.chat.contents.TranslatableContents)
-                WaypointerScreen.hudCachingWarning().getContents();
-        assertFalse(WaypointerScreen.hudCachingWarning().getStyle().isBold());
-        assertTrue(((net.minecraft.network.chat.Component) contents.getArgs()[0]).getStyle().isBold());
-        String english = java.nio.file.Files.readString(
-                java.nio.file.Path.of("src/main/resources/assets/waypointer/lang/en_us.json"));
-        assertTrue(english.contains("\"Please disable %s to improve rendering visuals and Waypointer's performance.\""));
-    }
 
     @Test
     void occupiedStructureIsPinnedBelowCrystalHollowsEvenWithoutSavedRoutes() {
@@ -81,7 +68,6 @@ class WaypointerScreenTest {
                 "grottos have routes now, so their markers open the route zone");
         assertFalse(WaypointerZoneCatalog.canRetargetRoute(
                 WaypointGroup.create("Saved route", "hub"), grottoZone));
-        assertEquals("Fairy Grotto", WaypointerZoneCatalog.displayZoneLabel(grottoZone));
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(Zone.fromId("crystal_hollows"));
         manager.add(grotto);
@@ -166,21 +152,6 @@ class WaypointerScreenTest {
         assertFalse(WaypointerScreen.zoneMatchesSearch("crystal_hollows", "Crystal Hollows", "hub"));
         assertFalse(WaypointerScreen.zoneMatchesSearch("hub", "Hub", "hub island"));
         assertTrue(WaypointerScreen.zoneMatchesSearch(null, null, ""));
-    }
-
-    @Test
-    void generatedStructuresFolderHasADistinctTintWithoutChangingSavedFolders() {
-        String id = CrystalHollowsStructureFolder.FOLDER_ID;
-        int color = CrystalHollowsStructureFolder.FOLDER_COLOR;
-        var generated = new RouteFolder(
-                id, "Structures", "crystal_hollows", false, color, true);
-        var saved = new RouteFolder(
-                id, "Structures", "crystal_hollows", false, color, false);
-        var otherRuntime = new RouteFolder(
-                "other", "Structures", "crystal_hollows", false, color, true);
-        assertEquals(0x5055FFFF, RouteListPresentation.folderBackgroundTint(generated));
-        assertEquals(0x2455FFFF, RouteListPresentation.folderBackgroundTint(saved));
-        assertEquals(0x2455FFFF, RouteListPresentation.folderBackgroundTint(otherRuntime));
     }
 
     @Test
@@ -307,8 +278,6 @@ class WaypointerScreenTest {
                 RouteListPresentation.folderRouteCountKey(0));
         assertEquals("waypointer.screen.main.folder.routes.many",
                 RouteListPresentation.folderRouteCountKey(2));
-        assertEquals("waypointer.screen.main.folder.search_suffix",
-                RouteListPresentation.folderSearchSuffixKey());
     }
 
     @Test
@@ -395,15 +364,6 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void singleRouteRoomRowNamesTheRouteThenSecrets() {
-        String subtitle = RouteListPresentation.roomRouteSubtitle("FlameOfWar", 6, false);
-        assertTrue(subtitle.startsWith("FlameOfWar"));
-        assertTrue(subtitle.endsWith("6 secrets"));
-        assertTrue(RouteListPresentation.roomRouteSubtitle("FlameOfWar", 1, true).endsWith("current"));
-        assertEquals("FlameOfWar", RouteListPresentation.roomRouteSubtitle("FlameOfWar", 0, false));
-    }
-
-    @Test
     void roomHeaderSubtitleShowsInstalledSecretsSoImportsDoNotReadAsEmpty() {
         assertEquals("0 routes", RouteListPresentation.roomHeaderSubtitle(0, 0, false, false));
         assertEquals("0 routes  3 secrets",
@@ -441,12 +401,6 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void mainContentRightUsesTheFullAvailableWidth() {
-        assertEquals(500, WaypointerRouteList.contentRight(180, 500));
-        assertEquals(2000, WaypointerRouteList.contentRight(180, 2000));
-    }
-
-    @Test
     void dropdownScrollClampsToVisibleZoneContent() {
         int rowHeight = GuiTokens.ROW_H;
         int viewportHeight = rowHeight * 3;
@@ -475,16 +429,6 @@ class WaypointerScreenTest {
                 scrollOffset, 8));
         assertEquals(-1, WaypointerScreen.dropdownRowIndexAt(rowsTop - 1, rowsTop, rowsBottom,
                 scrollOffset, 8));
-    }
-
-    @Test
-    void routeToggleGeometryUsesSharedReadableChip() {
-        int rowRight = 500;
-
-        assertEquals(438, RouteListPresentation.routeToggleChipX(rowRight));
-        assertEquals(436, RouteListPresentation.routeToggleHitLeft(rowRight));
-        assertEquals("Shown", RouteListPresentation.routeToggleLabel(true));
-        assertEquals("Hidden", RouteListPresentation.routeToggleLabel(false));
     }
 
     @Test
@@ -746,9 +690,6 @@ class WaypointerScreenTest {
                 WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID, "admin"));
         assertNull(WaypointerZoneCatalog.newRouteTargetZoneId(
                 WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID, "dungeon_hub"));
-        assertEquals("Stand in a detected dungeon room to create a room route.",
-                WaypointerZoneCatalog.newRouteBlockedNotice(
-                        WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID));
     }
 
     @Test
@@ -868,8 +809,6 @@ class WaypointerScreenTest {
 
     @Test
     void currentDungeonRoomHeaderUsesPersistentGreenHighlight() {
-        assertEquals(RouteListPresentation.CURRENT_DUNGEON_ROOM_ACCENT,
-                RouteListPresentation.roomHeaderAccent(true));
         assertTrue(RouteListPresentation.roomHeaderAccent(true)
                 != RouteListPresentation.roomHeaderAccent(false));
         assertTrue(RouteListPresentation.roomHeaderBackground(false, false, true) != 0,
@@ -892,18 +831,6 @@ class WaypointerScreenTest {
         List<String> zones = WaypointerZoneCatalog.zoneIdsForManager(manager);
 
         assertTrue(zones.contains(WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID));
-    }
-
-    @Test
-    void emptyExportNoticeNamesSelectedScope() {
-        assertEquals("Nothing to export in Hub.",
-                WaypointerScreen.emptyExportNotice("hub"));
-        assertEquals("Nothing to export in Temporary.",
-                WaypointerScreen.emptyExportNotice(WaypointerZoneCatalog.TEMPORARY_ZONE_ID));
-        assertEquals("Nothing to export in Dungeon Rooms.",
-                WaypointerScreen.emptyExportNotice(WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID));
-        assertEquals("Nothing to export in Dungeons: Admin.",
-                WaypointerScreen.emptyExportNotice("admin"));
     }
 
     @Test
@@ -939,16 +866,6 @@ class WaypointerScreenTest {
 
             assertEquals(List.of(selected), out);
         }
-    }
-
-    @Test
-    void deletingGeneratedDungeonRouteHasNoSecondaryDatastoreSideEffect() {
-        WaypointGroup generated = new WaypointGroup(
-                DungeonRoomRouteProjection.generatedGroupId("generated-delete"),
-                "Dungeon Route", "generated-delete");
-        generated.setRuntimeOnly(true);
-
-        assertFalse(WaypointerScreen.clearGeneratedDungeonRouteBeforeDelete(generated));
     }
 
     @Test

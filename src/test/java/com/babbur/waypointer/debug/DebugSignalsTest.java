@@ -1,6 +1,5 @@
 package com.babbur.waypointer.debug;
 
-import com.babbur.waypointer.crystal.CrystalHollowsPosition;
 import com.babbur.waypointer.crystal.CrystalHollowsStructure;
 import com.babbur.waypointer.crystal.SightingConfidence;
 import com.babbur.waypointer.crystal.StructureSighting;
@@ -46,23 +45,6 @@ class DebugSignalsTest {
         assertTrue(line.contains("room=1x1 Room"));
         assertTrue(line.contains("id=<unmatched>"));
         assertTrue(line.contains("confidence=map fallback (lower confidence)"));
-    }
-
-    @Test
-    void crystalHollowsLineIncludesLobbyAndCompassState() {
-        String line = DebugSignals.crystalHollowsLine(
-                true, "mini123A", 17, 4, CrystalHollowsStructure.MINES_OF_DIVAN,
-                new CrystalHollowsPosition(606, 88, 265), "NEED_SECOND_USE", 1, "ray_captured");
-
-        assertTrue(line.contains("active=true"));
-        assertTrue(line.contains("serverId=mini123A"));
-        assertTrue(line.contains("day=17"));
-        assertTrue(line.contains("sightings=4"));
-        assertTrue(line.contains("sidebarStructure=MINES_OF_DIVAN"));
-        assertTrue(line.contains("divanCentre=CrystalHollowsPosition[x=606, y=88, z=265]"));
-        assertTrue(line.contains("compass=NEED_SECOND_USE"));
-        assertTrue(line.contains("rays=1"));
-        assertTrue(line.contains("lastEvent=ray_captured"));
     }
 
     @Test

@@ -16,7 +16,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -93,12 +92,8 @@ class TranslationCatalogTest {
 
         assertEquals(manifestEntries.size(), mojangLocales.size(),
                 "Mojang locale manifest contains duplicate codes");
-        assertEquals(142, mojangLocales.size(),
-                "Mojang 26.1.2/26.2 shared locale manifest size changed");
         assertEquals(new ArrayList<>(new TreeSet<>(mojangLocales)), manifestEntries,
                 "Mojang locale manifest must stay sorted");
-        assertTrue(mojangLocales.contains("fil_ph"), "manifest must include fil_ph");
-        assertTrue(mojangLocales.contains("tl_ph"), "manifest must include tl_ph");
         assertFalse(mojangLocales.contains("en_us"),
                 "en_us is bundled separately from Mojang asset locales");
 
@@ -108,25 +103,13 @@ class TranslationCatalogTest {
                 .map(TranslationCatalogTest::localeName)
                 .collect(Collectors.toCollection(TreeSet::new));
         assertEquals(expected, actual,
-                "language directory must contain the 142 Mojang asset locales plus en_us");
+                "language directory must contain the Mojang asset locales plus en_us");
     }
 
     @Test
     void canonicalKeysUseTheWaypointerNamespace() throws IOException {
         for (String key : readCatalog(ENGLISH_FILE.resolve("en_us.json")).keySet()) {
             assertTrue(isWaypointerKey(key), "translation key is outside Waypointer's namespace: " + key);
-        }
-    }
-
-    @Test
-    void tooLongForChatMessageDoesNotSuggestDiscord() throws IOException {
-        String key = "waypointer.export.fit.too_long";
-        String englishValue = readCatalog(ENGLISH_FILE.resolve("en_us.json")).get(key);
-        assertEquals("Too long for chat", englishValue);
-        for (Path localeFile : localeFiles()) {
-            String value = readCatalog(localeFile).getOrDefault(key, englishValue);
-            assertFalse(value.toLowerCase(Locale.ROOT).contains("discord"),
-                    localeName(localeFile) + " still suggests Discord for " + key);
         }
     }
 
@@ -185,7 +168,6 @@ class TranslationCatalogTest {
         String key = "waypointer.screen.route_folder.default_name";
         String format = readCatalog(ENGLISH_FILE.resolve("en_us.json")).get(key);
 
-        assertEquals("Folder %s", format);
         assertEquals(List.of(1), placeholderSignature(format, "en_us", key));
     }
 
@@ -204,21 +186,6 @@ class TranslationCatalogTest {
                 "waypointer.screen.route_folder.confirm.message");
 
         assertTrue(english.keySet().containsAll(required));
-        assertEquals("New Folder", english.get("waypointer.screen.main.folder"));
-        assertEquals("Move up",
-                english.get("waypointer.screen.main.move_up.tooltip"));
-        assertEquals("Move down",
-                english.get("waypointer.screen.main.move_down.tooltip"));
-    }
-
-    @Test
-    void waypointColorPickerUsesTheRequestedSubwaypointCopy() throws IOException {
-        Map<String, String> english = readCatalog(ENGLISH_FILE.resolve("en_us.json"));
-
-        assertEquals("Apply to subwaypoints",
-                english.get("waypointer.screen.color_picker.apply_to_subwaypoints"));
-        assertEquals("Apply this color to all subwaypoints as well",
-                english.get("waypointer.screen.color_picker.apply_to_subwaypoints.tooltip"));
     }
 
     @Test

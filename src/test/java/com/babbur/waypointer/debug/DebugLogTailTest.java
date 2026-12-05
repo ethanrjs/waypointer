@@ -16,11 +16,11 @@ class DebugLogTailTest {
     void returnsOnlyRecentRelevantLines(@TempDir Path directory) throws Exception {
         Path log = directory.resolve("latest.log");
         Files.writeString(log, String.join("\n",
-                "[INFO] ordinary minecraft line",
-                "[INFO] [Waypointer] loaded routes",
-                "[WARN] renderer warning",
-                "[INFO] another ordinary line",
-                "[ERROR] newest failure"));
+                "[12:00:00] [Render thread/INFO]: ordinary minecraft line",
+                "[12:00:01] [Render thread/INFO]: [Waypointer] loaded routes",
+                "[12:00:02] [Render thread/WARN]: renderer warning",
+                "[12:00:03] [Render thread/INFO]: another ordinary line",
+                "[12:00:04] [Worker-Main-1/ERROR]: newest failure"));
 
         List<String> lines = DebugLogTail.readRelevant(log, 2);
 
@@ -38,13 +38,13 @@ class DebugLogTailTest {
     void keepsBoundedStackTraceContextAfterAnError(@TempDir Path directory) throws Exception {
         Path log = directory.resolve("latest.log");
         Files.writeString(log, String.join("\n",
-                "[ERROR] Failed to render a Waypointer path",
+                "[12:00:00] [Render thread/ERROR]: Failed to render a path",
                 "java.lang.IllegalStateException: broken renderer",
                 "\tat com.example.Renderer.draw(Renderer.java:42)",
                 "\tat com.example.Client.tick(Client.java:9)",
                 "Caused by: java.lang.IllegalArgumentException: bad target",
                 "\tat com.example.Path.find(Path.java:7)",
-                "[INFO] ordinary line after the stack trace"));
+                "[12:00:01] [Render thread/INFO]: ordinary line after the stack trace"));
 
         List<String> lines = DebugLogTail.readRelevant(log, 20);
 

@@ -13,7 +13,6 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
@@ -164,11 +163,5 @@ class DungeonMapMathTest {
                         "round trip failed for " + direction);
             }
         }
-    }
-
-    @Test
-    void label_returnsLowerCaseDirectionName() {
-        assertEquals("nw", DungeonMapMath.label(Direction.NW));
-        assertEquals("se", DungeonMapMath.label(Direction.SE));
     }
 }

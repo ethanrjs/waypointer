@@ -74,8 +74,8 @@ public final class DebugLogTail {
         return lower.contains("waypointer")
                 || lower.contains("exception")
                 || lower.contains("caused by:")
-                || lower.contains("[error]")
-                || lower.contains("[warn]")
+                || lower.contains("/error]")
+                || lower.contains("/warn]")
                 || isThrowableHeader(line);
     }
 

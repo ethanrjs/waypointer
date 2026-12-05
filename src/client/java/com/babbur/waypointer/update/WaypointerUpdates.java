@@ -9,15 +9,20 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.api.metadata.ModOrigin;
 import net.minecraft.SharedConstants;
 
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.Reader;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URLEncoder;
+import java.net.UnknownHostException;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -32,6 +37,10 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -49,12 +58,22 @@ public final class WaypointerUpdates {
     static final String GITHUB_RELEASE_BY_TAG =
             "https://api.github.com/repos/ethanrjs/waypointer/releases/tags/v";
     private static final int MAX_LISTING_BYTES = 4 * 1024 * 1024;
+    private static final long STALL_NANOS = TimeUnit.SECONDS.toNanos(30);
+    // No translation key exists for these yet; the exception itself only goes to the log.
+    private static final String FAILURE_UNREACHABLE = "Could not reach the download server.";
+    private static final String FAILURE_OTHER = "The update could not be downloaded.";
 
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "Waypointer updater");
         thread.setDaemon(true);
         return thread;
     });
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "Waypointer update watchdog");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static final Object INSTALL_LOCK = new Object();
 
     private static volatile String installedVersion = "";
     private static volatile AvailableUpdate available;
@@ -66,6 +85,8 @@ public final class WaypointerUpdates {
     private static volatile String failure;
     private static volatile boolean lookupStarted;
     private static volatile boolean preview;
+    private static volatile DownloadGuard downloading;
+    private static volatile Optional<Path> runningJar;
 
     private WaypointerUpdates() {
     }
@@ -163,36 +184,69 @@ public final class WaypointerUpdates {
         UpdateRelease target = release;
         Path current = currentJar();
         if (preview || !canInstall() || target == null || current == null) return;
-        phase = Phase.DOWNLOADING;
-        progress = 0;
-        failure = null;
+        DownloadGuard guard = new DownloadGuard(System::nanoTime, STALL_NANOS);
+        synchronized (INSTALL_LOCK) {
+            downloading = guard;
+            phase = Phase.DOWNLOADING;
+            progress = 0;
+            failure = null;
+        }
         CompletableFuture.supplyAsync(() -> {
             try {
-                return download(target, current);
+                return download(target, current, guard);
             } catch (IOException | InterruptedException error) {
                 if (error instanceof InterruptedException) Thread.currentThread().interrupt();
                 throw new IllegalStateException(error.getMessage(), error);
             }
         }, WORKER).whenComplete((result, error) -> {
-            if (error != null) {
-                Throwable cause = error.getCause() != null ? error.getCause() : error;
-                Waypointer.LOGGER.warn("Waypointer update download failed", cause);
-                failure = cause.getMessage();
-                phase = Phase.FAILED;
-                return;
+            synchronized (INSTALL_LOCK) {
+                if (downloading != guard) {
+                    // Cancelled: cancelInstall already put the page back.
+                    if (result != null) result.discard();
+                    return;
+                }
+                downloading = null;
+                if (error != null) {
+                    Throwable cause = error.getCause() != null ? error.getCause() : error;
+                    Waypointer.LOGGER.warn("Waypointer update download failed", cause);
+                    failure = failureText(cause);
+                    phase = Phase.FAILED;
+                    return;
+                }
+                staged = result;
+                result.armOnExit();
+                phase = Phase.STAGED;
             }
-            staged = result;
-            result.armOnExit();
-            phase = Phase.STAGED;
         });
     }
 
     public static void cancelInstall() {
-        StagedUpdate pending = staged;
-        if (pending == null) return;
-        pending.discard();
-        staged = null;
-        phase = Phase.READY;
+        synchronized (INSTALL_LOCK) {
+            DownloadGuard active = downloading;
+            if (active != null) {
+                downloading = null;
+                active.cancel();
+                phase = Phase.READY;
+                progress = 0;
+                return;
+            }
+            StagedUpdate pending = staged;
+            if (pending == null) return;
+            pending.discard();
+            staged = null;
+            phase = Phase.READY;
+        }
+    }
+
+    static String failureText(Throwable error) {
+        Throwable cause = error;
+        for (int depth = 0; cause != null && depth < 8; depth++, cause = cause.getCause()) {
+            if (cause instanceof UnknownHostException || cause instanceof SocketException
+                    || cause instanceof SocketTimeoutException || cause instanceof HttpTimeoutException) {
+                return FAILURE_UNREACHABLE;
+            }
+        }
+        return FAILURE_OTHER;
     }
 
     private static Optional<UpdateRelease> lookupRelease() {
@@ -208,12 +262,14 @@ public final class WaypointerUpdates {
         }
     }
 
-    private static StagedUpdate download(UpdateRelease target, Path current)
+    private static StagedUpdate download(UpdateRelease target, Path current, DownloadGuard guard)
             throws IOException, InterruptedException {
+        guard.requireActive();
         String expectedSha256 = GitHubReleaseIndex.assetSha256(
                         getText(URI.create(GITHUB_RELEASE_BY_TAG + target.version())),
                         target.version(), target.fileName(), target.size())
                 .orElseThrow(() -> new IOException("GitHub has no matching release file"));
+        guard.requireActive();
 
         Path dir = stagingDir();
         Files.createDirectories(dir);
@@ -230,11 +286,14 @@ public final class WaypointerUpdates {
         MessageDigest sha512 = digest("SHA-512");
         MessageDigest sha256 = digest("SHA-256");
         long written = 0;
+        ScheduledFuture<?> watch = WATCHDOG.scheduleWithFixedDelay(guard::check, 1, 1, TimeUnit.SECONDS);
         try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(partial)) {
+            guard.watch(in);
             if (response.statusCode() != 200) throw new IOException("Modrinth returned HTTP " + response.statusCode());
             byte[] buffer = new byte[64 * 1024];
             int read;
             while ((read = in.read(buffer)) > 0) {
+                guard.progressed();
                 written += read;
                 if (written > target.size()) throw new IOException("download is larger than expected");
                 sha512.update(buffer, 0, read);
@@ -244,7 +303,9 @@ public final class WaypointerUpdates {
             }
         } catch (IOException error) {
             Files.deleteIfExists(partial);
-            throw error;
+            throw guard.stalled() ? new HttpTimeoutException("download stalled") : error;
+        } finally {
+            watch.cancel(false);
         }
         try {
             if (written != target.size()) throw new IOException("download is incomplete");
@@ -282,7 +343,14 @@ public final class WaypointerUpdates {
         }
     }
 
+    /** Looked up once: the running jar does not change during a session. */
     static Path currentJar() {
+        Optional<Path> known = runningJar;
+        if (known == null) runningJar = known = Optional.ofNullable(locateCurrentJar());
+        return known.orElse(null);
+    }
+
+    private static Path locateCurrentJar() {
         try {
             return FabricLoader.getInstance().getModContainer(Waypointer.MOD_ID)
                     .map(container -> container.getOrigin())
@@ -341,5 +409,59 @@ public final class WaypointerUpdates {
     private static String text(JsonObject object, String key) {
         JsonElement value = object.get(key);
         return value == null || !value.isJsonPrimitive() ? null : value.getAsString();
+    }
+
+    /** Lets a download be cancelled, and fails one whose reads stop making progress. */
+    static final class DownloadGuard {
+        private final LongSupplier nanoTime;
+        private final long stallNanos;
+        private volatile long lastProgress;
+        private volatile Closeable body;
+        private volatile boolean cancelled;
+        private volatile boolean stalled;
+
+        DownloadGuard(LongSupplier nanoTime, long stallNanos) {
+            this.nanoTime = nanoTime;
+            this.stallNanos = stallNanos;
+        }
+
+        void watch(Closeable stream) {
+            lastProgress = nanoTime.getAsLong();
+            body = stream;
+            if (cancelled) close();
+        }
+
+        void progressed() {
+            lastProgress = nanoTime.getAsLong();
+        }
+
+        /** Run on a timer. Closing the body is what fails a read that is blocked on it. */
+        void check() {
+            if (body == null || nanoTime.getAsLong() - lastProgress < stallNanos) return;
+            stalled = true;
+            close();
+        }
+
+        void cancel() {
+            cancelled = true;
+            close();
+        }
+
+        boolean stalled() {
+            return stalled;
+        }
+
+        void requireActive() throws IOException {
+            if (cancelled) throw new IOException("download cancelled");
+        }
+
+        private void close() {
+            Closeable stream = body;
+            if (stream == null) return;
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+            }
+        }
     }
 }

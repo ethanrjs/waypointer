@@ -42,6 +42,8 @@ public final class CrystalHollowsTracker {
     private static final int TELEPORT_DELAY_TICKS = 50;
     /** Same reach as a local sighting needs to name an ambiguous compass target. */
     private static final double AMBIGUOUS_TARGET_ARRIVAL_DISTANCE_SQUARED = 80.0 * 80.0;
+    /** Same reach the lobby uses to tell two instances of one structure apart. */
+    private static final double AREA_INSTANCE_DISTANCE = 60.0;
     private static final CrystalHollowsStructure[] STRUCTURES = CrystalHollowsStructure.values();
 
     private final ActiveGroupManager manager;
@@ -50,6 +52,7 @@ public final class CrystalHollowsTracker {
     private final CrystalHollowsProjection projection;
     private final List<Runnable> detectionListeners = new CopyOnWriteArrayList<>();
     private final Set<Integer> processedEntityIds = new HashSet<>();
+    private final Map<Integer, Component> rejectedEntityNames = new HashMap<>();
     private final EnumMap<Crystal, CrystalState> tabCrystalStates = new EnumMap<>(Crystal.class);
     private CrystalHollowsLobbyState lobby;
     private String serverId;
@@ -518,12 +521,14 @@ public final class CrystalHollowsTracker {
         areaSessions.clear();
         lastRoughPosition = null;
         processedEntityIds.clear();
+        rejectedEntityNames.clear();
         tabCrystalStates.clear();
         hasKingsScent = false;
         currentDay = -1;
         caveInDeadline = 0;
         if (compassController != null) compassController.reset();
         else clearCompassTarget();
+        CompassMarkerState.clear();
         lastDebugSnapshot = DebugSnapshot.inactive();
         notifyDetectionListeners();
     }
@@ -614,11 +619,20 @@ public final class CrystalHollowsTracker {
             lastRoughPosition = null;
             return;
         }
-        if (areaSession == null || areaSession.structure() != next) {
-            areaSession = areaSessions.computeIfAbsent(next, structure -> new CrystalHollowsAreaSession(
-                    structure, client.player.getX(), client.player.getY(), client.player.getZ()));
-            lastRoughPosition = null;
+        enterArea(next, client.player.getX(), client.player.getY(), client.player.getZ());
+    }
+
+    void enterArea(CrystalHollowsStructure structure, double x, double y, double z) {
+        if (areaSession != null && areaSession.structure() == structure) return;
+        CrystalHollowsAreaSession session = areaSessions.get(structure);
+        // A structure that exists more than once shares one sidebar name: only the place tells them apart.
+        if (session == null || structure.multiInstance()
+                && !session.stoodWithin(x, y, z, AREA_INSTANCE_DISTANCE)) {
+            session = new CrystalHollowsAreaSession(structure, x, y, z);
+            areaSessions.put(structure, session);
         }
+        areaSession = session;
+        lastRoughPosition = null;
     }
 
     List<CrystalHollowsStructure> checkIncorrectStructures(String area, double x, double y, double z, boolean ready) {
@@ -670,7 +684,8 @@ public final class CrystalHollowsTracker {
         if (!CrystalHollowsDetectionPolicy.shouldScanEntities(
                 config.crystalHollowsEntityDetection(), delayTicks)) return;
         for (CrystalHollowsEntityScanner.Detection detection :
-                CrystalHollowsEntityScanner.scan(client, sidebarStructure, processedEntityIds)) {
+                CrystalHollowsEntityScanner.scan(client, sidebarStructure, processedEntityIds,
+                        rejectedEntityNames)) {
             processedEntityIds.add(detection.entityId());
             if (!config.crystalHollowsDetectionEnabled(detection.structure().id())) continue;
             CrystalHollowsPosition position = detection.position();
@@ -837,6 +852,7 @@ public final class CrystalHollowsTracker {
         verificationArea = null;
         caveInDeadline = 0;
         processedEntityIds.clear();
+        rejectedEntityNames.clear();
         tabCrystalStates.clear();
         hasKingsScent = false;
         sidebarStructure = null;

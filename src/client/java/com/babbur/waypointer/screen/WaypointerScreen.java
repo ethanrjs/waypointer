@@ -123,6 +123,7 @@ public final class WaypointerScreen extends Screen {
     private DropdownTab dropdownTab = DropdownTab.ISLANDS;
     private boolean showAllIslands;
     private int dropdownScrollOffset;
+    private double dropdownScrollRemainder;
     private boolean importExportMenuOpen;
     private final TimedIdConfirmation hideAllConfirmation = new TimedIdConfirmation();
     private final TimedIdConfirmation deleteConfirmation = new TimedIdConfirmation();
@@ -267,34 +268,34 @@ public final class WaypointerScreen extends Screen {
                         : "waypointer.screen.route_publish.action.review").getString(),
                 publishDraft == null ? DONE_BTN_W : 104, this::onClose);
 
+        // layoutFooter builds its buttons in footerPlacements order.
+        List<GuiTokens.FooterPlacement> placements = GuiTokens.footerPlacements(
+                width, footerY, left, done, font, layout.mainLeft(), width - layout.mainRight());
+        Button[] actionButtons = new Button[left.size()];
+        int[] placed = { 0 };
         GuiTokens.layoutFooter(width, footerY, left, done,
                 b -> {
-            if (publishDraft != null) {
-                if (Component.translatable("waypointer.screen.route_publish.action.add_selected")
-                        .getString().equals(b.getMessage().getString())) addToPublishButton = b;
-                if (Component.translatable("waypointer.screen.route_publish.action.remove_selected")
-                        .getString().equals(b.getMessage().getString())) removeFromPublishButton = b;
-            }
-            if (Component.translatable("waypointer.screen.main.import_export").getString()
-                    .contentEquals(b.getMessage().getString())) {
-                importExportBtn = b;
-            }
-            if (Component.translatable("waypointer.screen.main.delete").getString()
-                    .contentEquals(b.getMessage().getString())) {
-                deleteBtn = b;
-                deleteBtn.setTooltip(Tooltip.create(Component.translatable(
-                        "waypointer.screen.main.delete.tooltip")));
-            }
-            if (Component.translatable("waypointer.screen.main.new").getString()
-                    .contentEquals(b.getMessage().getString())) {
-                newBtn = b;
-            } else if ("\u25b2".contentEquals(b.getMessage().getString())) {
-                moveUpBtn = b;
-            } else if ("\u25bc".contentEquals(b.getMessage().getString())) {
-                moveDownBtn = b;
+            Runnable action = placements.get(placed[0]++).spec().onClick();
+            for (int i = 0; i < actionButtons.length; i++) {
+                if (left.get(i).onClick() == action) actionButtons[i] = b;
             }
             addRenderableWidget(b);
         }, font, layout.mainLeft(), width - layout.mainRight());
+        // Indices follow footerActions().
+        if (publishDraft != null) {
+            addToPublishButton = actionButtons[0];
+            removeFromPublishButton = actionButtons[1];
+        } else {
+            importExportBtn = actionButtons[0];
+            newBtn = actionButtons[1];
+            moveUpBtn = actionButtons[2];
+            moveDownBtn = actionButtons[3];
+            deleteBtn = actionButtons[4];
+            if (deleteBtn != null) {
+                deleteBtn.setTooltip(Tooltip.create(Component.translatable(
+                        "waypointer.screen.main.delete.tooltip")));
+            }
+        }
 
         searchBox = new EditBox(font, 0, 0, 100, BTN_H,
                 Component.translatable("waypointer.screen.main.search"));
@@ -1333,7 +1334,8 @@ public final class WaypointerScreen extends Screen {
                 : ContextMenuOverlay.Item.disabled(
                         Component.translatable("waypointer.screen.main.menu.move_zone"),
                         ContextMenuOverlay.hint("shift_right_click")));
-        int selectionSize = selectedGroupIds.contains(group.id()) ? selectedGroupIds.size() : 1;
+        int selectionSize = selectedGroupIds.contains(group.id())
+                ? Math.max(1, selectedVisibleGroups().size()) : 1;
         items.add(ContextMenuOverlay.Item.of(
                 selectionSize > 1
                         ? Component.translatable(
@@ -1702,8 +1704,11 @@ public final class WaypointerScreen extends Screen {
             DropdownGeometry geo = islandDropdownGeometry(rowCount);
             if (mouseX >= geo.x1() && mouseX < geo.x2()
                     && mouseY >= geo.y1() && mouseY < geo.y2()) {
-                dropdownScrollOffset = dropdownScrollAfterWheel(dropdownScrollOffset, vert,
-                        rowCount, geo.rowsBottom() - geo.rowsTop());
+                double delta = vert * ROW_H + dropdownScrollRemainder;
+                int step = (int) delta;
+                dropdownScrollRemainder = delta - step;
+                dropdownScrollOffset = MathUtil.clamp(dropdownScrollOffset - step, 0,
+                        maxDropdownScroll(rowCount, geo.rowsBottom() - geo.rowsTop()));
                 return true;
             }
         }
@@ -2056,15 +2061,7 @@ public final class WaypointerScreen extends Screen {
     }
 
     private void deleteGroups(List<WaypointGroup> groups) {
-        if (groups == null) return;
-        for (WaypointGroup group : groups) {
-            clearGeneratedDungeonRouteBeforeDelete(group);
-            manager.remove(group.id());
-        }
-    }
-
-    static boolean clearGeneratedDungeonRouteBeforeDelete(WaypointGroup group) {
-        return false;
+        manager.removeAll(routeIds(groups));
     }
 
     private void resetDeleteButton() {

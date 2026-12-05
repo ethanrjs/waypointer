@@ -47,7 +47,7 @@ public final class CodecWorker {
                 T result;
                 try {
                     result = work.get();
-                } catch (RuntimeException failure) {
+                } catch (RuntimeException | Error failure) {
                     result = null;
                     Waypointer.LOGGER.debug("Codec work failed", failure);
                 }

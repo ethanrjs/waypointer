@@ -3,11 +3,13 @@ package com.babbur.waypointer.crystal;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -23,10 +25,17 @@ public final class CrystalHollowsEntityScanner {
                             CrystalHollowsPosition position, boolean divanKeeper,
                             String sourceName) {}
 
+    private static final int MAX_REJECTED_NAMES = 4096;
+
     private CrystalHollowsEntityScanner() {}
 
+    /**
+     * @param rejectedNames entity id to the custom name that was read and named no structure; the
+     *                      caller keeps it between scans and clears it when the lobby changes
+     */
     public static List<Detection> scan(
-            Minecraft client, CrystalHollowsStructure sidebarStructure, Set<Integer> processedIds) {
+            Minecraft client, CrystalHollowsStructure sidebarStructure, Set<Integer> processedIds,
+            Map<Integer, Component> rejectedNames) {
         if (client.level == null || client.player == null) return List.of();
         Set<String> playerNames = onlinePlayerNames(client.getConnection());
         List<Detection> detections = new ArrayList<>();
@@ -50,7 +59,17 @@ public final class CrystalHollowsEntityScanner {
                 }
                 continue;
             }
+            // Only a custom name can name a non-player, so the same name object needs no second look.
+            boolean namedByCustomNameOnly = !(entity instanceof Player);
+            Component customName = entity.getCustomName();
+            if (namedByCustomNameOnly && rejectedNames.containsKey(entity.getId())
+                    && rejectedNames.get(entity.getId()) == customName) continue;
             Optional<NamedAnchor> anchor = namedAnchor(entity, playerNames);
+            if (anchor.isEmpty() && namedByCustomNameOnly && (customName == null
+                    || CrystalHollowsEntityAnchor.match(customName.getString()).isEmpty())) {
+                if (rejectedNames.size() >= MAX_REJECTED_NAMES) rejectedNames.clear();
+                rejectedNames.put(entity.getId(), customName);
+            }
             boolean sidebarSame = anchor.isPresent()
                     && sidebarStructure == anchor.orElseThrow().match().structure();
             if (anchor.isEmpty()

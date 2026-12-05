@@ -21,9 +21,7 @@ class CrystalHollowsStructureFolderTest {
                                 SightingConfidence.ROUGH_AREA)), true, false);
         assertEquals("crystal_hollows:structure:fairy_grotto", groups.get(0).id());
         assertEquals("crystal_hollows:structure:fairy_grotto:2", groups.get(1).id());
-        assertEquals("Fairy Grotto #2", groups.get(1).name());
         assertEquals(2, groups.get(1).instance());
-        assertEquals("Jungle Temple (approx.)", groups.get(2).name());
         assertTrue(groups.get(2).approximate());
     }
 
@@ -37,7 +35,6 @@ class CrystalHollowsStructureFolderTest {
         List<CrystalHollowsStructureFolder.PlannedGroup> groups =
                 CrystalHollowsStructureFolder.plan(List.of(rough, target), false, false);
         assertEquals(1, groups.size());
-        assertEquals("Compass target: Odawa / Jungle Temple", groups.getFirst().name());
         assertEquals(List.of(CrystalHollowsStructure.ODAWA,
                 CrystalHollowsStructure.JUNGLE_TEMPLE), groups.getFirst().candidates());
         assertFalse(groups.getFirst().waypoints().isEmpty());

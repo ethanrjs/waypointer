@@ -76,7 +76,10 @@ public final class DungeonRoomRouteLibrary {
     public static void setManualCurrentIndex(ActiveGroupManager manager,
                                              WaypointGroup visibleGroup,
                                              int index) {
-        applyManualProgress(manager, visibleGroup, group -> group.setCurrentIndex(index));
+        applyManualProgress(manager, visibleGroup, group -> {
+            group.setCurrentIndex(index);
+            group.pauseStepBack();
+        });
     }
 
     public static void resetManualProgress(ActiveGroupManager manager,

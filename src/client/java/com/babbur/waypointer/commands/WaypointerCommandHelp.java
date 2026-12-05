@@ -83,12 +83,12 @@ final class WaypointerCommandHelp {
                             new HelpRow(" waypoint <id>", "waypointer.command.help.ids", "waypoint @mod1#5"),
                             new HelpRow(" add [name]", "waypointer.command.help.add_target",
                                     "add", "add Fairy Soul"),
-                            new HelpRow(" add at <x> <y> <z> [name]", "waypointer.command.help.add_at",
-                                    "add at 12 70 -4", "add at 12 70 -4 Lever"),
+                            new HelpRow(" add <x> <y> <z> [name]", "waypointer.command.help.add_at",
+                                    "add 12 70 -4", "add 12 70 -4 Lever", "add ~ ~3 ~", "add rel 2 0 -5"),
                             new HelpRow(" insert <#> [name]", "waypointer.command.help.insert_before",
                                     "insert 2", "insert 2 Secret"),
-                            new HelpRow(" insert <#> at <x> <y> <z> [name]", "waypointer.command.help.insert_at",
-                                    "insert 2 at 12 70 -4"),
+                            new HelpRow(" insert <#> <x> <y> <z> [name]", "waypointer.command.help.insert_at",
+                                    "insert 2 12 70 -4", "insert 2 ~ ~-1 ~"),
                             new HelpRow(" remove <id> [confirm]", "waypointer.command.help.remove_id",
                                     "remove @mod#5", "remove @mod1#5", "remove @mod1"),
                             new HelpRow(" remove <#>", "waypointer.command.help.remove_label",
@@ -212,7 +212,12 @@ final class WaypointerCommandHelp {
         if ("wpch".equals(normalized)) return SECTIONS.size() - 1;
 
         if (normalized.chars().allMatch(Character::isDigit)) {
-            int page = Integer.parseInt(normalized) - 1;
+            int page;
+            try {
+                page = Integer.parseInt(normalized) - 1;
+            } catch (NumberFormatException tooLarge) {
+                return -1;
+            }
             return page >= 0 && page < SECTIONS.size() ? page : -1;
         }
 

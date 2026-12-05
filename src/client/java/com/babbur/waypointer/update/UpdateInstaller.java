@@ -2,6 +2,7 @@ package com.babbur.waypointer.update;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -15,6 +16,8 @@ import java.util.concurrent.TimeUnit;
 public final class UpdateInstaller {
 
     static final String PENDING_FILE = "pending.properties";
+    static final String BACKUP_DIR = "backup";
+    static final String LOG_FILE = "install.log";
     private static final long PARENT_EXIT_TIMEOUT_SECONDS = 120;
     private static final int MOVE_ATTEMPTS = 40;
     private static final long MOVE_RETRY_MILLIS = 250;
@@ -50,7 +53,7 @@ public final class UpdateInstaller {
         Path modsDir = currentJar.toAbsolutePath().getParent();
         Path target = modsDir.resolve(stagedJar.getFileName());
         Path incoming = modsDir.resolve(".waypointer-update.tmp");
-        Path backupDir = stagingDir.resolve("backup");
+        Path backupDir = stagingDir.resolve(BACKUP_DIR);
         Path backup = backupDir.resolve(currentJar.getFileName());
         try {
             if (!stagedJar.getFileName().toString().endsWith(".jar")) {
@@ -89,11 +92,22 @@ public final class UpdateInstaller {
             }
             Files.deleteIfExists(stagingDir.resolve(PENDING_FILE));
             Files.deleteIfExists(stagedJar);
+            dropOlderBackups(backupDir, backup);
             log("installed " + target.getFileName() + " (previous jar kept in " + backupDir + ")");
             return true;
         } catch (IOException failure) {
             log("update failed: " + failure);
             return false;
+        }
+    }
+
+    private static void dropOlderBackups(Path backupDir, Path latest) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(backupDir)) {
+            for (Path entry : entries) {
+                if (!entry.equals(latest)) Files.deleteIfExists(entry);
+            }
+        } catch (IOException failure) {
+            log("could not remove older backups: " + failure);
         }
     }
 

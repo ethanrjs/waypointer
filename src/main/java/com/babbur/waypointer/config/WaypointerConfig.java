@@ -211,6 +211,7 @@ public final class WaypointerConfig {
     private boolean crystalHollowsChatDetection = true;
     private boolean coordinateShareHelper = true;
     private boolean crystalHollowsMetalDetector = true;
+    private boolean mineshaftCorpseWaypoints = true;
     private boolean crystalHollowsRemoteSharing = true;
 
     private boolean crystalHollowsSkyblockerSharing = true;
@@ -371,6 +372,8 @@ public final class WaypointerConfig {
         config.migrateSequenceVisibility(raw, loadedSchemaVersion);
         config.migrateEtherwarpAlignmentSound(raw, loadedSchemaVersion);
         config.applyMigrations(loadedSchemaVersion);
+        if (config.replaceNonFiniteNumbers()) config.migratedDuringLoad = true;
+        if (config.keepStepBackExclusiveOfSkipAhead()) config.migratedDuringLoad = true;
 
         if (!root.has("labelBackdropOpacity")) config.labelBackdropOpacity = config.labelOpacity();
         config.namedStyles = readStyles(savedNamedStyles);
@@ -931,6 +934,7 @@ public final class WaypointerConfig {
     public boolean crystalHollowsChatDetection() { return crystalHollowsChatDetection; }
     public boolean coordinateShareHelper() { return coordinateShareHelper; }
     public boolean crystalHollowsMetalDetector() { return crystalHollowsMetalDetector; }
+    public boolean mineshaftCorpseWaypoints() { return mineshaftCorpseWaypoints; }
     public boolean crystalHollowsRemoteSharing() { return crystalHollowsRemoteSharing; }
     public boolean crystalHollowsSkyblockerSharing() { return crystalHollowsSkyblockerSharing; }
     public boolean crystalHollowsWishingCompassSolver() { return crystalHollowsWishingCompassSolver; }
@@ -992,7 +996,12 @@ public final class WaypointerConfig {
         this.keepSubwaypointsVisibleUntilNextWaypoint = v;
         save();
     }
-    public void setAllowBackwardProgress(boolean v) { this.allowBackwardProgress = v; save(); }
+    /** Stepping back and skipping ahead pull the route opposite ways, so one turns the other off. */
+    public void setAllowBackwardProgress(boolean v) {
+        this.allowBackwardProgress = v;
+        if (v) this.skipAheadMechanicEnabled = false;
+        save();
+    }
     public void setDefaultWaypointColor(int v)         { this.defaultWaypointColor = v & 0xFFFFFF; save(); }
     public void setWaypointPainterPalette(int[] palette) {
         if (palette == null || palette.length != WaypointPaint.PALETTE_SIZE) {
@@ -1268,6 +1277,7 @@ public final class WaypointerConfig {
     public void setCrystalHollowsChatDetection(boolean v) { crystalHollowsChatDetection = v; save(); }
     public void setCoordinateShareHelper(boolean v) { coordinateShareHelper = v; save(); }
     public void setCrystalHollowsMetalDetector(boolean v) { crystalHollowsMetalDetector = v; save(); }
+    public void setMineshaftCorpseWaypoints(boolean v) { mineshaftCorpseWaypoints = v; save(); }
     public void setCrystalHollowsRemoteSharing(boolean v) { crystalHollowsRemoteSharing = v; save(); }
     public void setCrystalHollowsSkyblockerSharing(boolean v) { crystalHollowsSkyblockerSharing = v; save(); }
     public void setCrystalHollowsWishingCompassSolver(boolean v) { crystalHollowsWishingCompassSolver = v; save(); }
@@ -1314,7 +1324,46 @@ public final class WaypointerConfig {
         this.showEditModeSubtitle = v;
         save();
     }
-    public void setSkipAheadMechanicEnabled(boolean v) { this.skipAheadMechanicEnabled = v; save(); }
+    public void setSkipAheadMechanicEnabled(boolean v) {
+        this.skipAheadMechanicEnabled = v;
+        if (v) this.allowBackwardProgress = false;
+        save();
+    }
+
+    /**
+     * Older configs and shares could turn on both; stepping back is opt-in, so it wins and skip
+     * ahead goes off. Returns whether anything changed.
+     */
+    /**
+     * Gson reads NaN and Infinity from a hand-edited config.json, and Gson cannot write them back,
+     * so every later save would throw. Such numbers fall back to their defaults.
+     */
+    boolean replaceNonFiniteNumbers() {
+        WaypointerConfig defaults = null;
+        boolean changed = false;
+        for (java.lang.reflect.Field field : WaypointerConfig.class.getDeclaredFields()) {
+            int modifiers = field.getModifiers();
+            if (java.lang.reflect.Modifier.isStatic(modifiers) || java.lang.reflect.Modifier.isTransient(modifiers)) continue;
+            Class<?> type = field.getType();
+            if (type != double.class && type != float.class) continue;
+            try {
+                double value = field.getDouble(this);
+                if (Double.isFinite(value)) continue;
+                if (defaults == null) defaults = new WaypointerConfig();
+                field.set(this, field.get(defaults));
+                changed = true;
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return changed;
+    }
+
+    boolean keepStepBackExclusiveOfSkipAhead() {
+        if (!allowBackwardProgress || !skipAheadMechanicEnabled) return false;
+        skipAheadMechanicEnabled = false;
+        return true;
+    }
     public void setIrisShaderHudFallback(boolean v)    { this.irisShaderHudFallback = v; save(); }
     public void setTempDefaultMode(int v) {
         int clamped = (v < Waypoint.TEMP_TIME || v > Waypoint.TEMP_UNTIL_LEAVE)
@@ -1452,6 +1501,7 @@ public final class WaypointerConfig {
         irisShaderHudFallback = replacement.irisShaderHudFallback;
         tempDefaultMode = replacement.tempDefaultMode;
         tempDefaultDurationSec = replacement.tempDefaultDurationSec;
+        keepStepBackExclusiveOfSkipAhead();
         migratedDuringLoad = false;
         save();
     }
@@ -1534,6 +1584,7 @@ public final class WaypointerConfig {
         crystalHollowsChatDetection = false;
         coordinateShareHelper = false;
         crystalHollowsMetalDetector = false;
+        mineshaftCorpseWaypoints = false;
         crystalHollowsRemoteSharing = false;
         crystalHollowsSkyblockerSharing = false;
         crystalHollowsWishingCompassSolver = false;
@@ -1698,6 +1749,7 @@ public final class WaypointerConfig {
         crystalHollowsChatDetection = defaults.crystalHollowsChatDetection;
         coordinateShareHelper = defaults.coordinateShareHelper;
         crystalHollowsMetalDetector = defaults.crystalHollowsMetalDetector;
+        mineshaftCorpseWaypoints = defaults.mineshaftCorpseWaypoints;
         crystalHollowsRemoteSharing = defaults.crystalHollowsRemoteSharing;
         crystalHollowsSkyblockerSharing = defaults.crystalHollowsSkyblockerSharing;
         crystalHollowsWishingCompassSolver = defaults.crystalHollowsWishingCompassSolver;

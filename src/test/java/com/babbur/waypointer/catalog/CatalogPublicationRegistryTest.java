@@ -3,6 +3,9 @@ package com.babbur.waypointer.catalog;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -124,6 +127,36 @@ class CatalogPublicationRegistryTest {
         assertTrue(registry.remove(ROUTE_ID, identity.publisherId()));
         assertTrue(registry.list().isEmpty());
         assertFalse(registry.remove(ROUTE_ID, identity.publisherId()));
+    }
+
+    @Test
+    void unreadableRecordsAreSkippedAndTheOthersStayUsable() throws Exception {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH)
+                .withPublisherName("Tester_1");
+        CatalogPublicationRegistry registry = registryWithRoute(identity);
+        JsonObject root = JsonParser.parseString(Files.readString(registry.file())).getAsJsonObject();
+        JsonArray records = root.getAsJsonArray("publications");
+        JsonObject stored = records.get(0).getAsJsonObject();
+        JsonObject unknownVisibility = stored.deepCopy();
+        unknownVisibility.addProperty("routeId", "Bbcdefghijklmnopqrstuv");
+        unknownVisibility.addProperty("sharePath", "/r/Bbcdefghijklmnopqrstuv");
+        unknownVisibility.addProperty("visibility", "FRIENDS");
+        JsonObject truncated = stored.deepCopy();
+        truncated.addProperty("routeId", "Cbcdefghijklmnopqrstuv");
+        truncated.addProperty("sharePath", "/r/Cbcdefghijklmnopqrstuv");
+        truncated.remove("recordedAt");
+        records.add(unknownVisibility);
+        records.add("not a record");
+        records.add(truncated);
+        records.add(stored.deepCopy());
+        Files.writeString(registry.file(), root.toString());
+
+        List<CatalogPublication> listed = new CatalogPublicationRegistry(registry.file()).list();
+
+        assertEquals(1, listed.size());
+        assertEquals(ROUTE_ID, listed.getFirst().routeId());
+        assertTrue(registry.remove(ROUTE_ID, identity.publisherId()));
+        assertTrue(registry.list().isEmpty());
     }
 
     @Test

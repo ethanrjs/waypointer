@@ -132,6 +132,8 @@ public final class DungeonRoomShareCodec {
         List<WaypointGroup> routes;
         try {
             routes = decodeJson(json);
+        } catch (UnsupportedSchemaException e) {
+            throw e;
         } catch (RuntimeException e) {
             throw new IllegalArgumentException("dungeon route payload contained malformed JSON", e);
         }
@@ -160,6 +162,9 @@ public final class DungeonRoomShareCodec {
     private static List<WaypointGroup> decodeJson(String json) {
         JsonObject root = BoundedJson.parse(json).getAsJsonObject();
         if (root.has("routes") && root.get("routes").isJsonArray()) {
+            if (root.has("schema") && root.get("schema").getAsInt() != SCHEMA_VERSION) {
+                throw new UnsupportedSchemaException(root.get("schema").getAsInt());
+            }
             List<WaypointGroup> routes = new ArrayList<>();
             for (JsonElement element : root.getAsJsonArray("routes")) {
                 routes.add(routeFromJson(element.getAsJsonObject()));
@@ -603,6 +608,12 @@ public final class DungeonRoomShareCodec {
 
     private static String string(JsonObject json, String name, String fallback) {
         return json.has(name) ? json.get(name).getAsString() : fallback;
+    }
+
+    private static final class UnsupportedSchemaException extends IllegalArgumentException {
+        private UnsupportedSchemaException(int schema) {
+            super("unsupported dungeon route schema " + schema);
+        }
     }
 
     public record Decoded(List<WaypointGroup> routes, int waypointCount) {

@@ -33,8 +33,19 @@ final class RemoteLocaleCache {
         }
     }
 
+    /** The bytes are not the catalog the manifest pins; fetching the same commit again cannot help. */
+    static final class RejectedException extends IOException {
+        RejectedException(IOException cause) {
+            super(cause.getMessage(), cause);
+        }
+    }
+
     void store(String commit, String locale, RemoteLocaleManifest.Entry entry, byte[] bytes) throws IOException {
-        validator.validate(bytes, entry, locale);
+        try {
+            validator.validate(bytes, entry, locale);
+        } catch (IOException rejected) {
+            throw new RejectedException(rejected);
+        }
         Path target = file(commit, locale);
         Files.createDirectories(target.getParent());
         if (Files.isSymbolicLink(target.getParent())) throw new IOException("Locale cache directory is a symbolic link");

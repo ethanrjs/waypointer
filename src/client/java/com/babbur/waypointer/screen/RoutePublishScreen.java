@@ -308,7 +308,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         descriptionBox.setValue(form.description());
         descriptionBox.setValueListener(value -> {
             if (initializing || normalizingDescription) return;
-            String normalized = normalizeDescriptionInput(value);
+            String normalized = descriptionAfterEdit(form.description(), value);
             if (!normalized.equals(value)) {
                 normalizingDescription = true;
                 descriptionBox.setValue(normalized);
@@ -765,6 +765,11 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                            String value, int minimum, int maximum) {
         int labelMaxW = contentW;
         int used = value == null ? 0 : value.codePointCount(0, value.length());
+        // Validation counts the trimmed text, so padding must not hide how much is still missing.
+        String trimmed = value == null ? "" : value.trim();
+        if (trimmed.codePointCount(0, trimmed.length()) < minimum) {
+            used = trimmed.codePointCount(0, trimmed.length());
+        }
         int limit = used < minimum ? minimum
                 : maximum > 0 && used * 100 >= maximum * COUNTER_AT_PERCENT ? maximum : 0;
         if (limit > 0) {
@@ -849,9 +854,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         return account == null || account.name() == null || account.name().isBlank() ? null : account.name();
     }
 
+    /** Problems the description's own counter already explains; a missing title has no counter. */
     private static boolean fieldProblem(CatalogPublishFormModel.Validation validation) {
-        return validation == CatalogPublishFormModel.Validation.TITLE_REQUIRED
-                || validation == CatalogPublishFormModel.Validation.DESCRIPTION_TOO_SHORT
+        return validation == CatalogPublishFormModel.Validation.DESCRIPTION_TOO_SHORT
                 || validation == CatalogPublishFormModel.Validation.DESCRIPTION_TOO_LONG;
     }
 
@@ -1010,6 +1015,16 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     static String normalizeDescriptionInput(String value) {
         return CatalogPublishFormModel.normalizeDescriptionInput(value);
+    }
+
+    /**
+     * Cutting to the limit may only drop text that was just appended. An insert that would push
+     * the end of the existing description past the limit is refused instead.
+     */
+    static String descriptionAfterEdit(String current, String edited) {
+        boolean overflows = edited != null
+                && edited.codePointCount(0, edited.length()) > DESCRIPTION_MAX;
+        return overflows && !edited.startsWith(current) ? current : normalizeDescriptionInput(edited);
     }
 
     static int descriptionCharactersRemaining(String description) {

@@ -102,6 +102,9 @@ public final class ExportScreen extends Screen {
     private long copyCodeBlockFeedbackUntil = 0L;
 
     private String encoded = "";
+    private ExportPolicy.FitSummary encodedFit = ExportPolicy.fitSummary("");
+    private List<FormattedCharSequence> codeLines = List.of();
+    private int codeLinesWidth = Integer.MIN_VALUE;
     private String encodingError = "";
     private int encodeGeneration;
     private boolean encodePending;
@@ -522,6 +525,8 @@ public final class ExportScreen extends Screen {
     private void applyEncodeResult(int generation, EncodeResult result) {
         if (generation != encodeGeneration) return;
         this.encoded = result == null ? "" : result.code();
+        this.encodedFit = ExportPolicy.fitSummary(encoded);
+        this.codeLinesWidth = Integer.MIN_VALUE;
         this.encodingError = result == null
                 ? Component.translatable("waypointer.command.export.failed", "").getString()
                 : result.error();
@@ -849,14 +854,14 @@ public final class ExportScreen extends Screen {
         } else if (!encodingError.isEmpty()) {
             drawClipped(g, encodingError, y, GuiTokens.DANGER);
         } else {
-            drawSizeLine(g, font, x, y, x + layout.contentWidth(), encoded);
+            drawSizeLine(g, font, x, y, x + layout.contentWidth(), encodedFit);
         }
     }
 
-    static int drawSizeLine(GuiGraphicsExtractor g, Font font, int x, int y, int right, String payload) {
-        ExportPolicy.FitSummary fit = ExportPolicy.fitSummary(payload);
+    static int drawSizeLine(GuiGraphicsExtractor g, Font font, int x, int y, int right,
+                            ExportPolicy.FitSummary fit) {
         String chars = Component.translatable("waypointer.export.characters",
-                payload == null ? 0 : payload.length()).getString();
+                fit.characters()).getString();
         g.text(font, chars, x, y, TEXT_DIM, false);
 
         int separatorX = x + font.width(chars);
@@ -878,7 +883,12 @@ public final class ExportScreen extends Screen {
 
         int innerX = x1 + CODE_INSET;
         int lineH = codeLineHeight();
-        List<FormattedCharSequence> lines = font.split(FormattedText.of(encoded), x2 - x1 - CODE_INSET * 2);
+        int wrapWidth = x2 - x1 - CODE_INSET * 2;
+        if (wrapWidth != codeLinesWidth) {
+            codeLines = font.split(FormattedText.of(encoded), wrapWidth);
+            codeLinesWidth = wrapWidth;
+        }
+        List<FormattedCharSequence> lines = codeLines;
         int available = (y2 - y1 - CODE_INSET * 2) / lineH;
         int shown = lines.size() <= available ? lines.size() : Math.max(0, available - 1);
         int y = y1 + CODE_INSET;

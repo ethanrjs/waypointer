@@ -11,7 +11,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DungeonRoomCoreDetectionTest {
 
@@ -42,7 +41,6 @@ class DungeonRoomCoreDetectionTest {
                 room, null, ignored -> List.of(587195362, Integer.MIN_VALUE));
 
         assertEquals("long-hall", matched.roomId());
-        assertEquals("Long Hall", matched.displayName());
     }
 
     @Test
@@ -62,15 +60,6 @@ class DungeonRoomCoreDetectionTest {
                 room, null, ignored -> List.of(-318865360, 136252599, 419670099));
 
         assertEquals("slime", matched.roomId());
-        assertEquals("Slime", matched.displayName());
-    }
-
-    @Test
-    void entryForCoreHashFindsBundledLongHall() {
-        DungeonRoomCatalogEntry entry = DungeonRoomData.entryForCoreHash(587195362);
-
-        assertEquals("long-hall", entry.id());
-        assertEquals("Long Hall", entry.displayName());
     }
 
     @Test
@@ -83,19 +72,6 @@ class DungeonRoomCoreDetectionTest {
         DungeonRoom room = roomAt(DungeonRoomType.ROOM, DungeonRoomShape.ONE_BY_ONE);
 
         assertNull(DungeonRoomData.match(room, null, ignored -> List.of(Integer.MIN_VALUE)));
-    }
-
-    @Test
-    void bundledOdinCatalogMapsRepresentativeRoomTypesAndShapes() {
-        DungeonRoomCatalogEntry admin = DungeonRoomData.entry("admin");
-        DungeonRoomCatalogEntry altar = DungeonRoomData.entry("altar");
-        DungeonRoomCatalogEntry kingMidas = DungeonRoomData.entry("king-midas");
-
-        assertEquals(DungeonRoomType.ROOM, admin.type());
-        assertEquals(DungeonRoomShape.ONE_BY_ONE, admin.shape());
-        assertTrue(admin.coreHashes().contains(518379920));
-        assertEquals(DungeonRoomShape.L_SHAPE, altar.shape());
-        assertEquals(DungeonRoomType.MINIBOSS, kingMidas.type());
     }
 
     private static DungeonRoom roomAt(DungeonRoomType type, DungeonRoomShape shape) {

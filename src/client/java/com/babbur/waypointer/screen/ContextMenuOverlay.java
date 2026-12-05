@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -23,6 +24,10 @@ import static com.babbur.waypointer.compat.InputCompat.KEY_DOWN;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ESCAPE;
 import static com.babbur.waypointer.compat.InputCompat.KEY_KP_ENTER;
+import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_CONTROL;
+import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_SHIFT;
+import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT_CONTROL;
+import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT_SHIFT;
 import static com.babbur.waypointer.compat.InputCompat.KEY_SPACE;
 import static com.babbur.waypointer.compat.InputCompat.KEY_UP;
 
@@ -284,9 +289,13 @@ final class ContextMenuOverlay {
                 }
                 return true;
             }
+            case KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL,
+                 InputConstants.KEY_LALT, InputConstants.KEY_RALT -> {
+                return true;
+            }
             default -> {
                 close();
-                return false;
+                return true;
             }
         }
     }

@@ -216,6 +216,17 @@ class WaypointRepositionModeTest {
     }
 
     @Test
+    void defaultDungeonEditFlagsFollowWhetherTheRouteUsesDungeonSteps() {
+        WaypointGroup floorRoute = WaypointGroup.create("Boss", "dungeon_f7");
+        floorRoute.add(Waypoint.at(0, 64, 0));
+        assertEquals(0, WaypointRepositionMode.defaultDungeonEditFlags(floorRoute));
+
+        floorRoute.add(Waypoint.at(1, 64, 0).withFlags(Waypoint.FLAG_SKIP_ON_INTERACT));
+        assertEquals(Waypoint.FLAG_SKIP_ON_STAND,
+                WaypointRepositionMode.defaultDungeonEditFlags(floorRoute));
+    }
+
+    @Test
     void interactDefaultBlockClassifierAcceptsLeverButtonAndChests() {
         bootstrapMinecraftRegistriesForBlocks();
 

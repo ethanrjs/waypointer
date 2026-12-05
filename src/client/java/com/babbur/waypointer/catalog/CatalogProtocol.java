@@ -5,6 +5,7 @@ import com.babbur.waypointer.codec.V11Codec;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.codec.WaypointImporter;
 import com.babbur.waypointer.core.CatalogRouteProvenance;
+import com.babbur.waypointer.core.SafeText;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
 
@@ -163,10 +164,11 @@ public final class CatalogProtocol {
             throw invalidPublishResponse(
                     "The catalog returned a route for a different publisher.");
         }
-        if (!expected.title().equals(route.title())) {
+        // The response was cleaned while it was parsed, so the request gets the same cleaning.
+        if (!SafeText.line(expected.title()).equals(route.title())) {
             throw invalidPublishResponse("The catalog returned a different route title.");
         }
-        if (!expected.description().equals(route.description())) {
+        if (!SafeText.paragraph(expected.description()).equals(route.description())) {
             throw invalidPublishResponse("The catalog returned a different route description.");
         }
         if (!expected.visibility().wireName().equals(route.visibility())) {

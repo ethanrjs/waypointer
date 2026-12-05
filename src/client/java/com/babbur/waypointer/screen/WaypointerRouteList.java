@@ -3,7 +3,6 @@ package com.babbur.waypointer.screen;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.core.RouteIcon;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.RouteProgress;
 import com.babbur.waypointer.core.RouteFolder;
@@ -57,6 +56,7 @@ final class WaypointerRouteList {
     private double dragMouseY;
     private boolean dragging;
     private DropTarget dropTarget;
+    private double scrollRemainder;
 
     WaypointerRouteList(WaypointerScreen screen) {
         this.screen = screen;
@@ -286,6 +286,8 @@ final class WaypointerRouteList {
         List<Row> rows = dragPreviewRows();
         graphics.fill(x1, y1, x2, y2, GuiTokens.panel(SURFACE_SUBTLE));
         int rowsTop = rowsTop(y1);
+        screen.scrollOffset = MathUtil.clamp(screen.scrollOffset, 0,
+                maxScroll(rows.size(), y2 - rowsTop));
         screen.renderMainNotice(graphics, x1, y1, x2);
         if (rows.isEmpty()) {
             renderEmptyState(graphics, x1, rowsTop, x2, y2);
@@ -442,9 +444,7 @@ final class WaypointerRouteList {
         String selectedAfter = screen.selectedGroupId == null ? "(none)" : screen.selectedGroupId;
 
         if (mouseX >= RouteListPresentation.routeToggleHitLeft(rowRight) && mouseX <= rowRight) {
-            DungeonRoomRouteLibrary.setRouteEnabled(
-                    screen.manager, WaypointerClient.dungeonConfig(), group, !group.enabled());
-            screen.manager.fireDataChanged();
+            screen.toggleRouteEnabled(group);
             DebugEventLog.record("WaypointerScreen", "route", group.id(), index,
                     selectedBefore, selectedAfter, doubleClick, shiftDown, controlDown,
                     "toggle-chip", group.enabled() ? "show-route" : "hide-route");
@@ -650,8 +650,10 @@ final class WaypointerRouteList {
     void scroll(double wheelDelta, int panelTop, int bottom) {
         int listHeight = bottom - rowsTop(panelTop);
         int maxScroll = maxScroll(rows().size(), listHeight);
-        screen.scrollOffset = MathUtil.clamp(
-                screen.scrollOffset - (int) (wheelDelta * ROW_PITCH), 0, maxScroll);
+        double delta = wheelDelta * ROW_PITCH + scrollRemainder;
+        int step = (int) delta;
+        scrollRemainder = delta - step;
+        screen.scrollOffset = MathUtil.clamp(screen.scrollOffset - step, 0, maxScroll);
         if (dragging) {
             WaypointerScreen.Layout layout = screen.layoutForRouteList();
             dropTarget = dropTargetAt(dragMouseX, dragMouseY,
@@ -780,6 +782,10 @@ final class WaypointerRouteList {
         int anchorX = layout.mainLeft() + GAP_SECTION;
         int anchorY = rowMenuAnchorY(index);
         if (row.group != null) {
+            if (!row.group.runtimeOnly() && !screen.selectedGroupIds.contains(row.group.id())) {
+                screen.selectOnlyGroupId(row.group.id());
+                screen.refreshActionButtons();
+            }
             screen.openRouteRowMenu(row.group, anchorX, anchorY);
             return true;
         }

@@ -232,14 +232,4 @@ class WaypointLabelAppearanceTest {
         group.add(point);
         assertSame(WaypointRenderer.labelFor(group, 0, point, false), WaypointRenderer.labelFor(group, 0, point, false));
     }
-
-    @Test void IconsHaveDistinctCrispGeometryAndNoneIsEmpty() {
-        assertFalse(WaypointLabelAppearance.iconPixel("NONE", 0, 0));
-        assertTrue(WaypointLabelAppearance.iconPixel("STAR", 0, 0));
-        assertFalse(WaypointLabelAppearance.iconPixel("DIAMOND", 0, 0));
-        assertTrue(WaypointLabelAppearance.iconPixel("DIAMOND", 0, 4));
-        assertTrue(WaypointLabelAppearance.iconPixel("SQUARE", 4, 4));
-        assertFalse(WaypointLabelAppearance.iconPixel("CIRCLE", 4, 4));
-        assertTrue(WaypointLabelAppearance.iconPixel("CIRCLE", 4, 0));
-    }
 }

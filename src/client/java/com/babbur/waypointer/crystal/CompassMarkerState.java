@@ -39,6 +39,15 @@ public final class CompassMarkerState {
         return contains(defocused, waypoint);
     }
 
+    static void clear() {
+        if (arrived.isEmpty() && defocused.isEmpty() && targets.isEmpty() && regionExited.isEmpty()) return;
+        arrived.clear();
+        defocused.clear();
+        targets.clear();
+        regionExited.clear();
+        version++;
+    }
+
     static void markDefocused(Waypoint waypoint) {
         mark(defocused, waypoint);
     }

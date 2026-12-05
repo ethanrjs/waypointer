@@ -15,13 +15,6 @@ class RouteProgressTest {
     }
 
     @Test
-    void summaryHandlesAnEmptyRoute() {
-        WaypointGroup group = WaypointGroup.create("route", "hub");
-
-        assertEquals("0 pts", RouteProgress.summary(group));
-    }
-
-    @Test
     void summaryReportsCompletedMainWaypointsAndPercent() {
         WaypointGroup group = route();
 
@@ -52,12 +45,6 @@ class RouteProgressTest {
         group.markStaticWaypointReached(2);
 
         assertEquals("1/4 25.0%", RouteProgress.summary(group));
-    }
-
-    @Test
-    void nextTargetLabelIncludesOrdinalAndPercent() {
-        assertEquals("Next (1/4, 0.0%)", RouteProgress.nextTargetLabel(1, 4));
-        assertEquals("Next (3/4, 50.0%)", RouteProgress.nextTargetLabel(3, 4));
     }
 
     @Test

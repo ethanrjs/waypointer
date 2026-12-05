@@ -8,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.TextColor;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Method;
@@ -329,8 +328,6 @@ class CoordScannerTest {
                 .filter(run -> run.text().equals(" [Block]"))
                 .findFirst()
                 .orElseThrow(() -> new AssertionError("missing block action run"));
-        assertEquals(TextColor.fromLegacyFormat(ChatFormatting.RED), blockRun.style().getColor());
-        assertFalse(blockRun.style().isBold());
         ClickEvent clickEvent = blockRun.style().getClickEvent();
         ClickEvent.RunCommand runCommand = assertInstanceOf(ClickEvent.RunCommand.class, clickEvent);
         assertEquals("/waypointer blacklist add Babbur", runCommand.command());

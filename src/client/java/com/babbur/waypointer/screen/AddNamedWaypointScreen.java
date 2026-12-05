@@ -264,7 +264,7 @@ public final class AddNamedWaypointScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         int key = event.key();
-        if (key == KEY_ENTER || key == KEY_KP_ENTER) {
+        if ((key == KEY_ENTER || key == KEY_KP_ENTER) && !(getFocused() instanceof Button)) {
             createAndClose();
             return true;
         }

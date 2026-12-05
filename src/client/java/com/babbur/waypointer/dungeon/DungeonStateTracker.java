@@ -7,6 +7,7 @@ import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
@@ -61,6 +62,7 @@ public final class DungeonStateTracker {
         ClientChunkEvents.CHUNK_LOAD.register(this::onChunkLoad);
         ClientChunkEvents.CHUNK_UNLOAD.register(this::onChunkUnload);
         ClientTickEvents.END_CLIENT_TICK.register(this::onClientTick);
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onDisconnect());
         Zone currentZone = manager.currentZone();
         if (currentZone != null) onZoneChanged(currentZone);
     }
@@ -257,6 +259,17 @@ public final class DungeonStateTracker {
             fireRoomChanged(null);
         }
         rememberPassiveScanState("world changed", "cleared dungeon room state");
+    }
+
+    void onDisconnect() {
+        observedLevel = null;
+        clearResolvedRoomState(false);
+        DungeonRoom prev = currentRoom;
+        if (prev != null) {
+            currentRoom = null;
+            fireRoomChanged(null);
+        }
+        rememberPassiveScanState("disconnected", "cleared dungeon room state");
     }
 
     private void clearResolvedRoomState(boolean keepPendingChunks) {

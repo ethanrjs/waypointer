@@ -41,6 +41,16 @@ class ImportFailuresTest {
     }
 
     @Test
+    void aCodeThatUnpacksPastTheLimitIsTooLargeWhereverTheCauseSits() {
+        java.io.IOException overLimit =
+                new WaypointCodec.InflatedPayloadLimitException(WaypointCodec.MAX_INFLATED_BYTES);
+
+        assertEquals(ImportFailures.Kind.TOO_LARGE, ImportFailures.classify("WP:abc", overLimit));
+        assertEquals(ImportFailures.Kind.TOO_LARGE, ImportFailures.classify("WP:abc",
+                new IllegalArgumentException("wrapped", new IllegalArgumentException("again", overLimit))));
+    }
+
+    @Test
     void aDamagedWpCodeGetsTheDiscordHint() {
         assertEquals("waypointer.import.error.damaged_discord",
                 ImportFailures.Kind.DAMAGED.translationKey(MANGLED));

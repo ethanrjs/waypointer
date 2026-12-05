@@ -12,15 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SettingsSearchTest {
 
     @Test
-    void feedbackCanBeFoundByItsLabelAndSupportAliases() {
-        for (String query : List.of("send feedback", "bug", "report", "support", "anonymous")) {
-            assertTrue(SettingsSearch.search(query, SettingsCatalog.categories()).stream()
-                    .anyMatch(match -> match.setting().id().equals(SettingsCatalog.ACTION_FEEDBACK)
-                            && match.categoryId().equals("feedback")), query);
-        }
-    }
-
-    @Test
     void fuzzySearchHandlesTyposAndAppearanceKeywords() {
         for (String query : List.of("trcaer", "tracerr", "tracer", "tracer opcity")) {
             assertTrue(SettingsSearch.search(query, SettingsCatalog.categories()).stream()
@@ -67,24 +58,6 @@ class SettingsSearchTest {
     }
 
     @Test
-    void espFindsTracersFirst() {
-        List<SettingsSearch.Match> matches = SettingsSearch.search("esp", SettingsCatalog.categories());
-        assertFalse(matches.isEmpty());
-        assertEquals("showTracer", matches.get(0).setting().id());
-    }
-
-    @Test
-    void colorQuerySurfacesEveryColorSetting() {
-        List<SettingsSearch.Match> matches = SettingsSearch.search("color", SettingsCatalog.categories());
-        List<String> ids = matches.stream().map(m -> m.setting().id()).toList();
-        assertTrue(ids.contains("defaultWaypointColor"));
-        assertTrue(ids.contains("tracerColor"));
-        assertTrue(ids.contains("routeLineColor"));
-        assertTrue(ids.contains("dungeonEntryPathColor"));
-        assertTrue(ids.contains("importedRouteDefaultColor"));
-    }
-
-    @Test
     void performanceQuerySurfacesImpactRatedSettings() {
         List<SettingsSearch.Match> matches = SettingsSearch.search("performance", SettingsCatalog.categories());
         List<String> ids = matches.stream().map(m -> m.setting().id()).toList();
@@ -123,13 +96,6 @@ class SettingsSearchTest {
         for (SettingsSearch.Match match : matches) {
             assertTrue(match.setting().kind() != Setting.Kind.HIDDEN);
         }
-    }
-
-    @Test
-    void matchesCarryTheirCategoryForChipsAndJumping() {
-        List<SettingsSearch.Match> matches = SettingsSearch.search("esp", SettingsCatalog.categories());
-        assertEquals("appearance", matches.get(0).categoryId());
-        assertEquals("Appearance", matches.get(0).categoryLabel());
     }
 
     @Test

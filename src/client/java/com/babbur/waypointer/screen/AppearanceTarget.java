@@ -150,7 +150,7 @@ record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWri
     static List<String> switcherZoneKeys(Zone current, Collection<String> routeZoneIds,
                                          Collection<String> styledZoneKeys) {
         List<String> keys = new ArrayList<>();
-        if (current != null && current != Zone.UNKNOWN && current != Zone.PRIVATE_WORLD) {
+        if (current != null && !Zone.UNKNOWN.equals(current) && !Zone.PRIVATE_WORLD.equals(current)) {
             for (String key : WaypointStyles.zoneKeys(current.id())) {
                 if (!ZONE_FAMILIES.contains(key)) keys.add(key);
             }

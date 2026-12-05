@@ -6,6 +6,7 @@ import com.babbur.waypointer.core.Zone;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -210,6 +211,34 @@ class WaypointImporterTest {
     }
 
     @Test
+    void sanitizes_route_names_taken_from_json_keys_and_island_strings() {
+        String rawKey = "\u00A7cBad\nKey";
+        String keyedArray = "{\"\\u00A7cBad\\nKey\":[{\"x\":1,\"y\":2,\"z\":3}]}";
+        String keyedRoute = "{\"\\u00A7cBad\\nKey\":{\"island\":\"\",\"waypoints\":[{\"x\":1,\"y\":2,\"z\":3}]}}";
+        String rawIsland = "\u00A7aBad\tIsland";
+        String islandOnly = "{\"island\":\"\\u00A7aBad\\tIsland\",\"waypoints\":[{\"x\":1,\"y\":2,\"z\":3}]}";
+
+        assertEquals(WaypointCodec.Options.sanitizeLabel(rawKey),
+                WaypointImporter.importAny(keyedArray).groups().get(0).name());
+        assertEquals(WaypointCodec.Options.sanitizeLabel(rawKey),
+                WaypointImporter.importAny(keyedRoute).groups().get(0).name());
+        assertEquals(WaypointCodec.Options.sanitizeLabel(rawIsland),
+                WaypointImporter.importAny(islandOnly).groups().get(0).name());
+    }
+
+    @Test
+    void sanitizes_coleweight_option_names() {
+        String rawName = "\u00A7aBad\tPoint";
+        String json = "[{\"x\":1,\"y\":2,\"z\":3,\"r\":0,\"g\":1,\"b\":0,"
+                + "\"options\":{\"name\":\"\\u00A7aBad\\tPoint\"}}]";
+
+        Waypoint waypoint = WaypointImporter.importAny(json).groups().get(0).get(0);
+
+        assertEquals(WaypointCodec.Options.sanitizeLabel(rawName), waypoint.name());
+        assertFalse(waypoint.name().contains("\u00A7"));
+    }
+
+    @Test
     void parses_skytils_style_object() {
         String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
                 + "{\"name\":\"stop1\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"0.5:ff:10:20:30\"},"
@@ -268,6 +297,21 @@ class WaypointImporterTest {
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
 
         assertEquals(Waypoint.DEFAULT_COLOR, result.groups().get(0).get(0).color());
+    }
+
+    @Test
+    void eight_digit_hex_color_keeps_its_rgb_whatever_the_alpha() {
+        String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
+                + "{\"name\":\"opaque\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"#FF102030\"},"
+                + "{\"name\":\"half\",\"x\":2,\"y\":70,\"z\":2,\"color\":\"80102030\"},"
+                + "{\"name\":\"faint\",\"x\":3,\"y\":70,\"z\":2,\"color\":\"#7F102030\"}"
+                + "]}";
+
+        WaypointGroup g = WaypointImporter.importAny(json).groups().get(0);
+
+        assertEquals(0x102030, g.get(0).color());
+        assertEquals(0x102030, g.get(1).color());
+        assertEquals(0x102030, g.get(2).color());
     }
 
     @Test
@@ -342,6 +386,20 @@ class WaypointImporterTest {
         assertEquals(WaypointImporter.Source.JSON, result.source());
         assertEquals(1, result.groups().size());
         assertEquals("Glacite", result.groups().get(0).name());
+    }
+
+    @Test
+    void base64_wrapped_json_fails_with_the_error_of_the_json_inside() throws Exception {
+        String json = "{}";
+        String expected = assertThrows(IllegalArgumentException.class,
+                () -> WaypointImporter.importAny(json)).getMessage();
+        String gzipped = Base64.getEncoder().encodeToString(gzip(json));
+        String plain = Base64.getEncoder().encodeToString(json.getBytes(StandardCharsets.UTF_8));
+
+        assertEquals(expected, assertThrows(IllegalArgumentException.class,
+                () -> WaypointImporter.importAny(gzipped)).getMessage());
+        assertEquals(expected, assertThrows(IllegalArgumentException.class,
+                () -> WaypointImporter.importAny(plain)).getMessage());
     }
 
     @Test

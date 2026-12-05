@@ -17,7 +17,7 @@ record V11Model(int[] probabilities, byte[] seen, int[] weights) {
 
     static V11Model load(int contexts, int mixers) {
         try (InputStream in = V11Model.class.getResourceAsStream(RESOURCE)) {
-            if (in == null) return null;
+            if (in == null) throw new IllegalStateException("missing v11 model resource " + RESOURCE);
             return read(in.readAllBytes(), contexts, mixers);
         } catch (IOException failure) {
             throw new IllegalStateException("v11 model is unreadable", failure);

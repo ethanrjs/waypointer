@@ -89,6 +89,26 @@ class RemoteLocalesLifecycleTest {
     }
 
     @Test
+    void onlyBytesTheManifestRejectsMakeADownloadFailureFinal() {
+        CompletableFuture<byte[]> rejected = RemoteLocales.cacheDownload(
+                CompletableFuture.completedFuture(new byte[] {1, 2, 3}),
+                ignored -> {
+                    throw new RemoteLocaleCache.RejectedException(new IOException("wrong digest"));
+                });
+        CompletableFuture<byte[]> offline = RemoteLocales.cacheDownload(
+                CompletableFuture.failedFuture(new IOException("offline")), ignored -> { });
+        CompletableFuture<byte[]> diskFull = RemoteLocales.cacheDownload(
+                CompletableFuture.completedFuture(new byte[] {1, 2, 3}),
+                ignored -> {
+                    throw new IOException("disk full");
+                });
+
+        assertTrue(RemoteLocales.permanent(assertThrows(CompletionException.class, rejected::join)));
+        assertFalse(RemoteLocales.permanent(assertThrows(CompletionException.class, offline::join)));
+        assertFalse(RemoteLocales.permanent(assertThrows(CompletionException.class, diskFull::join)));
+    }
+
+    @Test
     void successfulDownloadReplacesRetryStateAndClearsItsOperation() {
         ConcurrentHashMap<String, CompletableFuture<byte[]>> inFlight =
                 new ConcurrentHashMap<>();

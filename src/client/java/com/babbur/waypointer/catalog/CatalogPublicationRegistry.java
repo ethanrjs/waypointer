@@ -20,6 +20,8 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
 public final class CatalogPublicationRegistry {
@@ -31,6 +33,7 @@ public final class CatalogPublicationRegistry {
     private static final Pattern ZONE_ID = Pattern.compile("[a-z0-9_]{1,64}");
     private static final Pattern PAYLOAD_HASH = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final Object IO_LOCK = new Object();
+    private static final Set<String> REPORTED_SKIPS = ConcurrentHashMap.newKeySet();
 
     private final Path file;
 
@@ -80,9 +83,7 @@ public final class CatalogPublicationRegistry {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             records.removeIf(existing -> existing.routeId().equals(record.routeId()));
             records.addFirst(record);
-            if (records.size() > MAX_RECORDS) {
-                records.subList(MAX_RECORDS, records.size()).clear();
-            }
+            dropOldest(records, records.size());
             writeRecords(records);
         }
         return record;
@@ -167,11 +168,13 @@ public final class CatalogPublicationRegistry {
         requirePublisherId(accountPublisherId);
         String normalizedApiRoot = requireApiRoot(apiRoot);
         synchronized (IO_LOCK) {
-            AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(readRecords(),
+            List<CatalogPublication> known = readRecords();
+            AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(known,
                     devicePublisherId, accountPublisherId, publisherName, routes, normalizedApiRoot, now);
             if (result.changed() > 0) {
                 List<CatalogPublication> records = new ArrayList<>(result.records());
-                if (records.size() > MAX_RECORDS) records.subList(MAX_RECORDS, records.size()).clear();
+                // Routes the catalog just listed are appended after the known records.
+                dropOldest(records, known.size());
                 writeRecords(records);
             }
             return result.changed();
@@ -244,6 +247,21 @@ public final class CatalogPublicationRegistry {
                 receipt.payloadSha256(), recordedAt);
     }
 
+    /**
+     * Keeps the list within {@link #MAX_RECORDS}. The first {@code known} entries are in the order
+     * {@link #readRecords} returns them, newest first, so the oldest of those go before anything
+     * added after them.
+     */
+    private static void dropOldest(List<CatalogPublication> records, int known) {
+        int excess = records.size() - MAX_RECORDS;
+        if (excess <= 0) return;
+        int fromKnown = Math.min(excess, known);
+        records.subList(known - fromKnown, known).clear();
+        if (records.size() > MAX_RECORDS) records.subList(MAX_RECORDS, records.size()).clear();
+        Waypointer.LOGGER.warn("Dropped the {} oldest published route records to stay within {}",
+                excess, MAX_RECORDS);
+    }
+
     private List<CatalogPublication> readRecords() {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return List.of();
         rejectUnsafeFile();
@@ -258,11 +276,20 @@ public final class CatalogPublicationRegistry {
             JsonArray array = root.getAsJsonArray("publications");
             if (array.size() > MAX_RECORDS) throw invalidRegistry(null);
             Map<String, CatalogPublication> unique = new LinkedHashMap<>();
+            int skipped = 0;
             for (JsonElement element : array) {
-                CatalogPublication record = parseRecord(element);
-                if (unique.putIfAbsent(record.routeId(), record) != null) {
-                    throw invalidRegistry(null);
+                CatalogPublication record;
+                try {
+                    record = parseRecord(element);
+                } catch (RuntimeException unreadable) {
+                    skipped++;
+                    continue;
                 }
+                if (unique.putIfAbsent(record.routeId(), record) != null) skipped++;
+            }
+            if (skipped > 0 && REPORTED_SKIPS.add(file + "#" + skipped)) {
+                Waypointer.LOGGER.warn("Skipped {} unreadable or duplicate published route records in {}",
+                        skipped, file);
             }
             return unique.values().stream()
                     .sorted(Comparator.comparing(CatalogPublication::recordedAt).reversed())

@@ -146,7 +146,12 @@ public final class UniversalShareCodec {
                         decoded.groups().stream().mapToInt(WaypointGroup::size).sum(), List.of(), 0,
                         DungeonRouteImporter.Format.WAYPOINTER));
             }
-            return new Waypoints(WaypointImporter.importAny(normalized));
+            try {
+                return new Waypoints(WaypointImporter.importV11(decoded));
+            } catch (IllegalArgumentException refused) {
+                // Decodes again so the failure carries what importAny's repair pass reports.
+                return new Waypoints(WaypointImporter.importAny(normalized));
+            }
         }
         V10Transport.CheckedFrame committedV10 = probeV10(normalized);
         if (committedV10 != null) {

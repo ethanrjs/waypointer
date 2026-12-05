@@ -5,7 +5,6 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.nio.file.Files;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ForkJoinPool;
 
 /**
  * Verifies the signed-in Minecraft account with the catalog in the background, so a player never
@@ -39,7 +38,7 @@ public final class MinecraftAccountAutoLink {
         // Development and test runs have no real account and must not call the live catalog.
         if (FabricLoader.getInstance().isDevelopmentEnvironment()) return;
         if (running != null && !running.isDone()) return;
-        running = CompletableFuture.runAsync(() -> run(publishing), ForkJoinPool.commonPool());
+        running = CompletableFuture.runAsync(() -> run(publishing), MinecraftAccountLinker.PRODUCTION_WORKER);
     }
 
     private static void run(boolean publishing) {

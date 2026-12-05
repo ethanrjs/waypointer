@@ -295,13 +295,14 @@ public final class WaypointerKeybinds {
     /** Moves one route past its current waypoint, looping it when routes loop. */
     public static void skipCurrentWaypoint(WaypointGroup group, WaypointerConfig config) {
         group.advancePast(group.currentIndex());
+        group.pauseStepBack();
         group.restartIfRouteCompleted(shouldRestartCompletedRoute(group, config.restartRouteWhenComplete()));
     }
 
     private static boolean shouldRestartCompletedRoute(WaypointGroup group, boolean globalRestart) {
         if (group != null
                 && !group.temp()
-                && group.routeKind() == WaypointGroup.RouteKind.DUNGEON) {
+                && group.usesDungeonSteps()) {
             return false;
         }
         return globalRestart;
@@ -349,10 +350,18 @@ public final class WaypointerKeybinds {
             showStatus(mc, DungeonRoomWaypointPlacement.unavailableMessage(target));
             return;
         }
+        if (repeatsLastWaypoint(target, stored)) return;
         target.add(stored);
         addFlow.afterWaypointAdded(target, target.size() - 1,
                 config.showWaypointChatShareButtons());
         manager.fireDataChanged();
+    }
+
+    /** A held or repeated add key must not stack waypoints on the block the route already ends at. */
+    static boolean repeatsLastWaypoint(WaypointGroup target, Waypoint added) {
+        if (target.isEmpty()) return false;
+        Waypoint last = target.get(target.size() - 1);
+        return last.x() == added.x() && last.y() == added.y() && last.z() == added.z();
     }
 
     private void openNamedWaypointPrompt(Minecraft mc) {

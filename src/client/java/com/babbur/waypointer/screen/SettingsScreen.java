@@ -114,7 +114,9 @@ public final class SettingsScreen extends Screen {
 
     private String activeCategoryId;
     private int scrollOffset;
+    private double scrollRemainder;
     private int sidebarScrollOffset;
+    private double sidebarScrollRemainder;
     private boolean rebuildPending;
     private final List<Row> rows = new ArrayList<>();
     private int contentHeight;
@@ -126,6 +128,7 @@ public final class SettingsScreen extends Screen {
     private ListNavigationWidget sidebarNavigation;
     private String searchQuery = "";
     private boolean refocusSearchAfterRebuild;
+    private int pendingSearchCaret = -1;
     private boolean refocusSidebarAfterRebuild;
     private String pendingScrollToSettingId;
     private String highlightSettingId;
@@ -134,7 +137,6 @@ public final class SettingsScreen extends Screen {
     private Component railTooltip;
 
     private static final int CONFIRM_NONE = 0;
-    private static final int CONFIRM_RESET_DEFAULTS = 2;
     private static final int CONFIRM_RESET_LOOK = 3;
     private static final long CONFIRMATION_WINDOW_MS = 3_000L;
     private int pendingConfirmationAction = CONFIRM_NONE;
@@ -296,6 +298,8 @@ public final class SettingsScreen extends Screen {
 
     @Override
     protected void init() {
+        pendingSearchCaret = searchBox != null && searchBox.getValue().equals(searchQuery)
+                ? searchBox.getCursorPosition() : -1;
         rows.clear();
         searchBox = null;
         searchClearButton = null;
@@ -319,13 +323,17 @@ public final class SettingsScreen extends Screen {
         }
 
         GuiTokens.ButtonSpec done = doneSpec();
-        List<Button> footer = new ArrayList<>();
-        GuiTokens.layoutFooter(width, height - FOOTER_H, footerActions(), done,
+        List<GuiTokens.ButtonSpec> actions = footerActions();
+        Runnable resetAction = target != null && !peeking ? actions.getFirst().onClick() : null;
+        // layoutFooter builds its buttons in footerPlacements order.
+        List<GuiTokens.FooterPlacement> placements = GuiTokens.footerPlacements(
+                width, height - FOOTER_H, actions, done, font, PAD_OUTER, GAP_SECTION);
+        int[] placed = { 0 };
+        GuiTokens.layoutFooter(width, height - FOOTER_H, actions, done,
                 button -> {
-                    footer.add(button);
+                    if (placements.get(placed[0]++).spec().onClick() == resetAction) resetLookButton = button;
                     addRenderableWidget(button);
-                }, font);
-        if (target != null && !peeking && footer.size() > 1) resetLookButton = footer.getFirst();
+                }, font, PAD_OUTER, GAP_SECTION);
     }
 
     private List<GuiTokens.ButtonSpec> footerActions() {
@@ -488,6 +496,10 @@ public final class SettingsScreen extends Screen {
         if (refocusSearchAfterRebuild && searchBox != null) {
             refocusSearchAfterRebuild = false;
             setInitialFocus(searchBox);
+            if (pendingSearchCaret >= 0) {
+                searchBox.setCursorPosition(pendingSearchCaret);
+                searchBox.setHighlightPos(pendingSearchCaret);
+            }
             return;
         }
         if (refocusSidebarAfterRebuild && sidebarNavigation != null) {
@@ -921,6 +933,8 @@ public final class SettingsScreen extends Screen {
                 if (group.parentSettingId() != null) out.add(group.parentSettingId());
             }
         }
+        // Turning stepping back on turns waypoint skipping off, so its row must redraw too.
+        out.add("allowBackwardProgress");
         return out;
     }
 
@@ -1032,14 +1046,6 @@ public final class SettingsScreen extends Screen {
                     () -> MinecraftCompat.setScreen(minecraft, new FeedbackScreen(this, config)));
             case SettingsCatalog.ACTION_CONFIG_CODE -> buildConfigCodeControls(row, setting, controlRight, rowTop);
             case SettingsCatalog.ACTION_PRESETS -> buildPresetControls(row, setting, controlRight, rowTop);
-            case SettingsCatalog.ACTION_DISABLE_ALL -> buildDialogActionControl(row, setting,
-                    controlRight, rowTop, "waypointer.screen.settings.action.disable_all",
-                    this::confirmDisableAll);
-            case SettingsCatalog.ACTION_RESET_DEFAULTS -> buildConfirmActionControl(row, setting,
-                    controlRight, rowTop, CONFIRM_RESET_DEFAULTS,
-                    "waypointer.screen.settings.action.reset_defaults",
-                    "waypointer.screen.settings.action.confirm_reset",
-                    this::confirmedResetDefaults);
             default -> { }
         }
     }
@@ -1086,18 +1092,6 @@ public final class SettingsScreen extends Screen {
                                           String labelKey, Runnable onConfirmFlow) {
         Button button = styledButton(controlRight - controlWidth, 0, controlWidth, BTN_H,
                 Component.translatable(labelKey), b -> onConfirmFlow.run(), SettingsText.tooltipOrNull(setting));
-        registerRowWidget(row, button, rowTop + 2);
-    }
-
-    private void buildConfirmActionControl(Row row, Setting setting, int controlRight, int rowTop,
-                                           int action, String labelKey, String armedLabelKey,
-                                           Runnable confirmed) {
-        String current = confirmationActive(action) ? armedLabelKey : labelKey;
-        Button button = styledButton(controlRight - controlWidth, 0, controlWidth, BTN_H,
-                Component.translatable(current), b -> {
-                    if (!consumeOrArmConfirmation(action)) return;
-                    confirmed.run();
-                }, SettingsText.tooltipOrNull(setting));
         registerRowWidget(row, button, rowTop + 2);
     }
 
@@ -1151,21 +1145,25 @@ public final class SettingsScreen extends Screen {
     }
 
     private void buildTextControl(Row row, Setting setting, int controlRight, int rowTop) {
+        boolean[] normalizing = { false };
         EditBox box = new EditBox(font, controlRight - controlWidth, 0, controlWidth, BTN_H,
                 SettingsText.label(setting)) {
             @Override
             public void setFocused(boolean focused) {
                 boolean wasFocused = isFocused();
                 super.setFocused(focused);
-                if (wasFocused && !focused) setValue(String.valueOf(setting.get(config, dungeonConfig)));
+                if (!wasFocused || focused) return;
+                normalizing[0] = true;
+                setValue(String.valueOf(setting.get(config, dungeonConfig)));
+                normalizing[0] = false;
             }
         };
         box.setMaxLength(256);
         box.setValue(String.valueOf(setting.get(config, dungeonConfig)));
         box.setResponder(value -> {
             boolean valid = setting.acceptsText(value);
-            box.setTextColor(valid ? TEXT : 0xFF5555);
-            if (valid) applySetting(setting, value);
+            box.setTextColor(valid ? TEXT : DANGER);
+            if (valid && !normalizing[0]) applySetting(setting, value);
         });
         box.setTooltip(SettingsText.tooltipOrNull(setting));
         registerRowWidget(row, box, rowTop + 2);
@@ -1327,31 +1325,6 @@ public final class SettingsScreen extends Screen {
     private void clearPendingConfirmation() {
         pendingConfirmationAction = CONFIRM_NONE;
         pendingConfirmationUntilMillis = 0L;
-    }
-
-    private void confirmDisableAll() {
-        WaypointerConfig preview = WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config));
-        preview.disableAllSettings();
-        int changed = SettingsCatalog.countChangedSettings(config, preview)
-                + changedDungeonSettingsWhenDisabled(dungeonConfig);
-        ConfirmScreen confirmScreen = new ConfirmScreen(
-                confirmed -> {
-                    if (confirmed) confirmedDisableAll();
-                    MinecraftCompat.setScreen(minecraft, this);
-                },
-                Component.translatable("waypointer.screen.settings.disable.confirm.title"),
-                Component.translatable(changed == 1
-                        ? "waypointer.screen.settings.changed.one"
-                        : "waypointer.screen.settings.changed.many", changed),
-                Component.translatable("waypointer.screen.settings.action.disable_all"),
-                Component.translatable("gui.cancel"));
-        MinecraftCompat.setScreen(minecraft, confirmScreen);
-    }
-
-    private void confirmedDisableAll() {
-        config.disableAllSettings(dungeonConfig);
-        ConfigChangeHistory.recordBulk("Disabled all settings");
-        afterBulkConfigChange();
     }
 
     private void confirmedResetDefaults() {
@@ -1819,8 +1792,10 @@ public final class SettingsScreen extends Screen {
     private static final int UPDATE_NOTES_Y = 82;
 
     private void buildUpdatePage(Layout layout) {
-        contentHeight = 0;
+        WaypointerUpdates.Snapshot update = WaypointerUpdates.snapshot().orElse(null);
         int x = layout.mainLeft() + GAP_SECTION;
+        contentHeight = UPDATE_NOTES_Y + (update == null ? 0 : layoutUpdateNotes(null, update.changelog(),
+                x, Math.max(80, layout.mainRight() - GAP_SECTION - x), 0, 0, 0));
         int y = layout.rowsTop() + UPDATE_BUTTONS_Y;
         int updateW = Math.max(MIN_CONTROL_W, GuiTokens.iconButtonWidth(font,
                 Component.translatable("waypointer.screen.settings.update.restart"), Icons.Icon.CHECK));
@@ -1839,7 +1814,7 @@ public final class SettingsScreen extends Screen {
                 font.width(cancel) + BUTTON_TEXT_PADDING, BTN_H, cancel,
                 b -> WaypointerUpdates.cancelInstall(), null);
         addRenderableWidget(updateCancelButton);
-        refreshUpdateButtons(WaypointerUpdates.snapshot().orElse(null));
+        refreshUpdateButtons(update);
     }
 
     private void refreshUpdateButtons(WaypointerUpdates.Snapshot update) {
@@ -1860,7 +1835,8 @@ public final class SettingsScreen extends Screen {
         updateButton.setTooltip(phase == WaypointerUpdates.Phase.UNAVAILABLE
                 ? Tooltip.create(Component.translatable("waypointer.screen.settings.update.unavailable"))
                 : null);
-        updateCancelButton.visible = phase == WaypointerUpdates.Phase.STAGED;
+        updateCancelButton.visible = phase == WaypointerUpdates.Phase.STAGED
+                || phase == WaypointerUpdates.Phase.DOWNLOADING;
     }
 
     private void renderUpdatePage(GuiGraphicsExtractor g, Layout layout) {
@@ -1877,27 +1853,40 @@ public final class SettingsScreen extends Screen {
                 update.installedVersion()), x, y + 16, TEXT_MUTED, false);
 
         int noteWidth = Math.max(80, layout.mainRight() - GAP_SECTION - x);
-        int lineY = layout.rowsTop() + UPDATE_NOTES_Y;
+        int notesTop = layout.rowsTop() + UPDATE_NOTES_Y;
         if (update.phase() == WaypointerUpdates.Phase.FAILED && update.failure() != null) {
             for (var line : font.split(Component.literal(update.failure()), noteWidth)) {
                 g.text(font, line, x, layout.rowsTop() + UPDATE_BUTTONS_Y + BTN_H + 6, DANGER, false);
                 break;
             }
         }
-        for (String note : update.changelog()) {
-            if (lineY >= layout.bottom()) break;
+        layoutUpdateNotes(g, update.changelog(), x, noteWidth,
+                notesTop - scrollOffset, notesTop, layout.bottom());
+    }
+
+    /** Lays the changelog out from {@code top} and returns its height; draws it when {@code g} is given. */
+    private int layoutUpdateNotes(GuiGraphicsExtractor g, List<String> changelog, int x, int noteWidth,
+                                  int top, int clipTop, int clipBottom) {
+        int lineY = top;
+        for (String note : changelog) {
+            if (g != null && lineY >= clipBottom) break;
             boolean heading = note.startsWith("#");
             boolean bullet = note.startsWith("- ");
             String text = heading ? note.substring(1) : bullet ? note.substring(2) : note;
-            if (heading && lineY > layout.rowsTop() + UPDATE_NOTES_Y) lineY += 6;
+            if (heading && lineY > top) lineY += 6;
             int indent = bullet ? 10 : 0;
-            if (bullet) g.text(font, "\u2022", x + 2, lineY, TEXT_MUTED, false);
+            if (bullet && g != null && lineY >= clipTop) {
+                g.text(font, "\u2022", x + 2, lineY, TEXT_MUTED, false);
+            }
             for (var line : font.split(Component.literal(text), noteWidth - indent)) {
-                g.text(font, line, x + indent, lineY, heading ? TEXT : TEXT_DIM, false);
+                if (g != null && lineY >= clipTop) {
+                    g.text(font, line, x + indent, lineY, heading ? TEXT : TEXT_DIM, false);
+                }
                 lineY += 11;
             }
             if (heading) lineY += 2;
         }
+        return lineY - top;
     }
 
     static Icons.Icon sidebarIcon(String id) {
@@ -2195,21 +2184,26 @@ public final class SettingsScreen extends Screen {
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horiz, double vert) {
         if (peeking) return false;
+        if (contextMenu.mouseScrolled(vert)) return true;
         Layout layout = layout();
         if (mouseX >= layout.sidebarLeft() && mouseX <= layout.sidebarRight()
                 && mouseY >= layout.top() && mouseY <= layout.bottom()) {
             int rowsTop = sidebarRowsTop(layout.top());
             int listHeight = layout.bottom() - GAP_TIGHT - rowsTop;
             int maxScroll = maxSidebarScroll(sidebarEntries().size(), listHeight);
-            sidebarScrollOffset = MathUtil.clamp(
-                    sidebarScrollOffset - (int) (vert * ROW_H), 0, maxScroll);
+            double delta = vert * ROW_H + sidebarScrollRemainder;
+            int step = (int) delta;
+            sidebarScrollRemainder = delta - step;
+            sidebarScrollOffset = MathUtil.clamp(sidebarScrollOffset - step, 0, maxScroll);
             return true;
         }
         if (mouseX >= layout.mainLeft() && mouseX <= layout.mainRight()
                 && mouseY >= layout.top() && mouseY <= layout.bottom()) {
             int maxScroll = maxScrollFor(contentHeight, layout.bottom() - layout.rowsTop());
-            scrollOffset = MathUtil.clamp(
-                    scrollOffset - (int) (vert * SETTING_ROW_PITCH), 0, maxScroll);
+            double delta = vert * SETTING_ROW_PITCH + scrollRemainder;
+            int step = (int) delta;
+            scrollRemainder = delta - step;
+            scrollOffset = MathUtil.clamp(scrollOffset - step, 0, maxScroll);
             return true;
         }
         return false;

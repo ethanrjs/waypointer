@@ -47,6 +47,7 @@ final class DungeonRoutePacksScreen extends Screen {
     private int rowsTop;
     private int visibleRows;
     private int textRight;
+    private Button armedDelete;
 
     DungeonRoutePacksScreen(Screen parent, ActiveGroupManager manager) {
         super(Component.translatable("waypointer.dungeon.packs.title"));
@@ -57,6 +58,7 @@ final class DungeonRoutePacksScreen extends Screen {
     @Override
     protected void init() {
         packs = DungeonRoutePacks.list(manager.allGroups());
+        armedDelete = null;
         panelW = Math.min(PANEL_MAX_W, Math.max(260, width - PANEL_MARGIN * 2));
         int footerH = BTN_H + GAP * 2;
         int wantedH = HEADER_H + Math.max(1, packs.size()) * ROW_PITCH + footerH + GAP;
@@ -88,6 +90,7 @@ final class DungeonRoutePacksScreen extends Screen {
             if (armed) {
                 delete.setX(buttonsRight - confirmW);
                 delete.setWidth(confirmW);
+                armedDelete = delete;
             } else {
                 ((GuiTokens.StyledButton) delete).setIconOnly(true);
             }
@@ -110,6 +113,16 @@ final class DungeonRoutePacksScreen extends Screen {
         int doneW = Math.max(70, font.width(doneLabel) + 18);
         addRenderableWidget(styledButton(panelX + panelW - GAP_SECTION - doneW,
                 panelY + panelH - BTN_H - GAP, doneW, BTN_H, doneLabel, ignored -> onClose(), null));
+    }
+
+    // Rebuilding moves keyboard focus to the first row; the confirming Enter has to land on the armed pack.
+    @Override
+    protected void setInitialFocus() {
+        if (armedDelete != null) {
+            setInitialFocus(armedDelete);
+            return;
+        }
+        super.setInitialFocus();
     }
 
     private void onDelete(DungeonRoutePacks.Pack pack) {

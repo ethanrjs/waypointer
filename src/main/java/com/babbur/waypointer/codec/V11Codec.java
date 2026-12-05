@@ -2,6 +2,7 @@ package com.babbur.waypointer.codec;
 
 import com.babbur.waypointer.config.Storage;
 import com.babbur.waypointer.core.Waypoint;
+import com.babbur.waypointer.core.SafeText;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 import com.google.gson.JsonArray;
@@ -55,14 +56,34 @@ public final class V11Codec {
         V10Transport.CheckedFrame frame = probe(text);
         if (frame == null) throw new IllegalArgumentException("not a v11 share");
         try {
-            return switch (frame.contentKind()) {
+            return withSafeNames(switch (frame.contentKind()) {
                 case KIND_JSON -> decodeJsonBody(frame.semantic());
                 case KIND_COMPACT -> V11CompactCodec.decode(frame.semantic());
                 default -> throw new IllegalArgumentException("unsupported v11 share kind " + frame.contentKind());
-            };
+            });
         } catch (IOException failure) {
             throw new IllegalArgumentException("invalid v11 share: " + failure.getMessage(), failure);
         }
+    }
+
+    /**
+     * Anyone can paste a share, so names lose formatting codes, control and bidi characters the
+     * way the V9/V10 decoders and third-party importers already refuse or strip them.
+     */
+    private static Decoded withSafeNames(Decoded decoded) {
+        for (WaypointGroup group : decoded.groups()) withSafeNames(group);
+        return new Decoded(decoded.groups(), SafeText.line(decoded.label()), decoded.metadata());
+    }
+
+    private static WaypointGroup withSafeNames(WaypointGroup group) {
+        String name = SafeText.line(group.name());
+        if (!name.equals(group.name())) group.setName(name);
+        for (int i = 0; i < group.size(); i++) {
+            Waypoint waypoint = group.get(i);
+            String safe = SafeText.line(waypoint.name());
+            if (!safe.equals(waypoint.name())) group.set(i, waypoint.withName(safe));
+        }
+        return group;
     }
 
     public static String encodeBest(List<WaypointGroup> groups, WaypointCodec.Options options,
@@ -98,6 +119,14 @@ public final class V11Codec {
     static String encodeV11(List<WaypointGroup> groups, String label,
                             List<RouteLibraryMetadata.FolderDefinition> folders) {
         validate(groups);
+        // Importers refuse a longer route, so a share that carried one could never be opened.
+        for (WaypointGroup group : groups) {
+            if (group.size() > WaypointImporter.MAX_WAYPOINTS_PER_GROUP) {
+                throw new IllegalArgumentException("route \"" + group.name()
+                        + "\" has too many waypoints to share (" + group.size()
+                        + " > " + WaypointImporter.MAX_WAYPOINTS_PER_GROUP + ")");
+            }
+        }
         new RouteLibraryMetadata(List.of(), folders).validateForGroups(groups);
         try {
             byte[] compact = V11CompactCodec.encode(groups, label, folders);
@@ -108,7 +137,12 @@ public final class V11Codec {
         } catch (IOException | RuntimeException compactUnavailable) {
 
         }
-        return WaypointCodec.MAGIC + frame(encodeJsonBody(groups, label, folders));
+        byte[] json = encodeJsonBody(groups, label, folders);
+        if (json.length > V10Transport.MAX_SEMANTIC_BYTES) {
+            throw new IllegalArgumentException("routes are too large to share as one code ("
+                    + json.length + " > " + V10Transport.MAX_SEMANTIC_BYTES + " bytes)");
+        }
+        return WaypointCodec.MAGIC + frame(json);
     }
 
     private static boolean v10RoundTrips(String v10, String expected) {
@@ -222,7 +256,8 @@ public final class V11Codec {
     }
 
     static WaypointGroup shareCopy(WaypointGroup original) {
-        return Storage.routeFromShareJson(Storage.routeToShareJson(original));
+        // Encoding cleans names the same way decoding does, so our own shares round-trip exactly.
+        return withSafeNames(Storage.routeFromShareJson(Storage.routeToShareJson(original)));
     }
 
     static List<WaypointGroup> project(List<WaypointGroup> groups, WaypointCodec.Options options) {

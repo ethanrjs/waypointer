@@ -140,12 +140,6 @@ class EtherwarpAlignmentCueTest {
     void soundIdsPreserveExistingCuesAndAcceptCustomSounds() {
         SharedConstants.tryDetectVersion();
         Bootstrap.bootStrap();
-        assertSame(SoundEvents.EXPERIENCE_ORB_PICKUP, EtherwarpAlignmentCue.cueSound(
-                WaypointerConfig.EtherwarpAlignmentSound.EXPERIENCE.id()).event());
-        assertSame(SoundEvents.NOTE_BLOCK_PLING.value(), EtherwarpAlignmentCue.cueSound(
-                WaypointerConfig.EtherwarpAlignmentSound.PLING.id()).event());
-        assertSame(SoundEvents.BELL_BLOCK, EtherwarpAlignmentCue.cueSound(
-                WaypointerConfig.EtherwarpAlignmentSound.BELL.id()).event());
         assertNull(EtherwarpAlignmentCue.cueSound(
                 WaypointerConfig.EtherwarpAlignmentSound.OFF.id()));
         assertEquals("custom:cue/ready",

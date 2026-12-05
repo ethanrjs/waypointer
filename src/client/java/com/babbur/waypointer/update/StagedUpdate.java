@@ -21,6 +21,10 @@ import java.util.stream.Stream;
 
 final class StagedUpdate {
 
+    /** An update whose installer has run this often without replacing the jar is given up on. */
+    static final int MAX_INSTALL_ATTEMPTS = 3;
+    private static final long MAX_LOG_BYTES = 256 * 1024;
+
     private static final AtomicBoolean HOOK_REGISTERED = new AtomicBoolean();
     private static volatile StagedUpdate armed;
 
@@ -29,6 +33,7 @@ final class StagedUpdate {
     final Path jar;
     final String sha512;
     final Path currentJar;
+    private int attempts;
 
     StagedUpdate(Path dir, String version, Path jar, String sha512, Path currentJar) {
         this.dir = dir;
@@ -54,7 +59,9 @@ final class StagedUpdate {
             }
             Path jar = dir.resolve(jarName);
             if (!Files.isRegularFile(jar)) return Optional.empty();
-            return Optional.of(new StagedUpdate(dir, version, jar, sha512, Path.of(current)));
+            StagedUpdate update = new StagedUpdate(dir, version, jar, sha512, Path.of(current));
+            update.attempts = Integer.parseInt(properties.getProperty("attempts", "0"));
+            return Optional.of(update);
         } catch (IOException | RuntimeException unreadable) {
             return Optional.empty();
         }
@@ -66,6 +73,7 @@ final class StagedUpdate {
         properties.setProperty("jar", jar.getFileName().toString());
         properties.setProperty("sha512", sha512);
         properties.setProperty("current", currentJar.toAbsolutePath().toString());
+        properties.setProperty("attempts", Integer.toString(attempts));
         Path temp = dir.resolve(UpdateInstaller.PENDING_FILE + ".tmp");
         try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
             properties.store(writer, null);
@@ -102,7 +110,14 @@ final class StagedUpdate {
         }
     }
 
+    /** Counted before the installer starts, so one that never reports back still uses up an attempt. */
+    void recordInstallAttempt() throws IOException {
+        attempts++;
+        save();
+    }
+
     private void launchInstaller() throws IOException {
+        recordInstallAttempt();
         Path helperRoot = dir.resolve("installer");
         Path classFile = helperRoot.resolve(UpdateInstaller.class.getName().replace('.', '/') + ".class");
         Files.createDirectories(classFile.getParent());
@@ -126,7 +141,7 @@ final class StagedUpdate {
         new ProcessBuilder(command)
                 .directory(dir.toFile())
                 .redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(dir.resolve("install.log").toFile()))
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(dir.resolve(UpdateInstaller.LOG_FILE).toFile()))
                 .redirectInput(ProcessBuilder.Redirect.from(emptyInput()))
                 .start();
     }
@@ -157,9 +172,13 @@ final class StagedUpdate {
         Optional<StableVersion> running = StableVersion.parse(runningVersion);
         if (pending.isPresent() && running.isPresent() && pending.get().replaces(runningJar)) {
             Optional<StableVersion> staged = StableVersion.parse(pending.get().version);
-            if (staged.isPresent() && staged.get().compareTo(running.get()) > 0) return pending;
+            if (staged.isPresent() && staged.get().compareTo(running.get()) > 0) {
+                if (pending.get().attempts < MAX_INSTALL_ATTEMPTS) return pending;
+                Waypointer.LOGGER.warn("Giving up on Waypointer {}: its installer ran {} times without success",
+                        pending.get().version, pending.get().attempts);
+            }
         }
-        deleteTree(dir);
+        clean(dir);
         return Optional.empty();
     }
 
@@ -178,11 +197,19 @@ final class StagedUpdate {
                 && sha512.equals(UpdateInstaller.sha512(jar));
     }
 
-    private static void deleteTree(Path dir) {
+    /** Empties the folder except for the previous jar's backup and the installer's log. */
+    private static void clean(Path dir) {
         if (!Files.isDirectory(dir)) return;
+        Path backup = dir.resolve(UpdateInstaller.BACKUP_DIR);
+        Path log = dir.resolve(UpdateInstaller.LOG_FILE);
+        boolean kept = false;
         try (Stream<Path> paths = Files.walk(dir)) {
             for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
+                boolean keep = path.startsWith(backup)
+                        || path.equals(log) && Files.size(path) <= MAX_LOG_BYTES
+                        || path.equals(dir) && kept;
+                if (keep) kept = true;
+                else Files.deleteIfExists(path);
             }
         } catch (IOException failure) {
             Waypointer.LOGGER.debug("Could not clean the Waypointer update folder", failure);

@@ -238,6 +238,30 @@ class CatalogPublishSessionTest {
         assertNotNull(session.snapshot().failure());
     }
 
+    @Test
+    void aRouteChangedWhileTheIdentityLoadsPublishesWhatWasConfirmedInsteadOfStalling() {
+        PublisherIdentity named = namedIdentity("snapshot", "Tester_1");
+        List<Runnable> queued = new ArrayList<>();
+        AtomicReference<CatalogPublishRequest> sent = new AtomicReference<>();
+        WaypointGroup route = route();
+        CatalogPublishSession session = new CatalogPublishSession(route, () -> named,
+                (request, identity, prepared, progress, bodySent) -> {
+                    sent.set(request);
+                    return CompletableFuture.completedFuture(completion(identity));
+                }, queued::add);
+        completeForm(session.form());
+
+        session.beginPublish();
+        assertEquals(CatalogPublishSession.Phase.LOADING_IDENTITY, session.snapshot().phase());
+        route.add(Waypoint.at(9, 70, 9));
+        route.setTemp(true);
+        while (!queued.isEmpty()) queued.removeFirst().run();
+
+        assertEquals(CatalogPublishSession.Phase.SUCCEEDED, session.snapshot().phase());
+        assertEquals(1, WaypointCodec.decodeCanonicalV9(sent.get().payload())
+                .groups().getFirst().size());
+    }
+
     private static void completeForm(CatalogPublishFormModel form) {
         form.setTitle("Published route");
         form.setDescription("A useful route description.");

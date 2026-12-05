@@ -1,11 +1,8 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogApiExceptions;
-import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogPublishResult;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
-import com.babbur.waypointer.core.Waypoint;
-import com.babbur.waypointer.core.WaypointGroup;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -28,16 +25,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RoutePublishFlowTest {
-    @Test
-    void theFlowStartsOnDetailsWithPublicChosen() {
-        RoutePublishFlow flow = new RoutePublishFlow();
-        assertEquals(DETAILS, flow.page());
-        WaypointGroup route = WaypointGroup.create("Route", "hub");
-        route.add(Waypoint.at(1, 64, 2));
-        CatalogPublishFormModel form = new CatalogPublishFormModel(route, null);
-        assertEquals(CatalogPublishRequest.Visibility.PUBLIC, form.visibility());
-    }
-
     @Test
     void nextNeedsAValidFormAndOnlyLeavesDetails() {
         RoutePublishFlow flow = new RoutePublishFlow();

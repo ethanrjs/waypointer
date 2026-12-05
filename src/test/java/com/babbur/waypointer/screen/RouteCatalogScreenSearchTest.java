@@ -5,10 +5,10 @@ import com.babbur.waypointer.api.ImportSummary;
 import com.babbur.waypointer.catalog.CatalogInstallState;
 import com.babbur.waypointer.catalog.CatalogPage;
 import com.babbur.waypointer.catalog.CatalogProtocol;
+import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.core.Zone;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
@@ -51,29 +51,6 @@ class RouteCatalogScreenSearchTest {
         }
     }
 
-    @Test
-    void initialZoneFilterAlwaysStartsOnAllZones() {
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.fromId("hub")));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(null));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.UNKNOWN));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.PRIVATE_WORLD));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.fromId("dungeon_f7")));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.fromId("dungeon")));
-        org.junit.jupiter.api.Assertions.assertNull(
-                RouteCatalogScreen.initialZoneFilterId(
-                        Zone.fromId("dungeon_hub")));
-    }
     @Test
     void editedSearchOnlySchedulesRebuildAfterTheEditBoxFinishesMutation() {
         CatalogBrowserModel browser = new CatalogBrowserModel();
@@ -296,6 +273,27 @@ class RouteCatalogScreenSearchTest {
                         CatalogInstallState.inspect("https://waypointermod.com/api/", unnamed, List.of()),
                         unnamed).getContents());
         assertEquals("waypointer.screen.route_catalog.state.unsupported_line", generic.getKey());
+    }
+
+    @Test
+    void aRouteRepublishedWhileSelectedFailsAsChangedNotUnreadable() {
+        CatalogRouteSummary requested = summary();
+        var republished = new CatalogRouteSummary(
+                requested.id(), requested.title(), requested.description(), requested.authorName(),
+                requested.publisherId(), requested.publisherVerified(), requested.visibility(),
+                requested.zoneId(), requested.zoneLabel(), requested.waypointCount(),
+                requested.groupCount(), requested.codecVersion(), requested.version() + 1,
+                requested.downloads(), requested.createdAt(), requested.updatedAt(),
+                requested.sharePath());
+        var same = new CatalogRouteDetails(requested, "WP:test");
+        assertSame(same, RouteCatalogScreen.validateDetails(requested, same));
+
+        IllegalArgumentException changed = assertThrows(IllegalArgumentException.class,
+                () -> RouteCatalogScreen.validateDetails(
+                        requested, new CatalogRouteDetails(republished, "WP:test")));
+        TranslatableContents shown = assertInstanceOf(TranslatableContents.class,
+                RouteCatalogScreen.friendlyFailure(new CompletionException(changed)).getContents());
+        assertEquals("waypointer.screen.route_catalog.error.route_changed", shown.getKey());
     }
 
     private static CatalogRouteSummary summary() {

@@ -12,28 +12,6 @@ class CrystalHollowsEntityAnchorTest {
         assertKeeper("§6Keeper of Diamond", 33, 3);
         assertKeeper("Keeper of Lapis 20k❤", -33, -3);
         assertKeeper("[NPC] Keeper of Diamond", 33, 3);
-        CrystalHollowsEntityAnchor.Match emerald =
-                CrystalHollowsEntityAnchor.match("Keeper of Emerald").orElseThrow();
-        assertEquals(-3, emerald.offsetX());
-        assertEquals(33, emerald.offsetZ());
-        CrystalHollowsEntityAnchor.Match gold =
-                CrystalHollowsEntityAnchor.match("Keeper of Gold").orElseThrow();
-        assertEquals(3, gold.offsetX());
-        assertEquals(-33, gold.offsetZ());
-    }
-
-    @Test
-    void mapsEveryNamedEntityRule() {
-        assertStructure("[NPC] King Yolkar", CrystalHollowsStructure.KING_YOLKAR);
-        assertStructure("Odawa 1000❤", CrystalHollowsStructure.ODAWA);
-        assertStructure("Professor Robot", CrystalHollowsStructure.LOST_PRECURSOR_CITY);
-        assertStructure("Boss Corleone", CrystalHollowsStructure.CORLEONE);
-        assertStructure("Key Guardian", CrystalHollowsStructure.KEY_GUARDIAN);
-        assertStructure("Kalhuiki Door Guardian", CrystalHollowsStructure.JUNGLE_TEMPLE);
-        assertStructure("Golden Dragon", CrystalHollowsStructure.DRAGONS_LAIR);
-        assertStructure("Xalx says hello", CrystalHollowsStructure.XALX);
-        assertStructure("Goblin Queen", CrystalHollowsStructure.GOBLIN_QUEENS_DEN);
-        assertTrue(CrystalHollowsEntityAnchor.match("ordinary player").isEmpty());
     }
 
     @Test

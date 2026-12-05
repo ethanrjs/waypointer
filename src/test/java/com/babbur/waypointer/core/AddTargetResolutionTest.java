@@ -87,6 +87,22 @@ class AddTargetResolutionTest {
     }
 
     @Test
+    void pinnedFloorRouteStaysTheTargetInItsMasterModeFloor() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup first = WaypointGroup.create("First", "dungeon_f7");
+        WaypointGroup pinned = WaypointGroup.create("Pinned", "dungeon_f7");
+        manager.add(first);
+        manager.add(pinned);
+        manager.setRecordingTarget(pinned);
+
+        manager.onZoneChanged(Zone.fromId("dungeon_m7"));
+        assertSame(pinned, manager.getOrCreateActiveGroup());
+
+        manager.onZoneChanged(Zone.fromId("dungeon_m6"));
+        assertNotSame(pinned, manager.activeRouteGroupOrNull(), "a pin does not follow into another floor");
+    }
+
+    @Test
     void dungeonRoomAddsGoToTheRouteBeingDrawn() {
         assertNotNull(DungeonRoomData.entry("spider"));
         ActiveGroupManager manager = new ActiveGroupManager();

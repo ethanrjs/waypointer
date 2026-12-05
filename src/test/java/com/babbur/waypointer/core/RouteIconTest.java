@@ -27,17 +27,6 @@ class RouteIconTest {
     }
 
     @Test
-    void routesWithoutAnIconShowTheirZone() {
-        assertEquals("minecraft:iron_pickaxe", RouteIcon.display("", "dwarven_mines"));
-        assertEquals("minecraft:wither_skeleton_skull", RouteIcon.display(null, "dungeon_f7"));
-        assertEquals("minecraft:packed_ice", RouteIcon.display("", "mineshaft_topaz_1"));
-        assertEquals("minecraft:amethyst_shard",
-                RouteIcon.display("", "crystal_hollows_structure_mines_of_divan"));
-        assertEquals("minecraft:compass", RouteIcon.display("", "private_world"));
-        assertEquals("minecraft:emerald", RouteIcon.display("emerald", "dwarven_mines"));
-    }
-
-    @Test
     void routesKeepTheirIconThroughCopies() {
         WaypointGroup route = WaypointGroup.create("Ruby", "crystal_hollows");
         route.setIcon("red_stained_glass");

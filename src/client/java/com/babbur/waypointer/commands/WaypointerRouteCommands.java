@@ -137,14 +137,14 @@ final class WaypointerRouteCommands {
                                 .executes(ctx -> runSetColorMode(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "mode")))))
                 .then(literal("color")
-                        .then(argument("hex", StringArgumentType.word())
+                        .then(argument("hex", RouteTokenArgument.token())
                                 .suggests(suggestions.suggestHexColors())
                                 .executes(ctx -> runSetColor(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "hex")))))
                 .then(literal("gradient")
-                        .then(argument("start", StringArgumentType.word())
+                        .then(argument("start", RouteTokenArgument.token())
                                 .suggests(suggestions.suggestHexColors())
-                                .then(argument("end", StringArgumentType.word())
+                                .then(argument("end", RouteTokenArgument.token())
                                         .suggests(suggestions.suggestHexColors())
                                         .executes(ctx -> runSetGradient(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "start"),
@@ -236,7 +236,7 @@ final class WaypointerRouteCommands {
                 .then(literal("color")
                         .then(argument("folder", StringArgumentType.string())
                                 .suggests(suggestions.suggestFolders(true))
-                                .then(argument("hex", StringArgumentType.word())
+                                .then(argument("hex", RouteTokenArgument.token())
                                         .suggests(suggestions.suggestHexColors())
                                         .executes(ctx -> runFolderColor(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "folder"),
@@ -250,7 +250,7 @@ final class WaypointerRouteCommands {
 
     LiteralArgumentBuilder<FabricClientCommandSource> editCommand() {
         return literal("edit").executes(ctx -> runOpenEditor(ctx.getSource()))
-                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes())
+                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes(true))
                         .executes(ctx -> forRoute(ctx.getSource(), StringArgumentType.getString(ctx, "route"),
                                 () -> runOpenEditor(ctx.getSource()))));
     }
@@ -294,7 +294,7 @@ final class WaypointerRouteCommands {
 
     LiteralArgumentBuilder<FabricClientCommandSource> publishCommand() {
         return literal("publish").executes(ctx -> runOpenPublish(ctx.getSource()))
-                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes())
+                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes(true))
                         .executes(ctx -> forRoute(ctx.getSource(), StringArgumentType.getString(ctx, "route"),
                                 () -> runOpenPublish(ctx.getSource()))));
     }
@@ -716,7 +716,7 @@ final class WaypointerRouteCommands {
             error(src, Component.translatable("waypointer.command.error.no_zone"));
             return 0;
         }
-        List<WaypointGroup> here = manager.groupsForZone(zone.id());
+        List<WaypointGroup> here = targets.listed();
         if (here.isEmpty()) {
             info(src, Component.translatable("waypointer.command.clear.empty", zone.displayName()));
             return 0;
@@ -735,8 +735,8 @@ final class WaypointerRouteCommands {
     static int clearCurrentZoneGroups(ActiveGroupManager manager, boolean confirmed) {
         Zone zone = manager.currentZone();
         if (!confirmed || zone == null) return 0;
-        List<WaypointGroup> here = List.copyOf(manager.groupsForZone(zone.id()));
-        for (WaypointGroup group : here) manager.remove(group.id());
+        List<WaypointGroup> here = new RouteTargets(manager).listed();
+        manager.removeAll(here.stream().map(WaypointGroup::id).toList());
         return here.size();
     }
 
@@ -909,11 +909,21 @@ final class WaypointerRouteCommands {
         Zone zone = cleaned.indexOf(' ') >= 0 || cleaned.indexOf('\'') >= 0
                 ? Zone.resolveFromDisplayName(cleaned)
                 : Zone.fromId(cleaned);
-        if (zone == null || Zone.UNKNOWN.equals(zone)) {
+        if (zone == null || Zone.UNKNOWN.id().equals(zone.id()) || !isKnownZone(zone.id())) {
             error(src, Component.translatable("waypointer.command.error.zone_unknown", cleaned));
             return null;
         }
         return zone;
+    }
+
+    /** A built-in zone, the zone the player is in, or one that already holds routes. */
+    private boolean isKnownZone(String zoneId) {
+        Zone current = manager.currentZone();
+        if (current != null && current.id().equals(zoneId)) return true;
+        for (Zone known : Zone.knownZones()) {
+            if (known.id().equals(zoneId)) return true;
+        }
+        return manager.knownZoneIds().contains(zoneId);
     }
 
     static String formatBlocks(double blocks) {
@@ -944,7 +954,7 @@ final class WaypointerRouteCommands {
         String cleaned = rawColor.trim();
         if (cleaned.startsWith("#")) cleaned = cleaned.substring(1);
         if (cleaned.startsWith("0x") || cleaned.startsWith("0X")) cleaned = cleaned.substring(2);
-        if (cleaned.length() != 6) return null;
+        if (cleaned.length() != 6 || cleaned.charAt(0) == '+' || cleaned.charAt(0) == '-') return null;
         try {
             return Integer.parseInt(cleaned, 16) & 0xFFFFFF;
         } catch (NumberFormatException e) {

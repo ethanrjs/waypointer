@@ -255,6 +255,7 @@ final class WaypointerShareCommands {
                         && group.routeKind() == WaypointGroup.RouteKind.DUNGEON)
                 .sorted(Comparator.comparing((WaypointGroup group) ->
                         group.name().toLowerCase(Locale.ROOT)).thenComparing(WaypointGroup::id))
+                .map(WaypointGroup::exportSnapshot)
                 .toList();
         if (routes.isEmpty()) {
             info(src, Component.translatableWithFallback("waypointer.command.export.no_dungeon_routes",
@@ -477,7 +478,12 @@ final class WaypointerShareCommands {
                 error(src, Component.translatable("waypointer.command.import.relative.routes_only"));
                 return;
             }
-            RelativePlacement.placeFirstWaypointAt(waypoints.result().groups(), x, y, z);
+            List<WaypointGroup> groups = waypoints.result().groups();
+            if (!RelativePlacement.placeFirstWaypointAt(groups, x, y, z)
+                    && groups.stream().anyMatch(group -> !group.isEmpty())) {
+                error(src, Component.translatable("waypointer.command.import.relative.out_of_range"));
+                return;
+            }
         }
         finishImport(src, result, origin, targetZone, null);
     }

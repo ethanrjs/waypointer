@@ -2,6 +2,7 @@ package com.babbur.waypointer.core;
 
 import com.babbur.waypointer.color.GradientColorizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -75,6 +76,9 @@ public final class WaypointGroup {
     private transient boolean showAllWaypoints;
     private transient Boolean floorSteps;
     private transient int proximitySuppressedIndex = -1;
+    private transient boolean stepBackPaused;
+    /** With the suppression: no progress at all until the player leaves it (after a loop wraps). */
+    private transient boolean holdProgressUntilExit;
     private transient Integer focusedVisibleIndex;
     private transient int activeSubwaypointParentIndex = -1;
     private transient int visibleMainSteps;
@@ -794,6 +798,7 @@ public final class WaypointGroup {
         manualColors.add(w.color() & 0xFFFFFF);
         normalizeSubwaypointStructure();
         resizeStaticReachAfterAppend(oldSize);
+        growStepDone();
         normalizeCurrentIndexToMain();
         invalidateProximityIndex();
         applyColorMode();
@@ -808,6 +813,7 @@ public final class WaypointGroup {
         }
         normalizeSubwaypointStructure();
         resizeStaticReachAfterAppend(oldSize);
+        growStepDone();
         normalizeCurrentIndexToMain();
         invalidateProximityIndex();
         applyColorMode();
@@ -837,8 +843,16 @@ public final class WaypointGroup {
         waypoints.set(index, normalizeWaypointForIndex(index, w));
         if (index <= currentIndex) currentIndex++;
         if (proximitySuppressedIndex >= index) proximitySuppressedIndex++;
+        if (standSkipHoldIndex >= index) standSkipHoldIndex++;
+        if (activeSubwaypointParentIndex >= index) activeSubwaypointParentIndex++;
         if (focusedVisibleIndex != null && focusedVisibleIndex >= index) {
             focusedVisibleIndex++;
+        }
+        if (stepDone != null && stepDone.length == oldSize) {
+            boolean[] shifted = new boolean[oldSize + 1];
+            System.arraycopy(stepDone, 0, shifted, 0, index);
+            System.arraycopy(stepDone, index, shifted, index + 1, oldSize - index);
+            stepDone = shifted;
         }
         resizeStaticReachAfterInsert(index, oldSize);
         normalizeSubwaypointStructure();
@@ -885,7 +899,14 @@ public final class WaypointGroup {
             if (focusedVisibleIndex == index) focusedVisibleIndex = null;
             else if (focusedVisibleIndex > index) focusedVisibleIndex--;
         }
+        boolean[] keptStepDone = null;
+        if (stepDone != null && stepDone.length == waypoints.size() + 1) {
+            keptStepDone = new boolean[waypoints.size()];
+            System.arraycopy(stepDone, 0, keptStepDone, 0, index);
+            System.arraycopy(stepDone, index + 1, keptStepDone, index, waypoints.size() - index);
+        }
         afterWaypointStructureChanged();
+        if (keptStepDone != null && removedSubwaypoint) stepDone = keptStepDone;
         applyColorMode();
     }
 
@@ -1010,11 +1031,17 @@ public final class WaypointGroup {
 
     public boolean markStepMemberDone(int index) {
         if (index < 0 || index >= waypoints.size() || isStepMemberDone(index)) return false;
-        if (stepDone == null || stepDone.length != waypoints.size()) {
-            stepDone = new boolean[waypoints.size()];
-        }
+        stepDone = stepDone == null ? new boolean[waypoints.size()]
+                : Arrays.copyOf(stepDone, waypoints.size());
         stepDone[index] = true;
         return true;
+    }
+
+    /** Appended waypoints start not done; marks on the existing ones stay put. */
+    private void growStepDone() {
+        if (stepDone != null && stepDone.length < waypoints.size()) {
+            stepDone = Arrays.copyOf(stepDone, waypoints.size());
+        }
     }
 
     public boolean[] stepDoneSnapshot() {
@@ -1061,26 +1088,14 @@ public final class WaypointGroup {
                 && (waypoint.flags() & Waypoint.DUNGEON_COMPLETION_FLAGS) != 0;
     }
 
+    /**
+     * Moves back to the target that skipping would have come from, so skip and unskip undo each
+     * other exactly (subwaypoint steps, done any-order members and disabled waypoints included).
+     * At the route's first target it does nothing, even right after a loop wrapped there.
+     */
     public boolean retreatToPreviousTarget() {
         if (waypoints.isEmpty()) return false;
-
-        int target;
-        if (isComplete()) {
-            int heldParent = activeParentForCompletionWrap();
-            target = heldParent >= 0 ? heldParent : lastMainIndex();
-        } else if (currentIndex <= 0) {
-            return false;
-        } else if (isSubwaypoint(currentIndex)) {
-            target = currentIndex - 1;
-        } else if (isActiveSubwaypointParent(activeSubwaypointParentIndex)) {
-            target = activeSubwaypointParentIndex;
-        } else {
-            target = previousEnabledMainIndexBefore(currentIndex);
-        }
-
-        if (target < 0) return false;
-
-        target = previousEnabledTargetAtOrBefore(target);
+        int target = previousTargetInSkipOrder();
         if (target < 0) return false;
 
         int before = currentIndex;
@@ -1089,6 +1104,37 @@ public final class WaypointGroup {
         clearProximitySuppression();
         clearStandSkipHold();
         return currentIndex != before;
+    }
+
+    /**
+     * Walks the targets skipping visits, from the first, and returns the last one before the
+     * current target (the last target overall when the route is complete); -1 at the start.
+     * A target skipping never visits, such as a subwaypoint jumped to by hand, steps back to
+     * the target before it instead.
+     */
+    private int previousTargetInSkipOrder() {
+        int savedCurrent = currentIndex;
+        int savedParent = activeSubwaypointParentIndex;
+        try {
+            currentIndex = normalizedMainIndexFor(0);
+            activeSubwaypointParentIndex = -1;
+            int previous = -1;
+            boolean visited = savedCurrent >= waypoints.size();
+            for (int guard = waypoints.size() * 2 + 2; guard > 0 && currentIndex < waypoints.size(); guard--) {
+                int here = currentIndex;
+                if (here >= savedCurrent) {
+                    visited |= here == savedCurrent;
+                    break;
+                }
+                previous = here;
+                advancePast(here);
+                if (currentIndex <= here) break;
+            }
+            return visited ? previous : previousEnabledTargetAtOrBefore(savedCurrent - 1);
+        } finally {
+            currentIndex = savedCurrent;
+            activeSubwaypointParentIndex = savedParent;
+        }
     }
 
     private int previousEnabledTargetAtOrBefore(int index) {
@@ -1173,7 +1219,12 @@ public final class WaypointGroup {
         }
 
         currentIndex = normalizedMainIndexFor(index);
-        proximitySuppressedIndex = currentIndex;
+        activeSubwaypointParentIndex = -1;
+        clearStandSkipHold();
+        forgetStepDoneFrom(currentIndex);
+        // A disabled last waypoint leaves the cursor at size, which is not a waypoint to suppress.
+        proximitySuppressedIndex = currentIndex < waypoints.size() ? currentIndex : -1;
+        holdProgressUntilExit = false;
         if (resetStaticReachState) {
             resetStaticReachState();
         }
@@ -1201,10 +1252,41 @@ public final class WaypointGroup {
 
     public void suppressProximityUntilExit(int index) {
         proximitySuppressedIndex = index >= 0 && index < waypoints.size() ? index : -1;
+        holdProgressUntilExit = false;
+    }
+
+    /**
+     * Suppresses {@code index} and holds every other waypoint too until the player leaves it: a
+     * looping route wrapped there, and overlapping radii would otherwise wrap it every tick.
+     */
+    public void holdProgressUntilExit(int index) {
+        suppressProximityUntilExit(index);
+        holdProgressUntilExit = proximitySuppressedIndex >= 0;
+    }
+
+    public boolean progressHeldUntilExit() {
+        return holdProgressUntilExit && proximitySuppressedIndex >= 0;
     }
 
     public void clearProximitySuppression() {
         proximitySuppressedIndex = -1;
+        holdProgressUntilExit = false;
+    }
+
+    /**
+     * Holds off stepping back after a manual skip or jump until the player has stood clear of
+     * every earlier waypoint once, so standing where the skip happened cannot undo it (#205).
+     */
+    public void pauseStepBack() {
+        stepBackPaused = true;
+    }
+
+    public boolean stepBackPaused() {
+        return stepBackPaused;
+    }
+
+    public void resumeStepBack() {
+        stepBackPaused = false;
     }
 
     public int removeExpired(long nowMillis) {
@@ -1235,6 +1317,8 @@ public final class WaypointGroup {
             clearStandSkipHold();
             return;
         }
+        // A step jumped to is no longer done; forgetting that first lands the jump the same way every time.
+        forgetStepDoneFrom(index);
         currentIndex = normalizedMainIndexFor(index);
         activeSubwaypointParentIndex = -1;
         forgetStepDoneFrom(currentIndex);
@@ -1429,6 +1513,8 @@ public final class WaypointGroup {
 
         int clamped = Math.max(0, index);
         if (!isSubwaypoint(clamped) && isWaypointEnabled(clamped)) return clamped;
+        // A cursor on a child step is mid-step: edits elsewhere must not rewind or skip it.
+        if (isSubwaypoint(clamped) && isOrderedTarget(clamped)) return clamped;
 
         int parent = parentMainIndex(clamped);
         if (parent >= 0 && isWaypointEnabled(parent)) return parent;

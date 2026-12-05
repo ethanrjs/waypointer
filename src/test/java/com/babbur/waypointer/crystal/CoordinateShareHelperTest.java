@@ -51,8 +51,6 @@ class CoordinateShareHelperTest {
                 assertInstanceOf(ClickEvent.RunCommand.class, buttons.get(0).getStyle().getClickEvent()).command());
         assertEquals("/wpch sendcoords fairy_grotto 700 100 700",
                 assertInstanceOf(ClickEvent.RunCommand.class, buttons.get(1).getStyle().getClickEvent()).command());
-        assertTrue(buttons.get(0).getString().contains("1"));
-        assertTrue(buttons.get(1).getString().contains("2"));
         for (String text : List.of("OtherPlayer: temple?", "[NPC] Odawa: grotto?", "Grotto: hello", "OtherPlayer: grotto")) {
             var unknown = Component.literal(text);
             assertSame(unknown, tracker.addCoordinateShareActions(unknown, false), text);

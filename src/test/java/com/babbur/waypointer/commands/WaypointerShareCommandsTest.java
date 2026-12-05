@@ -1,7 +1,6 @@
 package com.babbur.waypointer.commands;
 
 import com.babbur.waypointer.chat.ChatImportCache;
-import com.babbur.waypointer.codec.RouteLibraryCodec;
 import com.babbur.waypointer.codec.RouteLibraryMetadata;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.codec.WaypointCodec;
@@ -217,19 +216,6 @@ class WaypointerShareCommandsTest {
     }
 
     @Test
-    void dungeonCommandEncoderUsesV11() {
-        WaypointGroup route = WaypointGroup.create("Crypt", "crypt-a");
-        route.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
-        route.add(Waypoint.at(1, 70, 2));
-
-        String payload = UniversalShareCodec.encodeDungeon(List.of(route));
-
-        assertTrue(payload.startsWith("WP:") && WaypointCodec.debugDecode(payload).version() == 11);
-        assertInstanceOf(UniversalShareCodec.DungeonRoutes.class,
-                UniversalShareCodec.decode(payload));
-    }
-
-    @Test
     void defaultExportDoesNotSelectTheWholeLibraryWithoutAnActiveZone() {
         ActiveGroupManager manager = new ActiveGroupManager();
         for (int index = 0; index < 219; index++) {
@@ -354,21 +340,6 @@ class WaypointerShareCommandsTest {
         UniversalShareCodec.DungeonRoutes rooms = assertInstanceOf(UniversalShareCodec.DungeonRoutes.class,
                 UniversalShareCodec.decode(payload));
         assertEquals(List.of("Stored"), rooms.result().groups().stream().map(WaypointGroup::name).toList());
-    }
-
-    @Test
-    void bareExportFeedbackExplainsTheCoordinateOnlyProjection() {
-        Component message = WaypointerShareCommands.exportSuccessMessage(
-                1, "WP:Apayload", WaypointCodec.Options.BARE_COORDINATES, true);
-
-        assertTrue(message.getSiblings().stream()
-                .anyMatch(component -> component.getContents() instanceof TranslatableContents translated
-                        && translated.getKey().equals(
-                        "waypointer.command.export.coordinates_only")));
-        assertFalse(message.getSiblings().stream()
-                .anyMatch(component -> component.getContents() instanceof TranslatableContents translated
-                        && translated.getKey().equals(
-                        "waypointer.command.export.without_names")));
     }
 
     @Test

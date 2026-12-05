@@ -6,13 +6,17 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -70,6 +74,11 @@ public final class MinecraftAccountLinker {
     /** The newest link any game-backed linker made, so screens opened earlier see a background link. */
     private static volatile PublisherIdentity sharedLatest;
     private boolean shareLatest;
+    /** Signing, the Mojang profile fetch and the record files block, so they stay off the common pool. */
+    static final Executor PRODUCTION_WORKER = productionWorker();
+    private static final Map<String, CompletableFuture<PublisherIdentity>> SHARED_LINKS = new ConcurrentHashMap<>();
+    /** Links in flight by device key and account; every game-backed linker shares one map. */
+    private Map<String, CompletableFuture<PublisherIdentity>> links = new ConcurrentHashMap<>();
 
     MinecraftAccountLinker(Api api, MinecraftSession session, Persistence persistence,
                            CatalogPublicationRegistry registry, Executor worker, Clock clock) {
@@ -88,9 +97,21 @@ public final class MinecraftAccountLinker {
         Persistence persistence = identityStore == null
                 ? PublisherIdentity::withMinecraftLink : identityStore::saveMinecraftLink;
         MinecraftAccountLinker linker = new MinecraftAccountLinker(client, MinecraftClientSession.INSTANCE,
-                persistence, registry, ForkJoinPool.commonPool(), Clock.systemUTC());
+                persistence, registry, PRODUCTION_WORKER, Clock.systemUTC());
         linker.shareLatest = true;
+        linker.links = SHARED_LINKS;
         return linker;
+    }
+
+    private static Executor productionWorker() {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), runnable -> {
+                    Thread thread = new Thread(runnable, "Waypointer catalog");
+                    thread.setDaemon(true);
+                    return thread;
+                });
+        pool.allowCoreThreadTimeOut(true);
+        return pool;
     }
 
     public MinecraftSession.Account currentAccount() {
@@ -154,7 +175,8 @@ public final class MinecraftAccountLinker {
     /**
      * Proves the current session to the catalog and stores the resulting link. When the catalog
      * rejects the proof (a just-expired certificate or stale profile also cause that), the whole
-     * proof is built once more from freshly fetched data before the failure is reported.
+     * proof is built once more from freshly fetched data before the failure is reported. A call
+     * made while the same device and account are already being linked joins that round trip.
      */
     public CompletableFuture<PublisherIdentity> link(PublisherIdentity identity, Progress progress) {
         Objects.requireNonNull(identity, "identity");
@@ -166,17 +188,28 @@ public final class MinecraftAccountLinker {
             return CompletableFuture.failedFuture(new MinecraftLinkException(
                     MinecraftLinkException.Reason.ACCOUNT_REQUIRED, "No Minecraft account is signed in"));
         }
-        return proveOnce(identity, account)
-                .exceptionallyCompose(failure -> verificationFailed(failure)
-                        ? proveOnce(identity, account) : CompletableFuture.failedFuture(unwrap(failure)))
-                .handle((link, failure) -> {
-                    if (failure != null) throw translate(failure);
-                    return link;
-                })
-                .thenApplyAsync(link -> adopt(identity, account, link), worker)
-                .whenComplete((ignored, failure) -> {
-                    if (failure == null) shown.verifying(false);
-                });
+        String key = identity.publisherId() + ':' + account.profileId();
+        CompletableFuture<PublisherIdentity> started = new CompletableFuture<>();
+        CompletableFuture<PublisherIdentity> running = links.putIfAbsent(key, started);
+        if (running == null) {
+            running = started;
+            proveOnce(identity, account)
+                    .exceptionallyCompose(failure -> verificationFailed(failure)
+                            ? proveOnce(identity, account) : CompletableFuture.failedFuture(unwrap(failure)))
+                    .handle((link, failure) -> {
+                        if (failure != null) throw translate(failure);
+                        return link;
+                    })
+                    .thenApplyAsync(link -> adopt(identity, account, link), worker)
+                    .whenComplete((linked, failure) -> {
+                        links.remove(key, started);
+                        if (failure == null) started.complete(linked);
+                        else started.completeExceptionally(failure);
+                    });
+        }
+        return running.whenComplete((ignored, failure) -> {
+            if (failure == null) shown.verifying(false);
+        });
     }
 
     /** Challenge, then the profile key and a fresh signed profile (off-thread), then the link. */

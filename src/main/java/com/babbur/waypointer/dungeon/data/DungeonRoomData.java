@@ -20,6 +20,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class DungeonRoomData {
 
@@ -33,6 +35,9 @@ public final class DungeonRoomData {
 
     private static final String BUNDLED_RESOURCE =
             "/assets/" + Waypointer.MOD_ID + "/dungeons/catacombs/rooms.json";
+    private static final int SCHEMA_VERSION = 1;
+    // Declared before ENTRIES: loading the bundled catalog already records unknown types here.
+    private static final Set<String> LOGGED_UNKNOWN_TYPES = ConcurrentHashMap.newKeySet();
     private static final Map<String, DungeonRoomCatalogEntry> ENTRIES = loadBundledEntries();
 
     private DungeonRoomData() {}
@@ -192,7 +197,14 @@ public final class DungeonRoomData {
 
     static Map<String, DungeonRoomCatalogEntry> parseEntries(String json) {
         if (json == null || json.isBlank()) return Collections.emptyMap();
-        JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+        return parseEntries(JsonParser.parseString(json).getAsJsonObject());
+    }
+
+    private static Map<String, DungeonRoomCatalogEntry> parseEntries(JsonObject root) {
+        if (root.has("schema") && root.get("schema").getAsInt() != SCHEMA_VERSION) {
+            throw new IllegalArgumentException(
+                    "Unsupported dungeon room catalog schema: " + root.get("schema"));
+        }
         JsonArray rooms = root.has("rooms") ? root.getAsJsonArray("rooms") : new JsonArray();
         Map<String, DungeonRoomCatalogEntry> entries = new LinkedHashMap<>();
         for (JsonElement element : rooms) {
@@ -209,7 +221,7 @@ public final class DungeonRoomData {
         try (InputStream stream = DungeonRoomData.class.getResourceAsStream(BUNDLED_RESOURCE)) {
             if (stream == null) return Collections.emptyMap();
             try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-                return parseEntries(JsonParser.parseReader(reader).toString());
+                return parseEntries(JsonParser.parseReader(reader).getAsJsonObject());
             }
         } catch (Exception e) {
             Waypointer.LOGGER.error("Failed to load bundled dungeon room catalog", e);
@@ -250,9 +262,15 @@ public final class DungeonRoomData {
     }
 
     private static DungeonRoomType parseType(String raw) {
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
         try {
-            return DungeonRoomType.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception ignored) {
+            return DungeonRoomType.valueOf(normalized);
+        } catch (IllegalArgumentException unknown) {
+            if (LOGGED_UNKNOWN_TYPES.add(normalized)) {
+                Waypointer.LOGGER.info(
+                        "Unknown dungeon room type {} in the room catalog, treating it as ROOM",
+                        normalized);
+            }
             return DungeonRoomType.ROOM;
         }
     }

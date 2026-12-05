@@ -37,4 +37,15 @@ class AddTempScreenTest {
         assertEquals(1, AddTempScreen.durationSecondsAfterEdit(0, null));
         assertEquals(24 * 60 * 60, AddTempScreen.durationSecondsAfterEdit(9, "99999"));
     }
+    @Test
+    void durationTextIsOnlyValidWhenItIsTheDurationThatWillBeUsed() {
+        assertTrue(AddTempScreen.durationTextValid(" 7 "));
+        assertTrue(AddTempScreen.durationTextValid(String.valueOf(24 * 60 * 60)));
+        assertFalse(AddTempScreen.durationTextValid("0"));
+        assertFalse(AddTempScreen.durationTextValid("-4"));
+        assertFalse(AddTempScreen.durationTextValid("99999"));
+        assertFalse(AddTempScreen.durationTextValid(""));
+        assertFalse(AddTempScreen.durationTextValid("abc"));
+        assertFalse(AddTempScreen.durationTextValid(null));
+    }
 }

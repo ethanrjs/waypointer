@@ -72,6 +72,14 @@ public final class CrystalHollowsAreaSession {
         return false;
     }
 
+    public boolean stoodWithin(double x, double y, double z, double distance) {
+        CrystalHollowsPosition position = stand(x, y, z);
+        for (CrystalHollowsPosition stand : stands) {
+            if (stand.distanceSquared(position) <= distance * distance) return true;
+        }
+        return false;
+    }
+
     public static boolean sameArea(CrystalHollowsPosition first, CrystalHollowsPosition second) {
         return Math.abs(first.x() - second.x()) <= MAX_AXIS_SPAN + SIDEBAR_LAG
                 && Math.abs(first.y() - second.y()) <= MAX_AXIS_SPAN + SIDEBAR_LAG

@@ -27,6 +27,8 @@ public final class WaypointerContributorBadge {
             new Contributor("rainebowbit", UUID.fromString("8e7ffc41-9479-4dc0-b4b2-d79ef7397b72"),
                     0xAA0000));
     private static final String HOVER_TEXT = "This user is a contributor of Waypointer";
+    /** The id a profile known only by name carries. */
+    private static final UUID NO_PROFILE_ID = new UUID(0L, 0L);
 
     private WaypointerContributorBadge() {
     }
@@ -91,9 +93,11 @@ public final class WaypointerContributorBadge {
     }
 
     private static Contributor contributor(String username, UUID profileId) {
+        // A name proves nothing once the account has an id: names change hands, ids do not.
+        boolean hasProfileId = profileId != null && !NO_PROFILE_ID.equals(profileId);
         for (Contributor contributor : CONTRIBUTORS) {
-            if (contributor.id().equals(profileId)
-                    || username != null && contributor.name().equalsIgnoreCase(username)) {
+            if (hasProfileId ? contributor.id().equals(profileId)
+                    : contributor.name().equals(username)) {
                 return contributor;
             }
         }

@@ -241,7 +241,8 @@ public final class FairyGrottoRoutes {
     }
 
     private static boolean isJasper(BlockState state) {
-        return state.is(JASPER_GLASS) || state.is(JASPER_PANE);
+        // block(id) falls back to air when the id is unknown; air must never read as glass.
+        return !state.isAir() && (state.is(JASPER_GLASS) || state.is(JASPER_PANE));
     }
 
     private static Block block(String id) {

@@ -29,6 +29,7 @@ public final class AddTempScreen extends Screen {
     private int mode;
     private int durationSec;
     private Button modeBtn;
+    private Button addBtn;
     private EditBox durationBox;
     public AddTempScreen(Screen parent, ActiveGroupManager manager, WaypointerConfig config) {
         super(Component.translatable("waypointer.screen.add_temp.title"));
@@ -63,22 +64,24 @@ public final class AddTempScreen extends Screen {
         durationBox.setResponder(this::onDurationTextChanged);
         durationBox.setTooltip(null);
         addRenderableWidget(durationBox);
-        updateDurationVisibility();
         y += BTN_H + GAP;
 
         int footerY = panelY + PANEL_H - BTN_H - PAD_OUTER;
         addRenderableWidget(styledButton(panelX + PANEL_W - PAD_OUTER - 140 - GAP, footerY,
                 70, BTN_H, Component.translatable("gui.cancel"),
                 this::onCancelButtonPressed, null));
-        addRenderableWidget(styledButton(panelX + PANEL_W - PAD_OUTER - 70, footerY,
+        addBtn = styledButton(panelX + PANEL_W - PAD_OUTER - 70, footerY,
                 70, BTN_H, Component.translatable("waypointer.screen.add_temp.add"),
-                this::onAddButtonPressed, null));
+                this::onAddButtonPressed, null);
+        addRenderableWidget(addBtn);
+        updateDurationVisibility();
     }
     private void onModeButtonPressed(Button button) {
         cycleMode();
     }
     private void onDurationTextChanged(String rawValue) {
         durationSec = durationSecondsAfterEdit(durationSec, rawValue);
+        updateDurationValidity();
     }
     private void onCancelButtonPressed(Button button) {
         onClose();
@@ -148,7 +151,26 @@ public final class AddTempScreen extends Screen {
         boolean usesDuration = usesDurationField(mode);
         durationBox.active = usesDuration;
         durationBox.visible = usesDuration;
+        updateDurationValidity();
     }
+
+    private void updateDurationValidity() {
+        if (durationBox == null || addBtn == null) return;
+        boolean valid = durationTextValid(durationBox.getValue());
+        durationBox.setTextColor(valid ? TEXT : DANGER);
+        addBtn.active = valid || !usesDurationField(mode);
+    }
+
+    static boolean durationTextValid(String rawValue) {
+        if (rawValue == null) return false;
+        try {
+            int parsed = Integer.parseInt(rawValue.trim());
+            return parsed >= 1 && parsed <= 24 * 60 * 60;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
+    }
+
     private void createAndClose() {
         LocalPlayer p = Minecraft.getInstance().player;
         if (p == null) { onClose(); return; }

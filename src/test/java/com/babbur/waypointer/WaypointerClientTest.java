@@ -1,7 +1,9 @@
 package com.babbur.waypointer;
 
+import com.babbur.waypointer.config.Storage;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointerConfigCodec;
+import com.babbur.waypointer.core.ActiveGroupManager;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,8 +62,43 @@ class WaypointerClientTest {
         WaypointerConfig target = new WaypointerConfig();
         WaypointerClient.recoverLegacyPerfTestBackup(target, backup);
 
-        assertEquals(32, target.maxWaypointLabels());
+        assertEquals(new WaypointerConfig().maxWaypointLabels(), target.maxWaypointLabels());
         assertFalse(Files.exists(backup));
         assertTrue(Files.exists(recovery));
+    }
+
+    @Test
+    void legacyDungeonRoutesMigrateOnceAndDeletedRoutesStayDeleted() throws IOException {
+        Path legacy = tempDir.resolve("dungeon_rooms.json");
+        Files.writeString(legacy, """
+                {"schema":1,"rooms":[{"id":"legacy","name":"Legacy","type":"ROOM",
+                "shape":"ONE_BY_ONE","waypoints":[{"id":"secret-1","secretIndex":1,
+                "category":"chest","trigger":"OPEN_CHEST","x":1,"y":2,"z":3,
+                "name":"Chest","highlights":[]}]}]}
+                """);
+        ActiveGroupManager manager = new ActiveGroupManager();
+        Storage storage = new Storage(tempDir.resolve("waypoints.json"));
+
+        WaypointerClient.migrateLegacyDungeonRoutes(manager, storage, legacy);
+
+        assertEquals(1, manager.allGroups().size());
+        assertFalse(Files.exists(legacy));
+        assertTrue(Files.exists(tempDir.resolve("dungeon_rooms.json.migrated")));
+
+        manager.remove(manager.allGroupsList().get(0).id());
+        WaypointerClient.migrateLegacyDungeonRoutes(manager, storage, legacy);
+
+        assertTrue(manager.allGroups().isEmpty());
+    }
+
+    @Test
+    void unreadableLegacyDungeonRoutesAreLeftInPlace() throws IOException {
+        Path legacy = tempDir.resolve("dungeon_rooms.json");
+        Files.writeString(legacy, "not dungeon routes");
+
+        WaypointerClient.migrateLegacyDungeonRoutes(
+                new ActiveGroupManager(), new Storage(tempDir.resolve("waypoints.json")), legacy);
+
+        assertTrue(Files.exists(legacy));
     }
 }

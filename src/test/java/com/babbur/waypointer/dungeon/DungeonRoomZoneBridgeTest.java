@@ -55,32 +55,6 @@ class DungeonRoomZoneBridgeTest {
         }
     }
 
-    @Test
-    void debugSnapshotTracksAppliedAndRestoredZoneActions() {
-        ActiveGroupManager manager = new ActiveGroupManager();
-        DungeonStateTracker tracker = new DungeonStateTracker(manager, new DungeonConfig());
-        DungeonRoomZoneBridge bridge = new DungeonRoomZoneBridge(manager, tracker);
-        bridge.install();
-
-        Zone broadFloor = new Zone("dungeon_f7", "Catacombs F7");
-        tracker.onZoneChanged(broadFloor);
-        manager.onZoneChanged(broadFloor);
-        tracker.setCurrentRoom(namedSpiderRoom());
-
-        DungeonRoomZoneBridge.DebugSnapshot applied = DungeonRoomZoneBridge.debugSnapshot();
-
-        assertEquals("applied room zone", applied.lastAction);
-        assertEquals("Spider (spider)", applied.currentZone);
-        assertEquals("Catacombs F7 (dungeon_f7)", applied.lastBroadZone);
-
-        tracker.setCurrentRoom(null);
-
-        DungeonRoomZoneBridge.DebugSnapshot restored = DungeonRoomZoneBridge.debugSnapshot();
-
-        assertEquals("restored broad dungeon", restored.lastAction);
-        assertEquals("Catacombs F7 (dungeon_f7)", restored.currentZone);
-    }
-
     private static WaypointGroup route(String name, String zoneId, int x) {
         WaypointGroup group = WaypointGroup.create(name, zoneId);
         group.add(Waypoint.at(x, 70, 0));

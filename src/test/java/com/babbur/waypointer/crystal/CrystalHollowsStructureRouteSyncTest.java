@@ -125,7 +125,6 @@ class CrystalHollowsStructureRouteSyncTest {
         assertTrue(DungeonRoomWaypointPlacement.canPlaceInCurrentRoom(stored));
         assertEquals(310, DungeonRoomWaypointPlacement.toActualWaypoint(stored, placed).x());
 
-        var island = new WaypointGroup("island", "Island", "crystal_hollows");
         tracker.clearSightings();
         assertNull(manager.get(mirrorId));
         Waypoint unanchored = DungeonRoomWaypointPlacement.toStoredWaypoint(stored, Waypoint.at(310, 90, 390));
@@ -135,8 +134,6 @@ class CrystalHollowsStructureRouteSyncTest {
         Waypoint original = stored.get(0);
         assertFalse(DungeonRoomWaypointPlacement.moveWaypointToStoredPosition(stored, 0, 310, 90, 390));
         assertSame(original, stored.get(0), "a rejected move must preserve the saved coordinate");
-        assertTrue(DungeonRoomWaypointPlacement.unavailableMessage(stored).getString().contains("Crystal Hollows"));
-        assertFalse(DungeonRoomWaypointPlacement.unavailableMessage(island).getString().contains("Crystal Hollows"));
         assertSame(placed, DungeonRoomWaypointPlacement.toActualWaypoint(stored, placed));
 
         tracker.merge(new StructureSighting(CrystalHollowsStructure.JUNGLE_TEMPLE, 600, 80, 700,

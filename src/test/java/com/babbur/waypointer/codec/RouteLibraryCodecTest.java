@@ -261,17 +261,6 @@ class RouteLibraryCodecTest {
     }
 
     @Test
-    void importResultKeepsTheThreeArgumentConstructor() {
-        WaypointGroup group = group("route", "Route", 1);
-
-        WaypointImporter.ImportResult result = new WaypointImporter.ImportResult(
-                WaypointImporter.Source.JSON, List.of(group), null);
-
-        assertEquals("", result.label());
-        assertTrue(result.libraryMetadata().isEmpty());
-    }
-
-    @Test
     void captureKeepsOnlyFoldersRepresentedByExportedRoutes() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup selected = group("selected", "Selected", 1);

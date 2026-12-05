@@ -54,6 +54,12 @@ public final class DungeonItemIdentity {
         return SUPERBOOM_TNT_ID.equals(id) || INFINITE_SUPERBOOM_TNT_ID.equals(id);
     }
 
+    /** The item's SkyBlock ID, or an empty string when it has none. */
+    public static String skyBlockId(ItemStack stack) {
+        CompoundTag data = customData(stack);
+        return data == null ? "" : attributes(data).getStringOr("id", "");
+    }
+
     public static boolean hasSkyBlockId(ItemStack stack, String expectedId) {
         CompoundTag data = customData(stack);
         return data != null && hasSkyBlockId(data, expectedId);

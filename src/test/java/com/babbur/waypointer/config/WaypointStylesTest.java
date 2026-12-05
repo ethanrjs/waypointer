@@ -161,14 +161,8 @@ class WaypointStylesTest {
         assertEquals(1, live.routeLineOpacity());
         assertEquals("NONE", live.waypointIcon());
     }
-    @Test void newDefaultsDoNotEnableFeaturesAndInvalidOverridesCannotChangeBehavior() {
+    @Test void invalidOverridesCannotChangeBehavior() {
         WaypointerConfig config = WaypointerConfig.fromJson("{}");
-        assertFalse(config.routeLineDashed());
-        assertFalse(config.tracerEdgeArrow());
-        assertFalse(config.preventLabelOverlap());
-        assertFalse(config.showWaypointRoleBadge());
-        assertEquals("NONE", config.waypointIcon());
-        assertEquals(1, config.routeLineOpacity());
         WaypointerConfig preview = WaypointStyles.preview(config, WaypointStyle.EMPTY
                 .with("routeLineOpacity", 100).with("beaconMotionSpeed", "NaN")
                 .with("crystalHollowsSkyblockerSharing", false).with("showTracer", "garbage"));

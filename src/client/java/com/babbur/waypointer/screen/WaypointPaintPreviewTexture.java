@@ -115,7 +115,7 @@ final class WaypointPaintPreviewTexture {
             boolean changed;
             try {
                 changed = raster.update(next.paint(), next.angleStep(), next.look());
-            } catch (RuntimeException failure) {
+            } catch (RuntimeException | Error failure) {
                 Waypointer.LOGGER.warn("Could not draw the paint preview", failure);
                 changed = false;
             }

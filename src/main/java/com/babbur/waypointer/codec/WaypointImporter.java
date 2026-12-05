@@ -176,13 +176,7 @@ public final class WaypointImporter {
             return checkedImport(SkysoftWaypointImporter.decodeShare(trimmed));
         }
         if (V11Codec.isPayload(trimmed)) {
-            V11Codec.Decoded decoded = V11Codec.decode(trimmed);
-            List<WaypointGroup> groups = decoded.groups();
-            if (!decoded.label().isBlank() && groups.size() == 1) {
-                groups.getFirst().setName(decoded.label());
-            }
-            return checkedImport(new ImportResult(
-                    Source.WAYPOINTER, groups, decoded.label(), decoded.metadata()));
+            return importV11(V11Codec.decode(trimmed));
         }
         if (RouteLibraryCodec.isPayload(trimmed)) {
             RouteLibraryCodec.Decoded decoded = RouteLibraryCodec.decode(trimmed);
@@ -234,26 +228,37 @@ public final class WaypointImporter {
             return checkedImport(importJson(trimmed, defaultImportedRouteName));
         }
 
+        String unwrapped = null;
         try {
-            String decoded = decodeBase64Gzip(trimmed);
-            if (looksLikeJson(decoded)) {
-                return checkedImport(importJson(decoded, defaultImportedRouteName));
-            }
+            unwrapped = decodeBase64Gzip(trimmed);
         } catch (Exception ignore) {
 
         }
+        if (unwrapped != null && looksLikeJson(unwrapped)) {
+            return checkedImport(importJson(unwrapped, defaultImportedRouteName));
+        }
 
+        unwrapped = null;
         try {
-            String decoded = decodeBase64Utf8(trimmed);
-            if (looksLikeJson(decoded)) {
-                return checkedImport(importJson(decoded, defaultImportedRouteName));
-            }
+            unwrapped = decodeBase64Utf8(trimmed);
         } catch (Exception ignore) {
 
+        }
+        if (unwrapped != null && looksLikeJson(unwrapped)) {
+            return checkedImport(importJson(unwrapped, defaultImportedRouteName));
         }
 
         throw new IllegalArgumentException(
                 "unrecognized waypoint payload (tried Waypointer, Skyblocker, Skytils, SkyHanni, Soopy, Firmament, Skysoft, JSON)");
+    }
+
+    static ImportResult importV11(V11Codec.Decoded decoded) {
+        List<WaypointGroup> groups = decoded.groups();
+        if (!decoded.label().isBlank() && groups.size() == 1) {
+            groups.getFirst().setName(decoded.label());
+        }
+        return checkedImport(new ImportResult(
+                Source.WAYPOINTER, groups, decoded.label(), decoded.metadata()));
     }
 
     static void enforceTextPayloadLimit(String text) {
@@ -904,7 +909,8 @@ public final class WaypointImporter {
                 for (var entry : obj.entrySet()) {
                     JsonElement val = entry.getValue();
                     if (val.isJsonArray()) {
-                        WaypointGroup g = WaypointGroup.create(entry.getKey(), normalizeZone(entry.getKey()));
+                        WaypointGroup g = WaypointGroup.create(
+                                WaypointCodec.Options.sanitizeLabel(entry.getKey()), normalizeZone(entry.getKey()));
                         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
                         List<Waypoint> waypoints = new ArrayList<>(val.getAsJsonArray().size());
                         for (JsonElement el : val.getAsJsonArray()) {
@@ -917,7 +923,7 @@ public final class WaypointImporter {
                     } else if (val.isJsonObject() && val.getAsJsonObject().has("waypoints")) {
                         WaypointGroup g = parseGroup(val.getAsJsonObject());
 
-                        if (g.name().isBlank()) g.setName(entry.getKey());
+                        if (g.name().isBlank()) g.setName(WaypointCodec.Options.sanitizeLabel(entry.getKey()));
                         g.setGradientMode(WaypointGroup.GradientMode.AUTO);
                         if (!g.isEmpty()) groups.add(g);
                     }
@@ -1136,7 +1142,8 @@ public final class WaypointImporter {
         if (!n.isJsonPrimitive()) return "";
         JsonPrimitive prim = n.getAsJsonPrimitive();
 
-        return prim.isNumber() ? prim.getAsNumber().toString() : prim.getAsString();
+        return WaypointCodec.Options.sanitizeLabel(
+                prim.isNumber() ? prim.getAsNumber().toString() : prim.getAsString());
     }
 
     private static boolean allOptionNamesAreIntegers(List<JsonObject> points) {
@@ -1162,7 +1169,8 @@ public final class WaypointImporter {
     private static WaypointGroup parseGroup(JsonObject o) {
         String name = WaypointCodec.Options.sanitizeLabel(firstString(o, "", "name", "label"));
         String zone = firstString(o, Zone.UNKNOWN.id(), "island", "zone", "world", "category");
-        WaypointGroup g = WaypointGroup.create(name.isEmpty() ? zone : name, normalizeZone(zone));
+        WaypointGroup g = WaypointGroup.create(
+                name.isEmpty() ? WaypointCodec.Options.sanitizeLabel(zone) : name, normalizeZone(zone));
 
         boolean ordered = o.has("ordered")
                 && o.get("ordered").isJsonPrimitive()
@@ -1259,8 +1267,10 @@ public final class WaypointImporter {
                     int color = parseSkytilsColor(s);
                     return color < 0 ? Waypoint.DEFAULT_COLOR : color;
                 }
-                try { return Integer.parseInt(s, 16) & 0xFFFFFF; }
-                catch (NumberFormatException ignored) {   }
+                try {
+                    long argb = Long.parseLong(s, 16);
+                    if (argb >= Integer.MIN_VALUE && argb <= 0xFFFF_FFFFL) return (int) (argb & 0xFFFFFF);
+                } catch (NumberFormatException ignored) {   }
             }
         }
         if (o.has("colorComponents") && o.get("colorComponents").isJsonArray()) {

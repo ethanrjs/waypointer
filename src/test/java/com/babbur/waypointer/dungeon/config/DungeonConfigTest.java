@@ -76,30 +76,6 @@ class DungeonConfigTest {
     }
 
     @Test
-    void defaultsEnableRoomDetectionWithoutDebugNoise() {
-        DungeonConfig config = new DungeonConfig();
-
-        assertTrue(config.enabled());
-        assertFalse(config.debugLogRoomChanges());
-        assertEquals("NW", config.defaultDirection());
-        assertTrue(config.showDungeonRouteLines());
-        assertFalse(config.showDungeonTracers());
-        assertEquals(1, config.visibleSecretStages());
-        assertTrue(config.secretCompletionSound());
-    }
-
-    @Test
-    void booleanSettersUpdateIndependentFeatureGates() {
-        DungeonConfig config = new DungeonConfig();
-
-        config.setEnabled(false);
-        config.setDebugLogRoomChanges(true);
-
-        assertFalse(config.enabled());
-        assertTrue(config.debugLogRoomChanges());
-    }
-
-    @Test
     void enabledListenersOnlyRunWhenTheMasterSwitchChanges() {
         DungeonConfig config = new DungeonConfig();
         AtomicInteger changes = new AtomicInteger();

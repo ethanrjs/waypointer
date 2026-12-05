@@ -3,6 +3,7 @@ package com.babbur.waypointer.screen;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
@@ -111,6 +112,20 @@ class CodecWorkerTest {
             releaseFirst.countDown();
             worker.shutdownNow();
         }
+    }
+
+    @Test
+    void previewRunnerAcceptsNewWorkAfterWorkDiesWithAnError() {
+        List<Integer> results = new ArrayList<>();
+        CodecWorker.LatestRunner previews = new CodecWorker.LatestRunner(
+                Runnable::run, Runnable::run);
+
+        previews.<Integer>submit(() -> {
+            throw new StackOverflowError("payload nested too deeply");
+        }, results::add);
+        previews.submit(() -> 2, results::add);
+
+        assertEquals(Arrays.asList(null, 2), results);
     }
 
     @Test

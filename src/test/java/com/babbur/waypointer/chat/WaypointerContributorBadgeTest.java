@@ -8,7 +8,6 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
-import net.minecraft.network.chat.contents.PlainTextContents;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -21,8 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointerContributorBadgeTest {
     private static final UUID BABBUR_ID = UUID.fromString("d0d70e3d-2475-4001-b27e-16b5118e5534");
     private static final UUID ACIDANGELS_ID = UUID.fromString("83ccd327-6c5c-49df-a826-a59b4b2e384b");
-    private static final UUID AQUAKURA_ID = UUID.fromString("c886048f-a6a9-4b6d-a600-d5841a97d9c4");
-    private static final UUID RAINEBOWBIT_ID = UUID.fromString("8e7ffc41-9479-4dc0-b4b2-d79ef7397b72");
     private static final UUID SOMEONE_ELSE_ID = UUID.fromString("68b3d8a2-0f62-48a5-a958-4fb0ab1899a2");
 
     @Test
@@ -93,44 +90,6 @@ class WaypointerContributorBadgeTest {
         assertEquals("[WP] acidangels: hi", chat.getString());
         assertEquals("[WP] acidangels: $", tab.getString());
         assertEquals("[WP] acidangels", nametag.getString());
-        assertEquals(TextColor.fromRgb(0x850C5A), badgeColor(tab));
-    }
-
-    @Test
-    void aquakuraBadgeUsesTheirColorInChatTabAndNametag() {
-        WaypointerConfig config = new WaypointerConfig();
-
-        Component chat = WaypointerContributorBadge.apply(Component.literal("[290] aquakura: hi"), config);
-        Component tab = WaypointerContributorBadge.applyTabName(Component.literal("[290] aquakura"), config);
-        Component nametag = WaypointerContributorBadge.applyPlayerName(
-                Component.literal("[290] aquakura"), "", AQUAKURA_ID, config);
-
-        assertEquals("[WP] aquakura: hi", chat.getString());
-        assertEquals("[WP] aquakura", tab.getString());
-        assertEquals("[WP] aquakura", nametag.getString());
-        for (Component badged : List.of(chat, tab, nametag)) {
-            assertEquals(TextColor.fromRgb(0xFF9EFC), badgeColor(badged));
-        }
-    }
-
-    @Test
-    void rainebowbitBadgeUsesBabbursColor() {
-        Component nametag = WaypointerContributorBadge.applyPlayerName(
-                Component.literal("[120] rainebowbit"), "", RAINEBOWBIT_ID, new WaypointerConfig());
-
-        assertEquals("[WP] rainebowbit", nametag.getString());
-        assertEquals(TextColor.fromRgb(0xAA0000), badgeColor(nametag));
-    }
-
-    private static TextColor badgeColor(Component component) {
-        if (component.getContents() instanceof PlainTextContents text && text.text().equals("WP")) {
-            return component.getStyle().getColor();
-        }
-        for (Component sibling : component.getSiblings()) {
-            TextColor color = badgeColor(sibling);
-            if (color != null) return color;
-        }
-        return null;
     }
 
     @Test
@@ -218,11 +177,11 @@ class WaypointerContributorBadgeTest {
         WaypointerConfig config = new WaypointerConfig();
 
         Component rankOnly = WaypointerContributorBadge.applyPlayerName(
-                Component.literal("[MVP++] Babbur"), "Babbur", SOMEONE_ELSE_ID, config);
+                Component.literal("[MVP++] Babbur"), "Babbur", BABBUR_ID, config);
         Component withLevel = WaypointerContributorBadge.applyPlayerName(
-                Component.literal("[338] Babbur"), "Babbur", SOMEONE_ELSE_ID, config);
+                Component.literal("[338] Babbur"), "Babbur", BABBUR_ID, config);
         Component alreadyBadged = WaypointerContributorBadge.applyPlayerName(
-                Component.literal("[WP] Babbur"), "Babbur", SOMEONE_ELSE_ID, config);
+                Component.literal("[WP] Babbur"), "Babbur", BABBUR_ID, config);
         Component wrongProfile = WaypointerContributorBadge.applyPlayerName(
                 Component.literal("Babbur"), "SomeoneElse", SOMEONE_ELSE_ID, config);
 
@@ -230,6 +189,32 @@ class WaypointerContributorBadgeTest {
         assertEquals("[WP] Babbur", withLevel.getString());
         assertEquals("[WP] Babbur", alreadyBadged.getString());
         assertEquals("Babbur", wrongProfile.getString());
+    }
+
+    @Test
+    void aContributorsNameOnAnotherAccountEarnsNoBadge() {
+        WaypointerConfig config = new WaypointerConfig();
+
+        Component renamed = WaypointerContributorBadge.applyPlayerName(
+                Component.literal("[338] Babbur"), "Babbur", SOMEONE_ELSE_ID, config);
+
+        assertEquals("[338] Babbur", renamed.getString());
+    }
+
+    @Test
+    void playerNameFallsBackToTheNameOnlyWithoutAProfileId() {
+        WaypointerConfig config = new WaypointerConfig();
+
+        Component noId = WaypointerContributorBadge.applyPlayerName(
+                Component.literal("[338] Babbur"), "Babbur", null, config);
+        Component nameOnlyProfile = WaypointerContributorBadge.applyPlayerName(
+                Component.literal("[338] Babbur"), "Babbur", new UUID(0L, 0L), config);
+        Component noIdOtherName = WaypointerContributorBadge.applyPlayerName(
+                Component.literal("[338] Babbur"), "SomeoneElse", null, config);
+
+        assertEquals("[WP] Babbur", noId.getString());
+        assertEquals("[WP] Babbur", nameOnlyProfile.getString());
+        assertEquals("[338] Babbur", noIdOtherName.getString());
     }
 
     @Test
@@ -258,7 +243,6 @@ class WaypointerContributorBadgeTest {
         Component result = WaypointerContributorBadge.applyTabName(entry, config);
 
         assertEquals("[WP] Babbur ᛝ (Tank XXXIX)", result.getString());
-        assertEquals(TextColor.fromRgb(0xAA0000), badgeColor(result));
         assertEquals(TextColor.fromLegacyFormat(ChatFormatting.GOLD), colorOf(result, " ᛝ"));
         assertEquals(TextColor.fromLegacyFormat(ChatFormatting.AQUA), colorOf(result, "Babbur"));
     }

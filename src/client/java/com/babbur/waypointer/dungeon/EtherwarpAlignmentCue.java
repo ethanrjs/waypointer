@@ -46,8 +46,13 @@ public final class EtherwarpAlignmentCue {
             return;
         }
         LocalPlayer player = minecraft.player;
+        // Reading the held item copies its NBT, so the free checks go first.
+        if (!player.isShiftKeyDown()) {
+            state.update(null, false, System.currentTimeMillis());
+            return;
+        }
         Optional<EtherwarpAbility> ability = heldAbility(player);
-        List<Target> targets = activeTargets();
+        List<Target> targets = ability.isPresent() ? activeTargets() : List.of();
         if (!canCheckAlignment(ability, player.isShiftKeyDown(), targets)) {
             state.update(null, false, System.currentTimeMillis());
             return;

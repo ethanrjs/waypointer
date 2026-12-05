@@ -59,6 +59,33 @@ class CrystalHollowsTrackerBatchTest {
     }
 
     @Test
+    void aSecondFairyGrottoIsSampledOnItsOwn() throws Exception {
+        var config = structureWaypointsOn();
+        config.setCrystalHollowsShowRoughMarkers(true);
+        var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), config, null);
+        var lobby = new CrystalHollowsLobbyState("mini196BN", 1, 6);
+        set(tracker, "active", true);
+        set(tracker, "lobby", lobby);
+        var grotto = CrystalHollowsStructure.FAIRY_GROTTO;
+        tracker.enterArea(grotto, 300.5, 100, 300.5);
+        tracker.sampleRoughArea(300.5, 100, 300.5);
+        tracker.sampleRoughArea(320.5, 100, 300.5);
+        set(tracker, "areaSession", null);
+
+        tracker.enterArea(grotto, 390.5, 100, 300.5);
+        tracker.sampleRoughArea(390.5, 100, 300.5);
+
+        assertEquals(List.of(new CrystalHollowsPosition(320, 100, 300),
+                        new CrystalHollowsPosition(390, 100, 300)),
+                lobby.sightings().stream().map(StructureSighting::position).toList());
+
+        set(tracker, "areaSession", null);
+        tracker.enterArea(grotto, 394.5, 100, 300.5);
+        tracker.sampleRoughArea(394.5, 100, 300.5);
+        assertEquals(2, lobby.sightings().size(), "walking back into the same grotto continues it");
+    }
+
+    @Test
     void aShareAtTheEdgeOfAnAreaWeStoodInIsNotCalledIncorrect() throws Exception {
         var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), structureWaypointsOn(), null);
         var lobby = new CrystalHollowsLobbyState("m14ap", 1, 17);

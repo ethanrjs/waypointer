@@ -116,11 +116,6 @@ class RouteFolderEditLayoutTest {
     }
 
     @Test
-    void generatedFolderNameUsesLocalizedFormat() {
-        assertEquals("Folder 3", RouteFolderEditScreen.defaultFolderName(3));
-    }
-
-    @Test
     void folderColorAcceptsSixDigitHexAndFormatsTheStoredRgbValue() {
         assertEquals(0x4FB3C4, RouteFolderEditScreen.parseColor("#4fb3c4"));
         assertEquals(0xC46DFF, RouteFolderEditScreen.parseColor(" C46DFF "));

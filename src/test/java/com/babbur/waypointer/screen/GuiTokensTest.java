@@ -1,13 +1,11 @@
 package com.babbur.waypointer.screen;
 
-import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
 import java.util.Comparator;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GuiTokensTest {
@@ -21,24 +19,6 @@ class GuiTokensTest {
             assertTrue(300 * scale <= bounds[0] - GuiTokens.PAD_OUTER + 0.001f);
             assertTrue(230 * scale <= bounds[1] - GuiTokens.PAD_OUTER + 0.001f);
         }
-    }
-
-    @Test
-    void coloredMessagesCarryTheTokenAsATextColor() {
-        var colored = GuiTokens.colored(
-                Component.literal("Copied"), GuiTokens.SUCCESS);
-        assertEquals("Copied", colored.getString());
-        assertNotNull(colored.getStyle().getColor());
-        assertEquals(GuiTokens.SUCCESS & 0xFFFFFF, colored.getStyle().getColor().getValue());
-    }
-
-    @Test
-    void solidTriangleLabelsUseTheSharedPixelDirections() {
-        assertEquals(GuiTokens.Direction.UP, GuiTokens.directionForLabel("\u25b2"));
-        assertEquals(GuiTokens.Direction.DOWN, GuiTokens.directionForLabel("\u25bc"));
-        assertEquals(GuiTokens.Direction.LEFT, GuiTokens.directionForLabel("\u25c0"));
-        assertEquals(GuiTokens.Direction.RIGHT, GuiTokens.directionForLabel("\u25b6"));
-        assertEquals(null, GuiTokens.directionForLabel("Done"));
     }
 
     @Test

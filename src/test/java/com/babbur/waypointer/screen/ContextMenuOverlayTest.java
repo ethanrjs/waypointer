@@ -13,6 +13,7 @@ import static com.babbur.waypointer.compat.InputCompat.KEY_A;
 import static com.babbur.waypointer.compat.InputCompat.KEY_DOWN;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ESCAPE;
+import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_SHIFT;
 import static com.babbur.waypointer.compat.InputCompat.KEY_UP;
 
 class ContextMenuOverlayTest {
@@ -134,8 +135,10 @@ class ContextMenuOverlayTest {
         assertEquals(20, ran.get(), "nothing runs without a cursor");
 
         menu = openedMenu(List.of(item("only", ran::incrementAndGet)));
-        assertFalse(menu.keyPressed(KEY_A), "unhandled keys close and fall through");
-        assertFalse(menu.isOpen());
+        assertTrue(menu.keyPressed(KEY_LEFT_SHIFT), "a bare modifier is not passed to the screen underneath");
+        assertTrue(menu.isOpen(), "a bare modifier keeps the menu open");
+        assertTrue(menu.keyPressed(KEY_A), "unhandled keys are not passed to the screen underneath");
+        assertFalse(menu.isOpen(), "unhandled keys dismiss");
         assertFalse(menu.keyPressed(KEY_ENTER), "closed menus ignore keys");
     }
 }

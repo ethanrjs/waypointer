@@ -121,8 +121,7 @@ class RouteCatalogClientTest {
         assertEquals("https://catalog.example/api/routes?limit=50&zone=hub", transport.request.uri().toString());
         client.listRoutes(null, null, null, "sideways", null).join();
         assertEquals("https://catalog.example/api/routes?limit=50", transport.request.uri().toString());
-        assertThrows(IllegalArgumentException.class,
-                () -> client.listRoutes(null, null, "Not A Tag", null, null));
+        assertInvalidArgument(client.listRoutes(null, null, "Not A Tag", null, null));
     }
 
     @Test
@@ -151,10 +150,8 @@ class RouteCatalogClientTest {
         RecordingTransport transport = new RecordingTransport(null);
         RouteCatalogClient client = client(transport);
 
-        assertThrows(IllegalArgumentException.class,
-                () -> client.listRoutes("route", "../admin", null));
-        assertThrows(IllegalArgumentException.class,
-                () -> client.listRoutes("route", "hub", "bad cursor"));
+        assertInvalidArgument(client.listRoutes("route", "../admin", null));
+        assertInvalidArgument(client.listRoutes("route", "hub", "bad cursor"));
         assertNull(transport.request);
     }
 
@@ -171,6 +168,44 @@ class RouteCatalogClientTest {
             assertInstanceOf(IllegalArgumentException.class, joined.getCause());
         }
         assertNull(transport.request);
+    }
+
+    @Test
+    void signedCallsReportInvalidArgumentsThroughTheFutureBeforeNetworkAccess() {
+        RecordingTransport transport = new RecordingTransport(null);
+        RouteCatalogClient client = client(transport);
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        CatalogRouteUpdate update = CatalogRouteUpdate.metadata(
+                null, null, CatalogPublishRequest.Visibility.UNLISTED);
+
+        for (CompletableFuture<?> invalid : List.<CompletableFuture<?>>of(
+                client.deleteRoute("../admin", identity),
+                client.deleteRoute(ID, null),
+                client.updateRoute(null, update, identity),
+                client.updateRoute(ID, update, null),
+                client.updateRoute(ID, null, identity),
+                client.listPublisherRoutes(null),
+                client.recordInstall("a"),
+                client.publishRoute(null, identity))) {
+            assertInvalidArgument(invalid);
+        }
+        assertNull(transport.request);
+    }
+
+    @Test
+    void cancellingAResponseCancelsTheExchangeBehindIt() {
+        CompletableFuture<String> exchange = new CompletableFuture<>();
+        CompletableFuture<Integer> response = RouteCatalogClient.thenApplyCancelling(exchange, String::length);
+
+        response.cancel(true);
+
+        assertTrue(exchange.isCancelled());
+
+        CompletableFuture<String> answered = new CompletableFuture<>();
+        CompletableFuture<Integer> length = RouteCatalogClient.thenApplyCancelling(answered, String::length);
+        answered.complete("four");
+        assertEquals(4, length.join());
+        assertFalse(answered.isCancelled());
     }
 
     @Test
@@ -226,6 +261,24 @@ class RouteCatalogClientTest {
         assertNotNull(transport.request.headers()
                 .firstValue("X-Waypointer-Signature").orElse(null));
         assertTrue(transport.request.bodyPublisher().isPresent());
+    }
+
+    @Test
+    void publishAcceptsItsOwnTitleAndDescriptionAfterTheResponseIsCleaned() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        String title = "Ro\u200Bute \u8DEF\u7DDA\u3000";
+        String description = "Descr\u200Biption\u3000";
+        String echoed = publishResponse(identity, "Tester")
+                .replace("\"title\":\"Route\"", "\"title\":\"" + title + "\"")
+                .replace("\"description\":\"Description\"", "\"description\":\"" + description + "\"");
+        RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(
+                201, "application/json", echoed.getBytes(StandardCharsets.UTF_8)));
+        CatalogPublishRequest request = new CatalogPublishRequest(
+                PAYLOAD, title, description, CatalogPublishRequest.Visibility.UNLISTED, "hub");
+
+        CatalogPublishReceipt receipt = client(transport).publishRoute(request, identity).join();
+
+        assertEquals(ID, receipt.result().route().id());
     }
 
     @Test
@@ -313,11 +366,9 @@ class RouteCatalogClientTest {
         RecordingTransport preparedTransport = new RecordingTransport(null);
         RecordingTransport untrustedTransport = new RecordingTransport(null);
 
-        assertThrows(IllegalArgumentException.class,
-                () -> client(preparedTransport).publishPreparedRoute(
-                        changed, identity, prepared));
-        assertThrows(IllegalArgumentException.class,
-                () -> client(untrustedTransport).publishRoute(changed, identity));
+        assertInvalidArgument(client(preparedTransport).publishPreparedRoute(
+                changed, identity, prepared));
+        assertInvalidArgument(client(untrustedTransport).publishRoute(changed, identity));
         assertNull(preparedTransport.request);
         assertNull(untrustedTransport.request);
     }
@@ -382,7 +433,7 @@ class RouteCatalogClientTest {
                 client(wrongRoute).updateRoute(ID, CatalogRouteUpdate.replacePayload(PAYLOAD, "hub"), identity).join());
         assertEquals("invalid_response", ((CatalogApiException) error.getCause()).code());
         assertTrue(new String(bodyOf(wrongRoute.request), StandardCharsets.UTF_8).contains("\"zoneId\":\"hub\""));
-        assertThrows(IllegalArgumentException.class, () ->
+        assertInvalidArgument(
                 client.updateRoute(ID, CatalogRouteUpdate.metadata(null, null, null), identity));
     }
 
@@ -446,6 +497,11 @@ class RouteCatalogClientTest {
         client(withoutToken).recordInstall(ID, null, null).join();
         assertTrue(withoutToken.request.headers()
                 .firstValue("x-waypointer-install-token").isEmpty());
+    }
+
+    private static void assertInvalidArgument(CompletableFuture<?> future) {
+        CompletionException joined = assertThrows(CompletionException.class, future::join);
+        assertInstanceOf(IllegalArgumentException.class, joined.getCause());
     }
 
     private static RecordingTransport emptyTransport() {
@@ -614,8 +670,7 @@ class RouteCatalogClientTest {
             assertThrows(CompletionException.class,
                     () -> client(invalid).requestMinecraftChallenge(identity).join());
         }
-        assertThrows(IllegalArgumentException.class,
-                () -> client(transport).requestMinecraftChallenge(null));
+        assertInvalidArgument(client(transport).requestMinecraftChallenge(null));
     }
 
     @Test
@@ -688,8 +743,7 @@ class RouteCatalogClientTest {
                         good.certificateSignature(), good.challengeSignature(), good.profileValue(), good.profileSignature()),
                 new MinecraftLinkProof(good.challenge(), good.uuid(), good.publicKey(), 0L,
                         good.certificateSignature(), good.challengeSignature(), good.profileValue(), good.profileSignature()))) {
-            assertThrows(IllegalArgumentException.class,
-                    () -> client(transport).linkMinecraftAccount(identity, bad, "Tester_1"));
+            assertInvalidArgument(client(transport).linkMinecraftAccount(identity, bad, "Tester_1"));
         }
 
         RecordingTransport refused = new RecordingTransport(new RouteCatalogClient.Response(403,

@@ -29,9 +29,9 @@ public final class SafeText {
     public static boolean isHidden(char c) {
         return c == '§'
                 || c < 0x20 || (c >= 0x7F && c <= 0x9F)
-                || c == '؜' || c == '​' || c == '‎' || c == '‏'
-                || (c >= '‪' && c <= '‮')
-                || (c >= '⁠' && c <= '⁩')
-                || c == '﻿';
+                || c == '\u061C' || c == '\u200B' || c == '\u200E' || c == '\u200F'
+                || (c >= '\u202A' && c <= '\u202E')
+                || (c >= '\u2060' && c <= '\u2069')
+                || c == '\uFEFF';
     }
 }

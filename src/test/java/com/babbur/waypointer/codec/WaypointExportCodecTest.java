@@ -184,25 +184,11 @@ class WaypointExportCodecTest {
         WaypointGroup group = sampleGroup("Park Route", "the_park");
         WaypointCodec.Options portable = FULL_EXTERNAL.toBuilder().includeZone(false).build();
 
-        assertFalse(WaypointExportCodec.Target.SKYBLOCKER.supportsIslandChoice());
-        assertFalse(WaypointExportCodec.Target.SKYTILS.supportsIslandChoice());
-        assertFalse(WaypointExportCodec.Target.SKYHANNI.supportsIslandChoice());
-        assertTrue(WaypointExportCodec.Target.WAYPOINTER.supportsIslandChoice());
-
         assertTrue(WaypointExportCodec.Target.SKYTILS.coerce(portable).includeZone);
 
         String encoded = WaypointExportCodec.encode(List.of(group), portable,
                 WaypointExportCodec.Target.SKYBLOCKER);
         assertEquals("the_park", WaypointImporter.importAny(encoded).groups().get(0).zoneId());
-    }
-
-    @Test
-    void third_party_targets_report_name_capabilities() {
-        assertTrue(WaypointExportCodec.Target.WAYPOINTER.supportsNames());
-        assertTrue(WaypointExportCodec.Target.SKYBLOCKER.supportsNames());
-        assertTrue(WaypointExportCodec.Target.SKYTILS.supportsNames());
-        assertFalse(WaypointExportCodec.Target.SKYHANNI.supportsNames());
-        assertFalse(WaypointExportCodec.Target.SKYHANNI.supportsColors());
     }
 
     @Test

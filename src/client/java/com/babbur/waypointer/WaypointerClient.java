@@ -24,6 +24,7 @@ import com.babbur.waypointer.crystal.CrystalHollowsStructureRouteSync;
 import com.babbur.waypointer.crystal.FairyGrottoRoutes;
 import com.babbur.waypointer.crystal.CrystalHollowsTracker;
 import com.babbur.waypointer.crystal.MetalDetectorController;
+import com.babbur.waypointer.mineshaft.FrozenCorpseController;
 import com.babbur.waypointer.crystal.StructureRelayController;
 import com.babbur.waypointer.crystal.WishingCompassController;
 import com.babbur.waypointer.debug.ServerTimingDiagnostics;
@@ -259,24 +260,39 @@ public final class WaypointerClient implements ClientModInitializer {
     }
 
     private static void migrateLegacyDungeonRoutes() {
-        Path legacyFile = FabricLoader.getInstance().getConfigDir()
+        migrateLegacyDungeonRoutes(manager, storage, FabricLoader.getInstance().getConfigDir()
                 .resolve(Waypointer.MOD_ID)
-                .resolve("dungeon_rooms.json");
+                .resolve("dungeon_rooms.json"));
+    }
+
+    static void migrateLegacyDungeonRoutes(ActiveGroupManager manager, Storage storage, Path legacyFile) {
         if (!Files.isRegularFile(legacyFile)) return;
+        int migrated;
         try {
             DungeonRouteImporter.Result decoded =
                     DungeonRouteImporter.parse(Files.readString(legacyFile));
-            int migrated = DungeonRoomRouteLibrary.installMissingLegacyRoutes(
+            migrated = DungeonRoomRouteLibrary.installMissingLegacyRoutes(
                     manager, decoded.groups());
             if (migrated > 0) {
                 storage.save(manager);
-                Waypointer.LOGGER.info(
-                        "Migrated {} legacy dungeon route(s) into waypoint storage; kept {} as a backup",
-                        migrated, legacyFile);
+                // Kept for the next launch: the migrated routes never reached waypoint storage.
+                if (storage.debugSnapshot().writesBlocked()) return;
             }
         } catch (Exception failure) {
             Waypointer.LOGGER.warn(
                     "Could not migrate legacy dungeon routes from {}; leaving the file untouched",
+                    legacyFile, failure);
+            return;
+        }
+        Path retired = legacyFile.resolveSibling(legacyFile.getFileName() + ".migrated");
+        try {
+            Files.move(legacyFile, retired, StandardCopyOption.REPLACE_EXISTING);
+            Waypointer.LOGGER.info(
+                    "Migrated {} legacy dungeon route(s) into waypoint storage; kept {} as a backup",
+                    migrated, retired);
+        } catch (Exception failure) {
+            Waypointer.LOGGER.warn(
+                    "Migrated legacy dungeon routes but could not retire {}; it will be read again next launch",
                     legacyFile, failure);
         }
     }
@@ -360,6 +376,7 @@ public final class WaypointerClient implements ClientModInitializer {
         crystalHollowsCompass = new WishingCompassController(crystalHollowsTracker, config);
         crystalHollowsCompass.install();
         new MetalDetectorController(manager, crystalHollowsTracker, config).install();
+        new FrozenCorpseController(manager, config).install();
         PublishedSources.install(FabricLoader.getInstance().getConfigDir()
                 .resolve(Waypointer.MOD_ID).resolve("publisher").resolve("published-sources.json"));
         new StructureRelayController(crystalHollowsTracker, config).install();
@@ -396,7 +413,7 @@ public final class WaypointerClient implements ClientModInitializer {
     private static boolean isDungeonRoomRouteGroup(WaypointGroup group) {
         return group != null
                 && !group.temp()
-                && group.routeKind() == WaypointGroup.RouteKind.DUNGEON;
+                && group.usesDungeonSteps();
     }
 
     private static boolean isDungeonRouteContextZone(Zone zone) {

@@ -4,11 +4,13 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Pattern;
 
 public final class StructureRelayProtocol {
     public static final String SOURCE = "relay";
     public static final int MAX_MESSAGE = 16_384;
     public static final long MAX_AGE = 1_000_000_000_000L;
+    private static final Pattern SERVER = Pattern.compile("m(?:ini)?[0-9]{1,6}[a-z]{0,3}");
 
     private StructureRelayProtocol() {}
 
@@ -39,7 +41,7 @@ public final class StructureRelayProtocol {
     public record Update(boolean snapshot, List<StructureSighting> sightings) {}
 
     public static boolean validServer(String server) {
-        return server != null && server.matches("m(?:ini)?[0-9]{1,6}[a-z]{0,3}");
+        return server != null && SERVER.matcher(server).matches();
     }
 
     public static boolean shareable(CrystalHollowsStructure structure) {

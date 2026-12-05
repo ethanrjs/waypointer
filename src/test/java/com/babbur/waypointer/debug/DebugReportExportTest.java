@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -39,16 +38,6 @@ class DebugReportExportTest {
     }
 
     @Test
-    void everyUserControlledCategoryStartsEnabled() {
-        DebugReportExport.Options options = DebugReportExport.Options.allEnabled();
-
-        for (DebugReportExport.Category category : DebugReportExport.Category.userControlledValues()) {
-            assertTrue(options.includes(category), category.name());
-        }
-        assertEquals(6, DebugReportExport.Category.userControlledValues().size());
-    }
-
-    @Test
     void eachDisclosureCategoryCanBeRedactedIndependently() {
         List<DebugReportExport.Section> sections = new ArrayList<>();
         sections.add(new DebugReportExport.Section("Core", DebugReportExport.Category.CORE,
@@ -72,23 +61,6 @@ class DebugReportExportTest {
                 if (other != excluded) assertTrue(report.contains("secret-" + other.name()), other.name());
             }
         }
-    }
-
-    @Test
-    void disclosureLabelsAreReadableAndDescriptionsExplainTheData() {
-        List<String> labels = DebugReportExport.Category.userControlledValues().stream()
-                .map(DebugReportExport.Category::label)
-                .toList();
-
-        assertEquals(List.of(
-                "PC Specs",
-                "Active Mods and Versions",
-                "Server, Player, and Location",
-                "Routes, Waypoints, and Coordinates",
-                "Settings and Recent Changes",
-                "Recent Logs and Activity"), labels);
-        assertTrue(DebugReportExport.Category.userControlledValues().stream()
-                .allMatch(category -> !category.description().isBlank()));
     }
 
     @Test

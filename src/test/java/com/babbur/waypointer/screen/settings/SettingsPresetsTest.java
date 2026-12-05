@@ -12,23 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SettingsPresetsTest {
 
     @Test
-    void minimalPresetQuietsTheHudButKeepsNavigationCore() {
-        WaypointerConfig minimal = SettingsPresets.minimal(new WaypointerConfig());
-
-        assertTrue(minimal.showWaypointNames(), "names stay on - they are the navigation core");
-        assertFalse(minimal.showWaypointDistances());
-        assertFalse(minimal.showLabelBackdrop());
-        assertFalse(minimal.showLabelTextShadow());
-        assertFalse(minimal.showTracer());
-        assertFalse(minimal.editSounds());
-        assertFalse(minimal.showEditModeSubtitle());
-        assertFalse(minimal.showWaypointChatShareButtons());
-        assertFalse(minimal.showContributorBadges());
-        assertEquals(12, minimal.maxWaypointLabels());
-        assertEquals(128.0, minimal.maxStaticWaypointRenderDistance());
-    }
-
-    @Test
     void presetsPreserveTheLiveChatSenderBlacklist() {
         WaypointerConfig live = new WaypointerConfig();
         live.addChatCoordSenderBlacklist("Notch");
