@@ -264,7 +264,7 @@ final class CatalogBrowserModel {
                 && requested.description().equals(selected.description())
                 && requested.authorName().equals(selected.authorName())
                 && requested.publisherId().equals(selected.publisherId())
-                && requested.visibility().equals(selected.visibility())
+                && requested.visibility() == selected.visibility()
                 && requested.version() == selected.version()
                 && requested.codecVersion() == selected.codecVersion()
                 && requested.groupCount() == selected.groupCount()

@@ -15,6 +15,35 @@ import static org.junit.jupiter.api.Assertions.*;
 class ActiveGroupManagerTest {
 
     @Test
+    void aDungeonRoomShowsItsRoutesWithoutTellingZoneListenersAndAMoveDropsIt() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup floor = WaypointGroup.create("Floor", "dungeon_f7");
+        WaypointGroup room = WaypointGroup.create("Room", "spider");
+        manager.add(floor);
+        manager.add(room);
+        List<Zone> zoneEvents = new ArrayList<>();
+        List<Zone> roomEvents = new ArrayList<>();
+        manager.addZoneListener(zoneEvents::add);
+        manager.addDungeonRoomListener(roomEvents::add);
+
+        manager.onZoneChanged(Zone.fromId("dungeon_f7"));
+        manager.setDungeonRoom(new Zone("spider", "Spider"));
+
+        assertEquals(List.of(room), manager.activeGroups());
+        assertEquals("spider", manager.currentZone().id());
+        assertEquals("dungeon_f7", manager.locationZone().id());
+        assertEquals(1, zoneEvents.size(), "entering a room is not a zone change");
+        assertEquals(1, roomEvents.size());
+
+        manager.onZoneChanged(Zone.fromId("dungeon_f7"));
+        assertEquals("spider", manager.currentZone().id(), "the same location keeps the room");
+
+        manager.onZoneChanged(Zone.fromId("hub"));
+        assertNull(manager.dungeonRoom());
+        assertEquals("hub", manager.currentZone().id());
+    }
+
+    @Test
     void addAllPublishesMultiGroupImportAsOneDataChange() {
         ActiveGroupManager manager = new ActiveGroupManager();
         AtomicInteger dataChanges = new AtomicInteger();
@@ -106,6 +135,38 @@ class ActiveGroupManagerTest {
         assertEquals("dwarven_mines", route.zoneId());
         assertEquals(List.of(route), manager.activeGroups());
         assertEquals(List.of(route), manager.groupsForZone("glacite_tunnels"));
+    }
+
+    @Test
+    void deletingTheRouteEditedAloneShowsTheOtherRoutesAgain() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup edited = new WaypointGroup("edited", "Edited", "hub");
+        WaypointGroup other = new WaypointGroup("other", "Other", "hub");
+        manager.add(edited);
+        manager.add(other);
+        manager.onZoneChanged(new Zone("hub", "Hub"));
+
+        manager.isolateRouteForEditing(edited);
+        assertEquals(List.of(edited), manager.activeGroups());
+
+        manager.remove(edited.id());
+        assertEquals(List.of(other), manager.activeGroups());
+    }
+
+    @Test
+    void clearingTemporaryWaypointsLeavesTemporaryRoutesOthersAdded() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(new Zone("hub", "Hub"));
+        WaypointGroup bucket = manager.addTempWaypoint(1, 2, 3);
+        WaypointGroup overlay = new WaypointGroup("api-overlay::test", "Overlay", "hub");
+        overlay.setTemp(true);
+        overlay.add(Waypoint.at(4, 5, 6).withTemp(TempMode.UNTIL_LEAVE, 0L));
+        manager.add(overlay);
+
+        assertEquals(1, manager.clearTemporaryWaypoints());
+
+        assertTrue(bucket.isEmpty());
+        assertEquals(1, overlay.size(), "an overlay lasts until its owner removes it");
     }
 
     @Test
@@ -386,22 +447,22 @@ class ActiveGroupManagerTest {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
 
-        WaypointGroup temp = manager.addTempWaypoint(4, 5, 6, "From Someone",
-                Waypoint.TEMP_TIME, 123_456L, 0xAA112233);
+        WaypointGroup temp = manager.addTempWaypoint(4, 5, 6, "Someone", "Someone",
+                TempMode.TIME, 123_456L, 0xAA112233);
 
         assertEquals(1, temp.size());
         assertEquals(0x112233, temp.get(0).color());
-        assertEquals(Waypoint.TEMP_TIME, temp.get(0).tempMode());
+        assertEquals(TempMode.TIME, temp.get(0).tempMode());
     }
 
     @Test
-    void canFindAndRemoveTempWaypointsByFormattedSender() {
+    void canFindAndRemoveTempWaypointsBySender() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
 
         WaypointGroup temp = manager.addTempWaypoint(6, 1, 1,
-                "\u00A7eFrom \u00A76[MVP\u00A7d++\u00A76] Babbur");
-        manager.addTempWaypoint(7, 2, 3, "\u00A7eFrom SomeoneElse");
+                "\u00A76[MVP\u00A7d++\u00A76] Babbur", "Babbur", TempMode.UNTIL_LEAVE, 0L, 0);
+        manager.addTempWaypoint(7, 2, 3, "\u00A7eSomeoneElse", "SomeoneElse", TempMode.UNTIL_LEAVE, 0L, 0);
 
         ActiveGroupManager.TempWaypointSelection selection =
                 manager.findTempWaypoint(6, 1, 1, "babbur");
@@ -412,16 +473,16 @@ class ActiveGroupManagerTest {
 
         assertEquals(1, manager.removeTempWaypointsFromSender("BABBUR"));
         assertEquals(1, temp.size());
-        assertEquals("\u00A7eFrom SomeoneElse", temp.get(0).name());
+        assertEquals("\u00A7eSomeoneElse", temp.get(0).name());
     }
 
     @Test
     void tempWaypointLookupStaysInTheCurrentZone() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(Zone.fromId("hub"));
-        manager.addTempWaypoint(6, 1, 1, "From Babbur");
+        manager.addTempWaypoint(6, 1, 1, "Babbur", "Babbur", TempMode.UNTIL_LEAVE, 0L, 0);
         manager.onZoneChanged(Zone.fromId("the_park"));
-        WaypointGroup park = manager.addTempWaypoint(6, 1, 1, "From Babbur");
+        WaypointGroup park = manager.addTempWaypoint(6, 1, 1, "Babbur", "Babbur", TempMode.UNTIL_LEAVE, 0L, 0);
 
         ActiveGroupManager.TempWaypointSelection selection =
                 manager.findTempWaypoint(6, 1, 1, "Babbur");
@@ -682,5 +743,101 @@ class ActiveGroupManagerTest {
         WaypointGroup group = new WaypointGroup(id, id, roomId);
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         return group;
+    }
+
+    @Test
+    void tempWaypointsMatchTheirRecordedSenderWhateverTheLabelSays() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        manager.addTempWaypoint(1, 2, 3, "Ruby vein", "Steve", TempMode.UNTIL_LEAVE, 0L, 0xFF0000);
+        manager.addTempWaypoint(1, 2, 3, "Ruby vein", "Alex", TempMode.UNTIL_LEAVE, 0L, 0x00FF00);
+
+        ActiveGroupManager.TempWaypointSelection alex = manager.findTempWaypoint(1, 2, 3, "alex");
+        assertEquals(0x00FF00, alex.group().get(alex.index()).color());
+        assertEquals(1, manager.removeTempWaypointsFromSender("STEVE"));
+        assertEquals(1, manager.getOrCreateTempGroup().size());
+    }
+
+    @Test
+    void aTempWaypointLabelNeverStandsInForItsSender() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        manager.addTempWaypoint(1, 2, 3, "Steve");
+        manager.addTempWaypoint(4, 5, 6, "Steve's corpse", "Alex", TempMode.UNTIL_LEAVE, 0L, 0);
+
+        assertEquals(0, manager.removeTempWaypointsFromSender("Steve"));
+        assertEquals(1, manager.removeTempWaypointsFromSender("Alex"));
+    }
+
+    @Test
+    void lookingUpARemovedRecordingTargetChangesNothingUntilTheNextEvent() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        WaypointGroup route = WaypointGroup.create("Route", "hub");
+        manager.add(route);
+        manager.setRecordingTarget(route);
+        route.setTemp(true);
+
+        assertNull(manager.recordingTarget());
+        route.setTemp(false);
+        assertSame(route, manager.recordingTarget(), "a getter does not forget the target");
+
+        route.setTemp(true);
+        manager.fireTransientDataChanged();
+        route.setTemp(false);
+        assertNull(manager.recordingTarget(), "a data event drops a target that stopped qualifying");
+    }
+
+    @Test
+    void aZoneChangeToAnotherZoneDropsTheTempFocus() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        WaypointGroup temp = manager.addTempWaypoint(1, 2, 3);
+        manager.focusTempWaypoint(temp, 0);
+        assertTrue(manager.tempWaypointFocusActive());
+
+        manager.onZoneChanged(null);
+        manager.onZoneChanged(Zone.fromId("hub"));
+        assertTrue(manager.tempWaypointFocusActive(), "leaving the server briefly keeps the focus");
+
+        manager.onZoneChanged(Zone.fromId("dwarven_mines"));
+        manager.onZoneChanged(Zone.fromId("hub"));
+        assertFalse(manager.tempWaypointFocusActive());
+    }
+
+    @Test
+    void aRouteMovedToAnotherZoneIsRenumberedThere() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup hub = WaypointGroup.create("Hub", "hub");
+        WaypointGroup mines = WaypointGroup.create("Mines", "dwarven_mines");
+        manager.add(hub);
+        manager.add(mines);
+        assertEquals(1, mines.routeNumber());
+
+        hub.setZoneId("dwarven_mines");
+        manager.fireDataChangedFor(hub);
+
+        assertTrue(hub.routeNumberMatchesZone());
+        assertNotEquals(mines.routeNumber(), hub.routeNumber());
+    }
+
+    @Test
+    void createdRoutesTakeTheirNamesFromTheNamer() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("hub"));
+        manager.setRouteNamer(new ActiveGroupManager.RouteNamer() {
+            @Override
+            public String newRoute(Zone zone) {
+                return "Strecke " + zone.id();
+            }
+
+            @Override
+            public String temporary() {
+                return "Vorlaeufig";
+            }
+        });
+
+        assertEquals("Strecke hub", manager.getOrCreateActiveGroup().name());
+        assertEquals("Vorlaeufig", manager.getOrCreateTempGroup().name());
     }
 }

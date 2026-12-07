@@ -19,10 +19,8 @@ public final class CrystalHollowsLobbyState {
         IGNORED
     }
 
-    private static final double MULTI_INSTANCE_DISTANCE_SQUARED = 60.0 * 60.0;
     private static final double EQUAL_REFINEMENT_DISTANCE_SQUARED = 2.0 * 2.0;
     private static final int MAX_WISHING_TARGETS = 8;
-    private static final double COMPASS_CONFIRM_DISTANCE_SQUARED = 80.0 * 80.0;
 
     private final String serverId;
     private final long firstSeenMillis;
@@ -257,7 +255,7 @@ public final class CrystalHollowsLobbyState {
         }
         boolean incomingRemote = incoming.confidence() == SightingConfidence.SHARED_REMOTE;
         boolean existingRemote = existing.confidence() == SightingConfidence.SHARED_REMOTE;
-        int confidence = Integer.compare(evidenceStrength(incoming), evidenceStrength(existing));
+        int confidence = incoming.evidence().compareTo(existing.evidence());
         if (localSidebar(incoming) && existingRemote && existing.remoteEvidence() == null
                 && !sameArea(existing, incoming)) {
             sightings.set(index, incoming);
@@ -299,7 +297,7 @@ public final class CrystalHollowsLobbyState {
         if (incoming.confidence() == SightingConfidence.COMPASS
                 && existing.confidence() == SightingConfidence.ENTITY
                 && existing.position().distanceSquared(incoming.position())
-                        <= COMPASS_CONFIRM_DISTANCE_SQUARED
+                        <= CrystalHollowsDetectionPolicy.TARGET_CONFIRM_DISTANCE_SQUARED
                 && !"confirmed by compass".equals(existing.note())) {
             sightings.set(index, existing.withNote("confirmed by compass"));
             return MergeResult.REFINED;
@@ -314,19 +312,14 @@ public final class CrystalHollowsLobbyState {
             StructureSighting fallback = localFallbacks.get(existing);
             if (!incoming.structure().multiInstance()
                     || existing.position().distanceSquared(incoming.position())
-                            <= MULTI_INSTANCE_DISTANCE_SQUARED
+                            <= CrystalHollowsDetectionPolicy.INSTANCE_DISTANCE_SQUARED
                     || incoming.confidence() != SightingConfidence.SHARED_REMOTE && fallback != null
                             && fallback.position().distanceSquared(incoming.position())
-                                    <= MULTI_INSTANCE_DISTANCE_SQUARED) {
+                                    <= CrystalHollowsDetectionPolicy.INSTANCE_DISTANCE_SQUARED) {
                 return index;
             }
         }
         return -1;
-    }
-
-    private static int evidenceStrength(StructureSighting sighting) {
-        return (sighting.remoteEvidence() == null ? sighting.confidence()
-                : sighting.remoteEvidence()).ordinal();
     }
 
     private static boolean sameArea(StructureSighting a, StructureSighting b) {
@@ -342,7 +335,7 @@ public final class CrystalHollowsLobbyState {
         return sightings.removeIf(existing -> existing.structure() == CrystalHollowsStructure.WISHING_TARGET
                 && existing.candidates().contains(incoming.structure())
                 && existing.position().distanceSquared(incoming.position())
-                        <= COMPASS_CONFIRM_DISTANCE_SQUARED);
+                        <= CrystalHollowsDetectionPolicy.TARGET_CONFIRM_DISTANCE_SQUARED);
     }
 
     private static boolean samePosition(StructureSighting first, StructureSighting second) {

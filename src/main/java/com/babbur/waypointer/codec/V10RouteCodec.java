@@ -25,7 +25,6 @@ final class V10RouteCodec {
 
     static String encode(List<WaypointGroup> groups, WaypointCodec.Options options)
             throws IOException {
-
         boolean exactAllOff = options.hasAllExportFieldsOff();
         if (canEncodeBareSelection(groups, options)) {
             if (groups.size() == 1
@@ -63,7 +62,8 @@ final class V10RouteCodec {
                     V10GeneralRouteCodec.decode(frame);
             case V10CompactRouteCodec.CONTENT_KIND ->
                     new WaypointCodec.Decoded(List.of(V10CompactRouteCodec.decode(frame)), "");
-            case 2 -> new WaypointCodec.Decoded(List.of(V10BareRouteCodec.decode(frame)), "");
+            case V10BareRouteCodec.CONTENT_KIND ->
+                    new WaypointCodec.Decoded(List.of(V10BareRouteCodec.decode(frame)), "");
             case V10SparseRouteCodec.CONTENT_KIND ->
                     new WaypointCodec.Decoded(List.of(V10SparseRouteCodec.decode(frame)), "");
             case V10BareRoutePackCodec.CONTENT_KIND -> decodeKind6(frame);
@@ -75,7 +75,6 @@ final class V10RouteCodec {
     private static WaypointCodec.Decoded decodeKind6(V10Transport.CheckedFrame frame)
             throws IOException {
         if (V10CatalogReferenceCodec.isReferenceSemantic(frame.semantic())) {
-
             String routeId = V10CatalogReferenceCodec.decode(frame);
             throw new IOException("catalog reference to route " + routeId
                     + "; install it through the route catalog");

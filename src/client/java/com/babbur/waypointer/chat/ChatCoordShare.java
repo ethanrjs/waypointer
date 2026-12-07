@@ -1,5 +1,7 @@
 package com.babbur.waypointer.chat;
 
+
+import com.babbur.waypointer.text.CoordScanner;
 import net.minecraft.util.StringUtil;
 
 /** The chat line {@code /wp coords} sends, in the format CoordScanner and other mods detect. */

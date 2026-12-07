@@ -11,7 +11,6 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Zone;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -28,10 +27,9 @@ class CrystalHollowsTrackerBatchTest {
             config.setCrystalHollowsShowRoughMarkers(true);
             var tracker = new CrystalHollowsTracker(manager, config, null);
             var lobby = new CrystalHollowsLobbyState("mini196BN", 1, 6);
-            set(tracker, "active", true);
-            set(tracker, "lobby", lobby);
+            tracker.beginSession(null, lobby);
             var structure = CrystalHollowsSidebar.structureForArea("Fairy Grotto");
-            set(tracker, "areaSession", new CrystalHollowsAreaSession(structure, 246.220, 104, 625.300));
+            tracker.enterArea(structure, 246.220, 104, 625.300);
             var remote = new StructureSighting(structure, 253, 107, 618,
                     SightingConfidence.SHARED_REMOTE, SkyblockerStructureProtocol.SOURCE, 1);
             if (hasRemote) lobby.merge(remote);
@@ -64,13 +62,12 @@ class CrystalHollowsTrackerBatchTest {
         config.setCrystalHollowsShowRoughMarkers(true);
         var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), config, null);
         var lobby = new CrystalHollowsLobbyState("mini196BN", 1, 6);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         var grotto = CrystalHollowsStructure.FAIRY_GROTTO;
         tracker.enterArea(grotto, 300.5, 100, 300.5);
         tracker.sampleRoughArea(300.5, 100, 300.5);
         tracker.sampleRoughArea(320.5, 100, 300.5);
-        set(tracker, "areaSession", null);
+        tracker.leaveArea();
 
         tracker.enterArea(grotto, 390.5, 100, 300.5);
         tracker.sampleRoughArea(390.5, 100, 300.5);
@@ -79,7 +76,7 @@ class CrystalHollowsTrackerBatchTest {
                         new CrystalHollowsPosition(390, 100, 300)),
                 lobby.sightings().stream().map(StructureSighting::position).toList());
 
-        set(tracker, "areaSession", null);
+        tracker.leaveArea();
         tracker.enterArea(grotto, 394.5, 100, 300.5);
         tracker.sampleRoughArea(394.5, 100, 300.5);
         assertEquals(2, lobby.sightings().size(), "walking back into the same grotto continues it");
@@ -89,19 +86,17 @@ class CrystalHollowsTrackerBatchTest {
     void aShareAtTheEdgeOfAnAreaWeStoodInIsNotCalledIncorrect() throws Exception {
         var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), structureWaypointsOn(), null);
         var lobby = new CrystalHollowsLobbyState("m14ap", 1, 17);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         var remote = new StructureSighting(CrystalHollowsStructure.JUNGLE_TEMPLE, 300, 100, 300,
                 SightingConfidence.SHARED_REMOTE, SkyblockerStructureProtocol.SOURCE, 1);
         lobby.merge(remote);
-        @SuppressWarnings("unchecked")
-        var sessions = (Map<CrystalHollowsStructure, CrystalHollowsAreaSession>) get(tracker, "areaSessions");
-        sessions.put(remote.structure(), new CrystalHollowsAreaSession(remote.structure(), 312, 100, 305));
+        tracker.enterArea(remote.structure(), 312, 100, 305);
+        tracker.leaveArea();
         for (int i = 0; i < 60; i++) {
             assertTrue(tracker.checkIncorrectStructures("Jungle", 300.5, 100, 300.5, true).isEmpty());
         }
         assertEquals(List.of(remote), lobby.sightings());
-        sessions.clear();
+        tracker.resetLobbyTransients();
         for (int i = 0; i < 29; i++) {
             assertTrue(tracker.checkIncorrectStructures("Jungle", 300.5, 100, 300.5, true).isEmpty());
         }
@@ -114,8 +109,7 @@ class CrystalHollowsTrackerBatchTest {
         var manager = new ActiveGroupManager();
         var tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), null);
         var lobby = new CrystalHollowsLobbyState("m14ap", 1, 17);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         var local = new StructureSighting(CrystalHollowsStructure.LOST_PRECURSOR_CITY, 610, 100, 610,
                 SightingConfidence.SHARED_CHAT, "chat:player", 1);
         var remote = new StructureSighting(local.structure(), 600, 100, 600,
@@ -150,8 +144,7 @@ class CrystalHollowsTrackerBatchTest {
     void rejectsFairyGrottoAtReportedFourMeterPosition() throws Exception {
         var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), structureWaypointsOn(), null);
         var lobby = new CrystalHollowsLobbyState("mini192AF", 1, 8);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         var remote = new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO, 734, 100, 422,
                 SightingConfidence.SHARED_REMOTE, SkyblockerStructureProtocol.SOURCE, 1);
         lobby.merge(remote);
@@ -171,8 +164,7 @@ class CrystalHollowsTrackerBatchTest {
             config.setCrystalHollowsDetectionEnabled("odawa", false);
             var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), config, null);
             var lobby = new CrystalHollowsLobbyState("test", 0, 0);
-            set(tracker, "active", true);
-            set(tracker, "lobby", lobby);
+            tracker.beginSession(null, lobby);
             var sighting = new StructureSighting(CrystalHollowsStructure.ODAWA, 300, 100, 300,
                     confidence, "test", 1);
             boolean explicit = confidence == SightingConfidence.COMPASS || confidence == SightingConfidence.MANUAL;
@@ -198,25 +190,24 @@ class CrystalHollowsTrackerBatchTest {
         var tracker = new CrystalHollowsTracker(manager, config, null);
         var lobby = new CrystalHollowsLobbyState("test", 0, 0);
         lobby.merge(sighting(CrystalHollowsStructure.ODAWA));
-        set(tracker, "lobby", lobby);
-        var refresh = CrystalHollowsTracker.class.getDeclaredMethod("refreshProjectionSettings");
-        refresh.setAccessible(true);
-        refresh.invoke(tracker);
+        tracker.beginSession(null, lobby);
+        tracker.refreshProjectionSettings();
         String generatedId = CrystalHollowsStructureFolder.GROUP_PREFIX + "odawa";
         assertNotNull(manager.get(generatedId));
-        set(tracker, "lastRoughPosition", new CrystalHollowsPosition(300, 100, 300));
-        @SuppressWarnings("unchecked")
-        var processed = (Set<Integer>) get(tracker, "processedEntityIds");
+        tracker.enterArea(CrystalHollowsStructure.ODAWA, 300.5, 100, 300.5);
+        tracker.sampleRoughArea(300.5, 100, 300.5);
+        assertNotNull(tracker.lastRoughPosition());
+        var processed = tracker.processedEntityIds();
         processed.add(42);
         config.setCrystalHollowsDetectionEnabled("odawa", false);
-        refresh.invoke(tracker);
+        tracker.refreshProjectionSettings();
         assertNull(manager.get(generatedId));
         assertEquals(1, lobby.sightings().size());
         assertTrue(processed.isEmpty());
-        assertNull(get(tracker, "lastRoughPosition"));
+        assertNull(tracker.lastRoughPosition());
         processed.add(43);
         config.setCrystalHollowsDetectionEnabled("odawa", true);
-        refresh.invoke(tracker);
+        tracker.refreshProjectionSettings();
         assertNotNull(manager.get(generatedId));
         assertTrue(processed.isEmpty());
     }
@@ -227,8 +218,7 @@ class CrystalHollowsTrackerBatchTest {
         String warning = "You can hear mighty rumbles and explosions in the distance...";
         tracker.observeCaveInWarning(warning, 100_000);
         assertEquals(-1, tracker.closingInSeconds(null, 100_000));
-        set(tracker, "active", true);
-        set(tracker, "lobby", new CrystalHollowsLobbyState("m14ap", 100_000, 17));
+        tracker.beginSession(null, new CrystalHollowsLobbyState("m14ap", 100_000, 17));
         tracker.observeCaveInWarning("[MVP+] Player: " + warning, 100_000);
         assertEquals(-1, tracker.closingInSeconds(null, 100_000));
         tracker.observeCaveInWarning("§c" + warning, 100_000);
@@ -239,9 +229,7 @@ class CrystalHollowsTrackerBatchTest {
         assertEquals(30, tracker.closingInSeconds(null, 130_000));
         assertEquals(5, tracker.closingInSeconds("Server closing: 00:05 m14ap", 130_000));
         assertEquals(0, tracker.closingInSeconds(null, 161_000));
-        var reset = CrystalHollowsTracker.class.getDeclaredMethod("resetLobbyTransients");
-        reset.setAccessible(true);
-        reset.invoke(tracker);
+        tracker.resetLobbyTransients();
         assertEquals(-1, tracker.closingInSeconds(null, 161_000));
     }
 
@@ -252,8 +240,7 @@ class CrystalHollowsTrackerBatchTest {
         var tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), store);
         long now = System.currentTimeMillis();
         var lobby = new CrystalHollowsLobbyState("m14ap", now, 17);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         var local = new StructureSighting(CrystalHollowsStructure.MINES_OF_DIVAN, 600, 100, 300,
                 SightingConfidence.COMPASS, "compass", now);
         var relay = new StructureSighting(local.structure(), 610, 100, 300,
@@ -345,8 +332,7 @@ class CrystalHollowsTrackerBatchTest {
         manager.onZoneChanged(new Zone("crystal_hollows", "Crystal Hollows"));
         CrystalHollowsTracker tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), null);
         CrystalHollowsLobbyState lobby = new CrystalHollowsLobbyState("test", 0, 0);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         StructureSighting remote = new StructureSighting(CrystalHollowsStructure.MINES_OF_DIVAN,
                 606, 88, 265, SightingConfidence.SHARED_REMOTE, "relay", 1L,
                 List.of(), "", SightingConfidence.ENTITY);
@@ -366,8 +352,7 @@ class CrystalHollowsTrackerBatchTest {
             manager.onZoneChanged(new Zone("crystal_hollows", "Crystal Hollows"));
             CrystalHollowsStore store = new CrystalHollowsStore(directory.resolve("shared-" + sharedFirst + ".json"));
             CrystalHollowsTracker tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), store);
-            set(tracker, "active", true);
-            set(tracker, "lobby", new CrystalHollowsLobbyState("test", System.currentTimeMillis(), 0));
+            tracker.beginSession(null, new CrystalHollowsLobbyState("test", System.currentTimeMillis(), 0));
             StructureSighting compass = new StructureSighting(CrystalHollowsStructure.MINES_OF_DIVAN,
                     606, 100, 265, SightingConfidence.COMPASS, "compass", 1L);
             StructureSighting shared = new StructureSighting(compass.structure(), 610, 88, 269,
@@ -409,8 +394,7 @@ class CrystalHollowsTrackerBatchTest {
         CrystalHollowsStore store = new CrystalHollowsStore(directory.resolve("arrival.json"));
         CrystalHollowsTracker tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), store);
         CrystalHollowsLobbyState lobby = new CrystalHollowsLobbyState("test", System.currentTimeMillis(), 0);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.beginSession(null, lobby);
         StructureSighting target = new StructureSighting(CrystalHollowsStructure.MINES_OF_DIVAN,
                 606, 88, 265, SightingConfidence.COMPASS, "compass", 1L);
         tracker.focusCompassTarget(target);
@@ -430,7 +414,7 @@ class CrystalHollowsTrackerBatchTest {
             tracker.rebuildProjection();
             assertEquals(1, manager.get(groupId).size());
             assertTrue(CompassMarkerState.arrived(manager.get(groupId).get(0)));
-            set(tracker, "lobby", new CrystalHollowsLobbyState("other", 0, 0));
+            tracker.beginSession(null, new CrystalHollowsLobbyState("other", 0, 0));
             tracker.merge(new StructureSighting(target.structure(), 606, 88, 265,
                     SightingConfidence.SHARED_REMOTE, "relay", 4L), false);
             assertFalse(CompassMarkerState.arrived(manager.get(groupId).get(0)));
@@ -445,9 +429,7 @@ class CrystalHollowsTrackerBatchTest {
         CrystalHollowsStore store = new CrystalHollowsStore(directory.resolve("structures.json"));
         CrystalHollowsTracker tracker = new CrystalHollowsTracker(manager, structureWaypointsOn(), store);
         CrystalHollowsLobbyState lobby = new CrystalHollowsLobbyState("test", System.currentTimeMillis(), 0);
-        set(tracker, "active", true);
-        set(tracker, "serverId", "test");
-        set(tracker, "lobby", lobby);
+        tracker.beginSession("test", lobby);
         tracker.rebuildProjection();
         AtomicInteger projections = new AtomicInteger();
         manager.addDataListener(projections::incrementAndGet);
@@ -456,11 +438,11 @@ class CrystalHollowsTrackerBatchTest {
                 tracker.merge(sighting(CrystalHollowsStructure.MINES_OF_DIVAN), false);
                 tracker.merge(sighting(CrystalHollowsStructure.ODAWA), false);
                 assertEquals(0, projections.get());
-                assertNull(get(store, "pendingSnapshot"));
+                assertFalse(store.hasPendingSave());
             });
             assertEquals(2, lobby.sightings().size());
             assertEquals(1, projections.get());
-            assertNotNull(get(store, "pendingSnapshot"));
+            assertTrue(store.hasPendingSave());
             tracker.merge(sighting(CrystalHollowsStructure.KING_YOLKAR), false);
             assertEquals(3, lobby.sightings().size());
             assertEquals(2, projections.get());
@@ -474,21 +456,7 @@ class CrystalHollowsTrackerBatchTest {
                 "test", System.currentTimeMillis());
     }
 
-    private static void set(Object target, String name, Object value) throws Exception {
-        var field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
-    }
 
-    private static Object get(Object target, String name) {
-        try {
-            var field = target.getClass().getDeclaredField(name);
-            field.setAccessible(true);
-            return field.get(target);
-        } catch (ReflectiveOperationException failure) {
-            throw new AssertionError(failure);
-        }
-    }
 
     private static WaypointerConfig structureWaypointsOn() {
         WaypointerConfig config = new WaypointerConfig();

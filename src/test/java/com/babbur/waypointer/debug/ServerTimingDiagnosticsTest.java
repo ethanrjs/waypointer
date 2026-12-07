@@ -50,7 +50,7 @@ class ServerTimingDiagnosticsTest {
             ServerTimingDiagnostics.disconnected(current);
             ServerTimingDiagnostics.received(current, packet, 10_000_000_000L);
             assertEquals(0, estimator.snapshot(10_000_000_000L).shortWindow().samples());
-            assertEquals("disconnected", estimator.snapshot(10_000_000_000L).resetReason());
+            assertEquals(ServerTickEstimator.ResetReason.DISCONNECTED, estimator.snapshot(10_000_000_000L).resetReason());
         } finally {
             ServerTimingDiagnostics.disconnected(current);
         }

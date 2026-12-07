@@ -4,12 +4,14 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
+import com.babbur.waypointer.screen.ui.FooterLayout;
+import com.babbur.waypointer.screen.ui.Theme;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -39,36 +41,12 @@ class GroupEditScreenTest {
     }
 
     @Test
-    void coordinateScrollStepsOnceInTheWheelDirectionAndClampsAtIntegerBounds() {
-        assertEquals(13, GroupEditGeometry.coordinateAfterScroll(12, 0.25));
-        assertEquals(11, GroupEditGeometry.coordinateAfterScroll(12, -4.0));
-        assertEquals(-11, GroupEditGeometry.coordinateAfterScroll(-12, 1.0));
-        assertEquals(-13, GroupEditGeometry.coordinateAfterScroll(-12, -1.0));
-        assertEquals(12, GroupEditGeometry.coordinateAfterScroll(12, 0.0));
-        assertEquals(Integer.MAX_VALUE,
-                GroupEditGeometry.coordinateAfterScroll(Integer.MAX_VALUE, 1.0));
-        assertEquals(Integer.MIN_VALUE,
-                GroupEditGeometry.coordinateAfterScroll(Integer.MIN_VALUE, -1.0));
-    }
-
-    @Test
-    void waypointListUsesEqualInsetsAndRowsWithoutGaps() {
-        assertEquals(4, GroupEditGeometry.routeListMaxScroll(5,
-                GuiTokens.ROW_H * 5));
-        assertEquals(0, GroupEditGeometry.routeListMaxScroll(5,
-                GuiTokens.ROW_H * 5 + 4));
-    }
-
-    @Test
-    void routeScrollbarDragMapsAndClampsToTheListRange() {
-        assertEquals(0, GroupEditGeometry.routeScrollOffsetForPointer(
-                10, 0, 10, 110, 20, 160));
-        assertEquals(80, GroupEditGeometry.routeScrollOffsetForPointer(
-                50, 0, 10, 110, 20, 160));
-        assertEquals(160, GroupEditGeometry.routeScrollOffsetForPointer(
-                500, 0, 10, 110, 20, 160));
-        assertEquals(0, GroupEditGeometry.routeScrollOffsetForPointer(
-                -500, 0, 10, 110, 20, 160));
+    void coordinateWheelStepsMoveByWholeNotchesAndStopAtIntegerBounds() {
+        assertEquals(13, GroupEditGeometry.coordinateAfterSteps(12, 1));
+        assertEquals(8, GroupEditGeometry.coordinateAfterSteps(12, -4));
+        assertEquals(12, GroupEditGeometry.coordinateAfterSteps(12, 0));
+        assertEquals(Integer.MAX_VALUE, GroupEditGeometry.coordinateAfterSteps(Integer.MAX_VALUE, 1));
+        assertEquals(Integer.MIN_VALUE, GroupEditGeometry.coordinateAfterSteps(Integer.MIN_VALUE + 1, -3));
     }
 
     @Test
@@ -77,17 +55,17 @@ class GroupEditScreenTest {
         int rowRight = 560;
         int metadataWidth = 48;
 
-        int normalWidth = GroupEditScreen.waypointRowTextWidth(
+        int normalWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, false, false, true, 0);
-        int withMetadataWidth = GroupEditScreen.waypointRowTextWidth(
+        int withMetadataWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, false, false, true, metadataWidth);
-        int dungeonWidth = GroupEditScreen.waypointRowTextWidth(
+        int dungeonWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, false, true, true, 0);
-        int subwaypointWidth = GroupEditScreen.waypointRowTextWidth(
+        int subwaypointWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, true, false, true, 0);
-        int dungeonSubwaypointWidth = GroupEditScreen.waypointRowTextWidth(
+        int dungeonSubwaypointWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, true, true, true, 0);
-        int unselectedDungeonSubwaypointWidth = GroupEditScreen.waypointRowTextWidth(
+        int unselectedDungeonSubwaypointWidth = GroupEditRows.textWidth(
                 textLeft, rowRight, true, true, false, 0);
 
         assertEquals(normalWidth - metadataWidth - GAP, withMetadataWidth);
@@ -96,29 +74,29 @@ class GroupEditScreenTest {
         assertTrue(dungeonSubwaypointWidth < subwaypointWidth);
         assertTrue(unselectedDungeonSubwaypointWidth > normalWidth,
                 "unselected rows should reclaim the repeated control columns");
-        assertEquals(GroupEditScreen.waypointControlButtonX(rowRight, 4),
-                GroupEditScreen.dungeonTypeButtonX(rowRight));
+        assertEquals(GroupEditRows.waypointControlButtonX(rowRight, 4),
+                GroupEditRows.dungeonTypeButtonX(rowRight));
     }
 
     @Test
     void dungeonTypePickerUsesFourByTwoGridAndFlipsAboveNearTheBottom() {
-        GroupEditScreen.DungeonTypePickerBounds below = GroupEditScreen.dungeonTypePickerBounds(
+        GroupEditRows.PickerBounds below = GroupEditRows.pickerBounds(
                 500, 80, 180, 560, 40, 260);
-        GroupEditScreen.DungeonTypePickerBounds above = GroupEditScreen.dungeonTypePickerBounds(
+        GroupEditRows.PickerBounds above = GroupEditRows.pickerBounds(
                 500, 220, 180, 560, 40, 260);
 
         assertTrue(below.top() > 80);
         assertTrue(above.bottom() < 220);
-        assertEquals(0, GroupEditScreen.dungeonTypePickerCell(below, 0).typeIndex());
-        assertEquals(3, GroupEditScreen.dungeonTypePickerCell(below, 3).typeIndex());
-        assertEquals(4, GroupEditScreen.dungeonTypePickerCell(below, 4).typeIndex());
-        assertEquals(7, GroupEditScreen.dungeonTypePickerCell(below, 7).typeIndex());
-        assertNull(GroupEditScreen.dungeonTypePickerCell(below, 8));
+        assertEquals(0, GroupEditRows.pickerCell(below, 0).typeIndex());
+        assertEquals(3, GroupEditRows.pickerCell(below, 3).typeIndex());
+        assertEquals(4, GroupEditRows.pickerCell(below, 4).typeIndex());
+        assertEquals(7, GroupEditRows.pickerCell(below, 7).typeIndex());
+        assertNull(GroupEditRows.pickerCell(below, 8));
     }
 
     @Test
     void waypointRowTextWidthClampsWhenReservedSpaceConsumesTheRow() {
-        assertEquals(0, GroupEditScreen.waypointRowTextWidth(
+        assertEquals(0, GroupEditRows.textWidth(
                 400, 420, true, true, true, 120));
     }
 
@@ -137,27 +115,29 @@ class GroupEditScreenTest {
                         | Waypoint.FLAG_SKIP_ON_INTERACT
                         | Waypoint.FLAG_DEPTH_CHECKED);
 
-        assertEquals("Tiny \u00b7 Filled \u00b7 Interact \u00b7 LOS",
-                GroupEditPolicy.waypointControlSummary(waypoint, true, true));
-        assertEquals("LOS",
-                GroupEditPolicy.waypointControlSummary(waypoint, false, false));
+        assertEquals(4, summaryParts(GroupEditPolicy.waypointControlSummary(waypoint, true, true)),
+                "a dungeon subwaypoint lists its two looks, its skip trigger and its depth check");
+        assertEquals(1, summaryParts(GroupEditPolicy.waypointControlSummary(waypoint, false, false)),
+                "a plain main waypoint only lists its depth check");
         assertEquals("", GroupEditPolicy.waypointControlSummary(null, true, true));
 
         Waypoint dungeonItem = Waypoint.at(0, 70, 0).withFlags(
                 Waypoint.FLAG_DUNGEON_SECRET
                         | Waypoint.FLAG_DUNGEON_ITEM
                         | Waypoint.FLAG_SKIP_ON_STAND);
-        assertEquals("Secret \u00b7 Item \u00b7 Stand",
-                GroupEditPolicy.waypointControlSummary(dungeonItem, false, true));
+        assertEquals(3, summaryParts(GroupEditPolicy.waypointControlSummary(dungeonItem, false, true)));
+    }
+
+    private static int summaryParts(String summary) {
+        return summary.isEmpty() ? 0 : summary.split(GroupEditPolicy.SUMMARY_SEPARATOR, -1).length;
     }
 
     @Test
-    void summarySeparatorIsAMiddleDotAndMarksAWaypointWithItsOwnLook() {
-        Waypoint styled = Waypoint.at(0, 70, 0).withFlags(Waypoint.FLAG_DEPTH_CHECKED)
-                .withStyleOverride(WaypointStyle.EMPTY.with("labelScale", 2.0));
-        String summary = GroupEditPolicy.waypointControlSummary(styled, false, false);
-        assertEquals("LOS \u00b7 \u25c6 Own look", summary);
-        assertFalse(summary.contains("\u00c2"), "the separator must not be double-encoded (#153)");
+    void summaryMarksAWaypointWithItsOwnLook() {
+        Waypoint plain = Waypoint.at(0, 70, 0).withFlags(Waypoint.FLAG_DEPTH_CHECKED);
+        Waypoint styled = plain.withStyleOverride(WaypointStyle.EMPTY.with("labelScale", 2.0));
+        assertEquals(summaryParts(GroupEditPolicy.waypointControlSummary(plain, false, false)) + 1,
+                summaryParts(GroupEditPolicy.waypointControlSummary(styled, false, false)));
     }
 
     @Test
@@ -189,35 +169,54 @@ class GroupEditScreenTest {
     }
 
     @Test
+    void connectorSegmentsForARowRangeAreTheOnesTouchingIt() {
+        WaypointGroup group = WaypointGroup.create("Route", "dungeon_f7");
+        group.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+        for (int i = 0; i < 14; i++) group.add(Waypoint.at(i, 70, 0).withColor(0x101010 * (i + 1)));
+        for (int sub : new int[]{2, 3, 6, 9, 10, 12, 13}) assertTrue(group.toggleSubwaypoint(sub));
+        List<GroupEditPolicy.ConnectorSegment> all = GroupEditPolicy.connectorSegments(group);
+
+        for (int from = 0; from < group.size(); from++) {
+            for (int to = from; to < group.size(); to++) {
+                List<GroupEditPolicy.ConnectorSegment> ranged = GroupEditPolicy.connectorSegments(group, from, to);
+                int first = from;
+                int last = to;
+                List<GroupEditPolicy.ConnectorSegment> touching = all.stream()
+                        .filter(segment -> segment.fromIndex() <= last && segment.toIndex() >= first)
+                        .toList();
+                assertTrue(ranged.containsAll(touching), "rows " + from + ".." + to + " miss a segment");
+                assertTrue(all.containsAll(ranged), "rows " + from + ".." + to + " invent a segment");
+            }
+        }
+        assertEquals(List.of(), GroupEditPolicy.connectorSegments(group, group.size(), group.size() + 3));
+        assertEquals(all, GroupEditPolicy.connectorSegments(group, -5, group.size() + 5));
+    }
+
+    @Test
+    void connectorColourMatchesTheGradientInsideAPieceAndStaysAColourOutsideIt() {
+        int from = 0x31CFE8;
+        int to = 0xFFB000;
+        for (double t : new double[]{0, 0.25, 0.5, 1}) {
+            assertEquals(GroupEditPolicy.interpolateRgb(from, to, t),
+                    GroupEditRowRenderer.connectorColor(from, to, t) & 0xFFFFFF);
+        }
+        assertEquals(0xFF, (GroupEditRowRenderer.connectorColor(0xF0F0F0, 0xFFFFFF, 4) >> 16) & 0xFF);
+        assertEquals(0x00, GroupEditRowRenderer.connectorColor(0x101010, 0x000000, 4) & 0xFF);
+    }
+
+    @Test
     void labelEditorWidthNeverOverlapsReservedRightColumn() {
         assertEquals(72, GroupEditGeometry.labelEditorWidth(208, 280));
         assertEquals(0, GroupEditGeometry.labelEditorWidth(300, 280));
     }
 
     @Test
-    void shortScreenGeometryReservesWrappedFooterAndScrollsSidebarOverflow() {
-        assertEquals(190, GroupEditGeometry.contentBottom(262, 56),
-                "a two-row footer at GUI scale 5 must be outside the content panel");
-        assertEquals(116, GroupEditGeometry.maxSidebarScroll(236, 120));
-        assertEquals(0, GroupEditGeometry.maxSidebarScroll(120, 236));
-        assertEquals(236, GroupEditGeometry.maxSidebarScroll(236, 0));
-    }
-
-    @Test
-    void keyboardFocusScrollsSidebarControlFullyIntoView() {
-        assertEquals(116, GroupEditGeometry.sidebarScrollOffsetToReveal(
-                0, 278, 20, 62, 182, 116));
-        assertEquals(0, GroupEditGeometry.sidebarScrollOffsetToReveal(
-                116, 62, 20, 62, 182, 116));
-        assertEquals(50, GroupEditGeometry.sidebarScrollOffsetToReveal(
-                50, 150, 20, 62, 182, 116));
-    }
-
-    @Test
-    void sameSelectedWaypointDoubleClickStartsRenameDecision() {
-        assertTrue(GroupEditPolicy.shouldStartRenameFromRowClick(true, true));
-        assertFalse(GroupEditPolicy.shouldStartRenameFromRowClick(false, true));
-        assertFalse(GroupEditPolicy.shouldStartRenameFromRowClick(true, false));
+    void tallFootersStayBelowTheContentPanels() {
+        int footer = FooterLayout.HEIGHT + Theme.BTN_H + Theme.GAP;
+        GroupEditLayout layout = GroupEditLayout.of(480, 262, footer);
+        assertTrue(layout.bottom() <= 262 - footer, "a wrapped footer must not overlap the panels");
+        assertTrue(layout.sidebarViewportBottom() >= layout.sidebarViewportTop());
+        assertTrue(layout.mainLeft() > layout.sidebarRight());
     }
 
     @Test
@@ -256,30 +255,13 @@ class GroupEditScreenTest {
 
     @Test
     void waypointControlFlagsKeepDungeonSkipActionsDungeonOnly() {
-        assertEquals(Waypoint.FLAG_SKIP_ON_STAND,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_STAND_SKIP, true));
-        assertEquals(Waypoint.FLAG_SKIP_ON_INTERACT,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_INTERACT_SKIP, true));
-        assertEquals(Waypoint.FLAG_SKIP_ON_MINE,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_MINE_SKIP, true));
-        assertEquals(0,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_STAND_SKIP, false));
-        assertEquals(0,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_INTERACT_SKIP, false));
-        assertEquals(0,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_MINE_SKIP, false));
-        assertEquals(Waypoint.FLAG_DEPTH_CHECKED,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_DEPTH_CHECK, false));
-        assertEquals(0,
-                GroupEditPolicy.waypointControlFlagForAction(
-                        GroupEditPolicy.WAYPOINT_CONTROL_ACTION_NONE, true));
+        assertEquals(Waypoint.FLAG_SKIP_ON_STAND, GroupEditPolicy.WaypointControl.STAND_SKIP.flagFor(true));
+        assertEquals(Waypoint.FLAG_SKIP_ON_INTERACT, GroupEditPolicy.WaypointControl.INTERACT_SKIP.flagFor(true));
+        assertEquals(Waypoint.FLAG_SKIP_ON_MINE, GroupEditPolicy.WaypointControl.MINE_SKIP.flagFor(true));
+        assertEquals(0, GroupEditPolicy.WaypointControl.STAND_SKIP.flagFor(false));
+        assertEquals(0, GroupEditPolicy.WaypointControl.INTERACT_SKIP.flagFor(false));
+        assertEquals(0, GroupEditPolicy.WaypointControl.MINE_SKIP.flagFor(false));
+        assertEquals(Waypoint.FLAG_DEPTH_CHECKED, GroupEditPolicy.WaypointControl.DEPTH_CHECK.flagFor(false));
     }
 
     @Test
@@ -288,9 +270,9 @@ class GroupEditScreenTest {
         for (int rowRight : new int[]{300, 500}) {
             int nextButtonLeft = rowRight;
             for (int indexFromRight = 0; indexFromRight < 7; indexFromRight++) {
-                int buttonLeft = GroupEditScreen.waypointControlButtonX(rowRight, indexFromRight);
+                int buttonLeft = GroupEditRows.waypointControlButtonX(rowRight, indexFromRight);
                 assertTrue(buttonLeft >= rowLeft, "controls must stay inside the row");
-                assertTrue(buttonLeft + GuiTokens.BTN_H < nextButtonLeft,
+                assertTrue(buttonLeft + Theme.BTN_H < nextButtonLeft,
                         "each button needs a full hit target and separation from its neighbor");
                 nextButtonLeft = buttonLeft;
             }

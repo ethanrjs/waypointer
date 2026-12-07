@@ -7,11 +7,13 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.zip.ZipEntry;
@@ -179,6 +181,21 @@ class OneClickUpdateTest {
     }
 
     @Test
+    void resumedUpdateMustAlsoMatchTheSecondChecksum(@TempDir Path root) throws IOException {
+        Path staging = Files.createDirectories(root.resolve("update"));
+        Path running = Files.writeString(root.resolve("waypointer-1.12.1-mc26.2.jar"), "old");
+        Path staged = Files.writeString(staging.resolve("waypointer-1.12.2-mc26.2.jar"), "new");
+        String sha256 = UpdateInstaller.hash("SHA-256", staged);
+        StagedUpdate pending = new StagedUpdate(staging, "1.12.2", staged, UpdateInstaller.sha512(staged), running);
+
+        assertTrue(pending.hasSha256(sha256));
+        assertFalse(pending.hasSha256("b".repeat(64)));
+
+        Files.writeString(staged, "planted");
+        assertFalse(pending.hasSha256(sha256));
+    }
+
+    @Test
     void theLatestBackupAndTheInstallerLogSurviveTheNextLaunch(@TempDir Path root) throws IOException {
         Path mods = Files.createDirectories(root.resolve("mods"));
         Path staging = Files.createDirectories(root.resolve("update"));
@@ -261,17 +278,34 @@ class OneClickUpdateTest {
     }
 
     @Test
-    void aDownloadFailureIsNeverShownInTheExceptionsOwnWords() {
-        for (Throwable error : List.of(
-                new IllegalStateException("api.github.com", new UnknownHostException("api.github.com")),
-                new IllegalStateException(null, new ConnectException()),
-                new IllegalStateException(new IOException("secret-folder/download.part")),
-                new RuntimeException())) {
-            String shown = WaypointerUpdates.failureText(error);
-            assertFalse(shown.isBlank());
-            assertFalse(shown.contains("github"));
-            assertFalse(shown.contains("secret-folder"));
-        }
+    void aDownloadFailureIsExplainedByWhatWentWrongNotInTheExceptionsOwnWords() {
+        assertEquals(WaypointerUpdates.FAILURE_OFFLINE, WaypointerUpdates.failureKey(
+                new IllegalStateException("api.github.com", new UnknownHostException("api.github.com"))));
+        assertEquals(WaypointerUpdates.FAILURE_UNREACHABLE, WaypointerUpdates.failureKey(
+                new IllegalStateException(null, new ConnectException())));
+        assertEquals(WaypointerUpdates.FAILURE_TIMED_OUT, WaypointerUpdates.failureKey(
+                new HttpTimeoutException("download stalled")));
+        assertEquals(WaypointerUpdates.FAILURE_VERIFICATION, WaypointerUpdates.failureKey(
+                new WaypointerUpdates.VerificationException("download does not match Modrinth's checksum")));
+        assertEquals(WaypointerUpdates.FAILURE_OTHER, WaypointerUpdates.failureKey(
+                new IllegalStateException(new IOException("secret-folder/download.part"))));
+        assertEquals(WaypointerUpdates.FAILURE_OTHER, WaypointerUpdates.failureKey(new RuntimeException()));
+    }
+
+    @Test
+    void theInstallerCopiedOutOfTheModRunsOnItsOwn(@TempDir Path root) throws Exception {
+        Path helper = root.resolve("installer");
+        StagedUpdate.copyInstallerClasses(helper);
+
+        Process process = new ProcessBuilder(StagedUpdate.javaExecutable(), "-cp", helper.toString(),
+                UpdateInstaller.class.getName())
+                .redirectErrorStream(true)
+                .start();
+        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+
+        assertTrue(process.waitFor(60, TimeUnit.SECONDS));
+        // 2 is the installer's own "wrong arguments" exit; a missing class would end it with 1.
+        assertEquals(2, process.exitValue(), output);
     }
 
     private static String version(String number, String type, String gameVersion, String fileName, String url) {

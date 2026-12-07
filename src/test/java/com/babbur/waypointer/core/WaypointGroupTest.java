@@ -10,6 +10,60 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class WaypointGroupTest {
 
+    @Test
+    void aBackgroundReadNeverSettlesDeferredColoursOnTheLiveGroup() throws Exception {
+        WaypointGroup group = WaypointGroup.create("Route", "hub");
+        group.add(Waypoint.at(0, 64, 0));
+        group.add(Waypoint.at(8, 64, 0));
+        WaypointGroup.setOwnerThread(() -> false);
+        try {
+            int[] seen = new int[2];
+            WaypointGroup[] snapshot = new WaypointGroup[1];
+            Thread reader = new Thread(() -> {
+                seen[0] = group.get(1).color();
+                snapshot[0] = group.exportSnapshot();
+                seen[1] = group.get(1).color();
+            });
+            reader.start();
+            reader.join();
+
+            assertEquals(Waypoint.DEFAULT_COLOR, seen[0], "the reader must not recolour the live group");
+            assertEquals(Waypoint.DEFAULT_COLOR, seen[1]);
+            assertEquals(WaypointGroup.DEFAULT_GRADIENT_END_COLOR, snapshot[0].get(1).color(),
+                    "the reader's own copy is recoloured");
+            assertEquals(WaypointGroup.DEFAULT_GRADIENT_END_COLOR, group.get(1).color(),
+                    "the thread that appended settles them");
+        } finally {
+            WaypointGroup.setOwnerThread(null);
+        }
+    }
+
+    @Test
+    void theFirstWaypointInsertedIntoAnEmptyRouteIsItsTarget() {
+        WaypointGroup group = WaypointGroup.create("Empty", "hub");
+
+        group.insert(0, wp(0, 70, 0));
+
+        assertEquals(0, group.currentIndex());
+        assertFalse(group.isComplete());
+    }
+
+    @Test
+    void lockingAndUnlockingAColourKeepsWhatWasReached() {
+        WaypointGroup group = WaypointGroup.create("Static", "hub");
+        group.setLoadMode(WaypointGroup.LoadMode.STATIC);
+        group.add(wp(0, 70, 0));
+        group.add(wp(10, 70, 0));
+        assertTrue(group.markStaticWaypointReached(0));
+
+        group.lockWaypointColor(1, 0x123456);
+        assertEquals(0x123456, group.get(1).color());
+        assertTrue(group.isStaticWaypointReached(0));
+
+        group.unlockWaypointColor(1);
+        assertTrue(group.isStaticWaypointReached(0));
+    }
+
     private static Waypoint wp(int x, int y, int z) {
         return Waypoint.at(x, y, z);
     }
@@ -24,7 +78,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void insert_shiftsCurrentIndexWhenInsertingBeforeIt() {
+    void insertShiftsCurrentIndexWhenInsertingBeforeIt() {
         WaypointGroup g = route();
         g.advancePast(1);
         g.insert(0, wp(-10, 70, 0));
@@ -33,7 +87,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void insert_beforeRuntimeStateMovesItWithItsWaypoints() {
+    void insertBeforeRuntimeStateMovesItWithItsWaypoints() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.advancePast(0);
@@ -53,7 +107,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void insert_afterRuntimeStateLeavesItInPlace() {
+    void insertAfterRuntimeStateLeavesItInPlace() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.advancePast(0);
@@ -72,7 +126,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void add_keepsEarlierStepMarksWhenALaterStepIsMarked() {
+    void addKeepsEarlierStepMarksWhenALaterStepIsMarked() {
         WaypointGroup g = route();
         g.markStepMemberDone(1);
 
@@ -85,7 +139,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void remove_decrementsCurrentWhenRemovingBeforeIt() {
+    void removeDecrementsCurrentWhenRemovingBeforeIt() {
         WaypointGroup g = route();
         g.advancePast(2);
         g.remove(0);
@@ -94,7 +148,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void remove_clampsToEndWhenRemovingTail() {
+    void removeClampsToEndWhenRemovingTail() {
         WaypointGroup g = route();
         g.advancePast(2);
         g.remove(3);
@@ -103,7 +157,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void remove_middleSubwaypointKeepsRemainingSiblingsAttachedToTheirParent() {
+    void removeMiddleSubwaypointKeepsRemainingSiblingsAttachedToTheirParent() {
         WaypointGroup g = WaypointGroup.create("Subwaypoints", "dungeon_f7");
         g.add(wp(0, 70, 0));
         for (int i = 1; i <= 5; i++) {
@@ -121,7 +175,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void move_currentIndexFollowsMovedWaypoint() {
+    void moveCurrentIndexFollowsMovedWaypoint() {
         WaypointGroup g = route();
         g.advancePast(0);
         g.move(1, 3);
@@ -132,7 +186,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void move_currentIndexAdjustsWhenJumpingOverIt() {
+    void moveCurrentIndexAdjustsWhenJumpingOverIt() {
         WaypointGroup g = route();
         g.advancePast(1);
         g.move(0, 3);
@@ -140,7 +194,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void advancePast_monotonic() {
+    void advancePastMonotonic() {
         WaypointGroup g = route();
         g.advancePast(2);
         g.advancePast(1);
@@ -148,7 +202,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void retreatToPreviousTarget_movesBackOneMainWaypoint() {
+    void retreatToPreviousTargetMovesBackOneMainWaypoint() {
         WaypointGroup g = route();
         g.advancePast(1);
 
@@ -159,7 +213,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void retreatToPreviousTarget_returnsFalseAtFirstWaypoint() {
+    void retreatToPreviousTargetReturnsFalseAtFirstWaypoint() {
         WaypointGroup g = route();
 
         assertFalse(g.retreatToPreviousTarget());
@@ -168,7 +222,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void retreatToPreviousTarget_fromCompleteRouteTargetsLastMainWaypoint() {
+    void retreatToPreviousTargetFromCompleteRouteTargetsLastMainWaypoint() {
         WaypointGroup g = route();
         g.advancePast(3);
         assertTrue(g.isComplete());
@@ -180,7 +234,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void retreatToPreviousTarget_walksExplicitSubwaypointTargetsBackward() {
+    void retreatToPreviousTargetWalksExplicitSubwaypointTargetsBackward() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.toggleSubwaypoint(2);
@@ -200,7 +254,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void retreatToPreviousTarget_fromHeldSubwaypointParentReturnsToThatParent() {
+    void retreatToPreviousTargetFromHeldSubwaypointParentReturnsToThatParent() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.toggleSubwaypoint(1);
@@ -216,7 +270,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void focusNewWaypoint_setsCurrentAndSuppressesProximity() {
+    void focusNewWaypointSetsCurrentAndSuppressesProximity() {
         WaypointGroup g = route();
         g.markStaticWaypointReached(0);
 
@@ -228,11 +282,12 @@ class WaypointGroupTest {
     }
 
     @Test
-    void moveWaypointTo_focusesMovedWaypointAndClearsStaticReachState() {
+    void moveWaypointToFocusesMovedWaypointAndClearsStaticReachState() {
         WaypointGroup g = route();
         g.markStaticWaypointReached(0);
 
-        g.moveWaypointTo(2, 25, 71, -4);
+        g.moveWaypointToPrecise(2, Waypoint.preciseBlockCenter(25), Waypoint.preciseBlockCenter(71),
+                Waypoint.preciseBlockCenter(-4));
 
         Waypoint moved = g.get(2);
         assertEquals(25, moved.x());
@@ -244,7 +299,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void moveWaypointToPrecise_focusesMovedWaypointAndStoresSixteenths() {
+    void moveWaypointToPreciseFocusesMovedWaypointAndStoresSixteenths() {
         WaypointGroup g = route();
         g.markStaticWaypointReached(0);
 
@@ -266,7 +321,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void restartIfRouteCompleted_wraps_when_enabled() {
+    void restartIfRouteCompletedWrapsWhenEnabled() {
         WaypointGroup g = route();
         g.advancePast(3);
         assertTrue(g.isComplete());
@@ -276,7 +331,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void restartIfRouteCompleted_noop_when_disabled() {
+    void restartIfRouteCompletedNoopWhenDisabled() {
         WaypointGroup g = route();
         g.advancePast(3);
         assertTrue(g.isComplete());
@@ -285,7 +340,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void effectiveRadius_prefersWaypointOverrideOverGroupDefault() {
+    void effectiveRadiusPrefersWaypointOverrideOverGroupDefault() {
         WaypointGroup g = route();
         g.setDefaultRadius(3.0);
         Waypoint wide = wp(0, 0, 0).withRadius(8.5);
@@ -310,7 +365,8 @@ class WaypointGroupTest {
         WaypointGroup group = route();
         List<Integer> visited = new ArrayList<>();
 
-        assertTimeoutPreemptively(Duration.ofSeconds(1),
+        // Walking every cell would take hours; the slack keeps a loaded runner from flaking.
+        assertTimeoutPreemptively(Duration.ofSeconds(10),
                 () -> group.forEachNearbyIndex(0, 70, 0, Double.POSITIVE_INFINITY, index -> {
                     visited.add(index);
                     return true;
@@ -321,14 +377,14 @@ class WaypointGroupTest {
     }
 
     @Test
-    void gradientAuto_assignsDistinctColors() {
+    void gradientAutoAssignsDistinctColors() {
         WaypointGroup g = route();
         int c0 = g.get(0).color();
         int cN = g.get(g.size() - 1).color();
         assertNotEquals(c0, cN, "first and last waypoints should differ in AUTO gradient");
     }
 
-        @Test
+    @Test
     void staticColorModeRecolorsExistingWaypointsAndFutureAdditions() {
         WaypointGroup g = route();
 
@@ -344,7 +400,7 @@ class WaypointGroupTest {
         assertEquals(0x123456, g.get(g.size() - 1).color());
     }
 
-        @Test
+    @Test
     void manualColorModePreservesIndividualWaypointColors() {
         WaypointGroup g = WaypointGroup.create("manual", "hub");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -394,7 +450,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void gradientLockedColor_isNotOverwritten() {
+    void gradientLockedColorIsNotOverwritten() {
         WaypointGroup g = WaypointGroup.create("x", "z");
         int lockedColor = 0xFF00FF;
         g.add(Waypoint.at(0, 0, 0).withColor(lockedColor).withFlags(Waypoint.FLAG_LOCKED_COLOR));
@@ -404,7 +460,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_staticMode_returnsEverythingInOrder() {
+    void forEachVisibleIndexStaticModeReturnsEverythingInOrder() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.STATIC);
 
@@ -414,7 +470,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_sequenceMode_atStart_showsCurrentAndNext() {
+    void forEachVisibleIndexSequenceModeAtStartShowsCurrentAndNext() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.setCurrentIndex(0);
@@ -425,7 +481,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_sequenceMode_middle_showsPrevCurrentNext() {
+    void forEachVisibleIndexSequenceModeMiddleShowsPrevCurrentNext() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.setCurrentIndex(2);
@@ -436,7 +492,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_dungeonRoomSequence_showsAllRemainingWaypoints() {
+    void forEachVisibleIndexDungeonRoomSequenceShowsAllRemainingWaypoints() {
         WaypointGroup group = WaypointGroup.create("Dungeon Room", "altar");
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         group.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
@@ -453,7 +509,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_sequenceMode_atEnd_showsPrevAndCurrent() {
+    void forEachVisibleIndexSequenceModeAtEndShowsPrevAndCurrent() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.setCurrentIndex(3);
@@ -464,7 +520,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_sequenceMode_afterCompletion_fallsBackToLastPoint() {
+    void forEachVisibleIndexSequenceModeAfterCompletionFallsBackToLastPoint() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.setCurrentIndex(g.size());
@@ -475,7 +531,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void restartIfRouteCompleted_keepsLastParentSubwaypointsVisibleWhileLoopingToStart() {
+    void restartIfRouteCompletedKeepsLastParentSubwaypointsVisibleWhileLoopingToStart() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.toggleSubwaypoint(3);
@@ -493,7 +549,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_emptyGroup_returnsEmpty() {
+    void forEachVisibleIndexEmptyGroupReturnsEmpty() {
         WaypointGroup g = WaypointGroup.create("empty", "dungeon_f7");
         assertEquals(0, visibleIndices(g).length);
 
@@ -503,7 +559,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void subwaypoint_toggle_rejectsFirstWaypointAndInfersNearestMainParent() {
+    void subwaypointToggleRejectsFirstWaypointAndInfersNearestMainParent() {
         WaypointGroup g = route();
 
         assertFalse(g.toggleSubwaypoint(0), "the first row cannot become a child");
@@ -520,7 +576,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void subwaypoint_toggle_promotesChildBackToMain() {
+    void subwaypointTogglePromotesChildBackToMain() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
 
@@ -531,7 +587,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void subwaypoint_toggle_clearsSubwaypointOnlyStyleFlagsWhenPromoted() {
+    void subwaypointToggleClearsSubwaypointOnlyStyleFlagsWhenPromoted() {
         WaypointGroup g = route();
         assertTrue(g.toggleSubwaypoint(1));
 
@@ -553,7 +609,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_keepsFlaggedDungeonSubwaypointUntilNextMainIsReached() {
+    void forEachVisibleIndexKeepsFlaggedDungeonSubwaypointUntilNextMainIsReached() {
         WaypointGroup g = route();
         g.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
@@ -574,7 +630,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_oneWaypointHideAfterParentSubwaypointReappearsAfterReset() {
+    void forEachVisibleIndexOneWaypointHideAfterParentSubwaypointReappearsAfterReset() {
         WaypointGroup g = WaypointGroup.create("single", "test_zone");
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.add(Waypoint.at(0, 0, 0));
@@ -597,7 +653,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_sequenceMode_showsCurrentMainChildrenAndAdjacentMains() {
+    void forEachVisibleIndexSequenceModeShowsCurrentMainChildrenAndAdjacentMains() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.toggleSubwaypoint(1);
@@ -614,7 +670,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void forEachVisibleIndex_canKeepHideAfterParentSubwaypointsUntilNextMain() {
+    void forEachVisibleIndexCanKeepHideAfterParentSubwaypointsUntilNextMain() {
         WaypointGroup g = WaypointGroup.create("route", "hub");
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.add(wp(0, 70, 0));
@@ -644,7 +700,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void advancePast_skipsSubwaypointsAndKeepsCurrentOnMainWaypoints() {
+    void advancePastSkipsSubwaypointsAndKeepsCurrentOnMainWaypoints() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.toggleSubwaypoint(2);
@@ -656,7 +712,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void advancePast_parentWithSubwaypoints_keepsParentChildrenVisibleWhileTargetingNextMain() {
+    void advancePastParentWithSubwaypointsKeepsParentChildrenVisibleWhileTargetingNextMain() {
         WaypointGroup g = route();
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.toggleSubwaypoint(1);
@@ -677,7 +733,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void visibleIndices_afterSubwaypointParentAdvance_doNotShowNextParentsChildrenEarly() {
+    void visibleIndicesAfterSubwaypointParentAdvanceDoNotShowNextParentsChildrenEarly() {
         WaypointGroup g = WaypointGroup.create("route", "test_zone");
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         for (int i = 0; i < 5; i++) {
@@ -700,7 +756,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void setCurrentIndex_onSubwaypointTargetsItsParent() {
+    void setCurrentIndexOnSubwaypointTargetsItsParent() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
 
@@ -711,7 +767,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void remove_parentPromotesItsSubwaypointsToMainWaypoints() {
+    void removeParentPromotesItsSubwaypointsToMainWaypoints() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.toggleSubwaypoint(2);
@@ -725,7 +781,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void moveBy_parentCarriesSubwaypointBlock() {
+    void moveByParentCarriesSubwaypointBlock() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.toggleSubwaypoint(2);
@@ -742,7 +798,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void moveBy_subwaypointReordersWithinSiblingBlockOnly() {
+    void moveBySubwaypointReordersWithinSiblingBlockOnly() {
         WaypointGroup g = route();
         g.toggleSubwaypoint(1);
         g.toggleSubwaypoint(2);
@@ -759,7 +815,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void manager_addTempWaypointCreatesStaticLeaveScopedTempBucketForCurrentZone() {
+    void managerAddTempWaypointCreatesStaticLeaveScopedTempBucketForCurrentZone() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
 
@@ -769,18 +825,18 @@ class WaypointGroupTest {
         assertTrue(bucket.temp());
         assertEquals(WaypointGroup.LoadMode.STATIC, bucket.loadMode());
         assertEquals(1, bucket.size());
-        assertEquals(bucket, manager.firstActiveGroup());
+        assertEquals(List.of(bucket), manager.activeGroups());
 
         Waypoint waypoint = bucket.get(0);
         assertEquals(100, waypoint.x());
         assertEquals(64, waypoint.y());
         assertEquals(-200, waypoint.z());
         assertTrue(waypoint.isTemp());
-        assertEquals(Waypoint.TEMP_UNTIL_LEAVE, waypoint.tempMode());
+        assertEquals(TempMode.UNTIL_LEAVE, waypoint.tempMode());
     }
 
     @Test
-    void manager_getOrCreateActiveGroupDoesNotReuseTempBucket() {
+    void managerGetOrCreateActiveGroupDoesNotReuseTempBucket() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
         WaypointGroup bucket = manager.addTempWaypoint(1, 70, 2);
@@ -793,7 +849,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void manager_addTempWaypointReusesBucketAndInvalidatesActiveCache() {
+    void managerAddTempWaypointReusesBucketAndInvalidatesActiveCache() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
 
@@ -808,7 +864,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void manager_tempWaypointFocusHidesOtherActiveGroupsUntilCleared() {
+    void managerTempWaypointFocusHidesOtherActiveGroupsUntilCleared() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
         WaypointGroup route = route();
@@ -816,7 +872,7 @@ class WaypointGroupTest {
         manager.add(route);
 
         WaypointGroup bucket = manager.addTempWaypoint(1, 70, 2);
-        bucket.add(Waypoint.at(3, 71, 4).withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+        bucket.add(Waypoint.at(3, 71, 4).withTemp(TempMode.UNTIL_LEAVE, 0L));
         manager.focusTempWaypoint(bucket, 1);
 
         assertEquals(List.of(bucket), manager.activeGroups());
@@ -832,7 +888,7 @@ class WaypointGroupTest {
     }
 
     @Test
-    void manager_tempWaypointFocusClearsWhenFocusedTempIsRemoved() {
+    void managerTempWaypointFocusClearsWhenFocusedTempIsRemoved() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));
         WaypointGroup route = route();
@@ -936,5 +992,52 @@ class WaypointGroupTest {
         List<Integer> indices = new ArrayList<>();
         group.forEachVisibleIndex(indices::add);
         return indices.stream().mapToInt(Integer::intValue).toArray();
+    }
+
+    @Test
+    void appendingOneAtATimeColoursAGradientRouteLikeAddingAllAtOnce() {
+        WaypointGroup oneByOne = WaypointGroup.create("One", "hub");
+        WaypointGroup together = WaypointGroup.create("All", "hub");
+        List<Waypoint> waypoints = new ArrayList<>();
+        for (int i = 0; i < 40; i++) {
+            Waypoint waypoint = Waypoint.at(i, 64, 0);
+            if (i % 5 == 1) waypoint = waypoint.withSubwaypoint(true);
+            if (i == 10) waypoint = waypoint.withColor(0x123456).withFlags(Waypoint.FLAG_LOCKED_COLOR);
+            waypoints.add(waypoint);
+        }
+        waypoints.forEach(oneByOne::add);
+        together.addAll(waypoints);
+
+        assertEquals(together.waypoints(), oneByOne.waypoints());
+        assertEquals(0x123456, oneByOne.get(10).color());
+        assertEquals(oneByOne.get(10).color(), oneByOne.get(11).color(), "a locked main colour passes to its children");
+    }
+
+    @Test
+    void aStaticRouteColoursEachAppendedWaypoint() {
+        WaypointGroup route = WaypointGroup.create("Static", "hub");
+        route.setStaticColor(0xABCDEF);
+        route.setGradientMode(WaypointGroup.GradientMode.STATIC);
+        route.add(Waypoint.at(1, 2, 3).withColor(0x111111));
+        assertEquals(0xABCDEF, route.get(0).color());
+    }
+
+    @Test
+    void farApartWaypointsNeverShareASpatialCell() {
+        WaypointGroup route = WaypointGroup.create("Far", "hub");
+        route.setLoadMode(WaypointGroup.LoadMode.STATIC);
+        route.add(Waypoint.at(20_000_000, 64, 0));
+        List<Integer> near = new ArrayList<>();
+        // 2^21 cells of 16 blocks away: the cell the old 21-bit key folded this one onto.
+        route.forEachNearbyIndex(20_000_000 - (1 << 21) * 16, 64, 0, 2, index -> {
+            near.add(index);
+            return true;
+        });
+        assertEquals(List.of(), near);
+        route.forEachNearbyIndex(20_000_000, 64, 0, 2, index -> {
+            near.add(index);
+            return true;
+        });
+        assertEquals(List.of(0), near);
     }
 }

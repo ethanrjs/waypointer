@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
@@ -7,16 +8,18 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
-import java.util.zip.GZIPOutputStream;
 
 final class SkysoftWaypointExporter {
+    /** Skysoft's own cap: 20,000 waypoints in a whole share, not per route. */
+    private static final int MAX_TOTAL_WAYPOINTS = 20_000;
+    private static final int MAX_JSON_BYTES = 2_000_000;
+    private static final int MAX_SHARE_CHARS = 1_000_000;
+
     private SkysoftWaypointExporter() {}
 
     static String encode(List<WaypointGroup> groups, WaypointerConfig config) {
@@ -24,10 +27,10 @@ final class SkysoftWaypointExporter {
     }
 
     static String encode(List<WaypointGroup> groups, WaypointerConfig config, WaypointCodec.Options options) {
-        if (groups == null || groups.isEmpty() || groups.size() > 256)
+        if (groups == null || groups.isEmpty() || groups.size() > ShareLimits.MAX_ROUTES)
             throw new IllegalArgumentException("Skysoft exports require between 1 and 256 routes.");
         long count = groups.stream().mapToLong(WaypointGroup::size).sum();
-        if (count == 0 || count > 20_000)
+        if (count == 0 || count > MAX_TOTAL_WAYPOINTS)
             throw new IllegalArgumentException("Skysoft exports require between 1 and 20,000 waypoints.");
         JsonArray routes = new JsonArray();
         for (WaypointGroup group : groups) routes.add(group(group, config, options));
@@ -40,21 +43,15 @@ final class SkysoftWaypointExporter {
         envelope.addProperty("schemaVersion", 2);
         envelope.addProperty("payload", library.toString());
         byte[] json = envelope.toString().getBytes(StandardCharsets.UTF_8);
-        if (json.length > 2_000_000) throw new IllegalArgumentException("Skysoft share is too large.");
-        try {
-            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-            try (GZIPOutputStream gzip = new GZIPOutputStream(bytes)) { gzip.write(json); }
-            String share = SkysoftWaypointImporter.PREFIX
-                    + Base64.getUrlEncoder().withoutPadding().encodeToString(bytes.toByteArray());
-            if (share.length() > 1_000_000) throw new IllegalArgumentException("Skysoft share is too large.");
-            return share;
-        } catch (IOException failure) {
-            throw new IllegalStateException("Could not compress Skysoft share.", failure);
-        }
+        if (json.length > MAX_JSON_BYTES) throw new IllegalArgumentException("Skysoft share is too large.");
+        String share = SkysoftWaypointImporter.PREFIX
+                + Base64.getUrlEncoder().withoutPadding().encodeToString(Compression.gzip(envelope.toString()));
+        if (share.length() > MAX_SHARE_CHARS) throw new IllegalArgumentException("Skysoft share is too large.");
+        return share;
     }
 
     private static JsonObject group(WaypointGroup group, WaypointerConfig base, WaypointCodec.Options options) {
-        WaypointerConfig appearance = WaypointStyles.resolve(base, group, null);
+        ResolvedStyle appearance = WaypointStyles.resolve(base, group, null);
         boolean sequence = group.loadMode() == WaypointGroup.LoadMode.SEQUENCE;
         JsonObject json = new JsonObject();
 
@@ -90,26 +87,26 @@ final class SkysoftWaypointExporter {
         return json;
     }
 
-    private static JsonArray styles(WaypointerConfig config, Waypoint point) {
+    private static JsonArray styles(ResolvedStyle style, Waypoint point) {
         JsonArray styles = new JsonArray();
-        boolean outline = (config.effectiveBoxStyle() == WaypointerConfig.BoxStyle.OUTLINED
-                || config.effectiveBoxStyle() == WaypointerConfig.BoxStyle.FILLED_OUTLINED)
-                && config.waypointOutlineOpacity() > 0;
-        boolean fill = filled(config) || point != null && point.hasFlag(Waypoint.FLAG_FILLED_SUBWAYPOINT)
-                && config.beaconOpacity() > 0;
+        boolean outline = (style.effectiveBoxStyle() == WaypointerConfig.BoxStyle.OUTLINED
+                || style.effectiveBoxStyle() == WaypointerConfig.BoxStyle.FILLED_OUTLINED)
+                && style.waypointOutlineOpacity() > 0;
+        boolean fill = filled(style) || point != null && point.hasFlag(Waypoint.FLAG_FILLED_SUBWAYPOINT)
+                && style.beaconOpacity() > 0;
         if (outline || fill) {
-            boolean small = config.waypointMarkerScale() < 0.5
+            boolean small = style.waypointMarkerScale() < 0.5
                     || point != null && point.hasFlag(Waypoint.FLAG_SMALL_SUBWAYPOINT);
             styles.add(small ? "MARKER" : "BLOCK");
         }
 
-        if (config.beaconBeamMode() != WaypointerConfig.BeaconBeamMode.OFF && config.beaconOpacity() > 0
+        if (style.beaconBeamMode() != WaypointerConfig.BeaconBeamMode.OFF && style.beaconOpacity() > 0
                 && (point == null || !point.hasFlag(Waypoint.FLAG_HIDE_BEACON))) styles.add("BEACON");
         return styles;
     }
 
-    private static boolean filled(WaypointerConfig config) {
-        return config.effectiveBoxStyle() != WaypointerConfig.BoxStyle.OUTLINED && config.beaconOpacity() > 0;
+    private static boolean filled(ResolvedStyle style) {
+        return style.effectiveBoxStyle() != WaypointerConfig.BoxStyle.OUTLINED && style.beaconOpacity() > 0;
     }
 
     private static double coordinate(int precise) {
@@ -125,11 +122,12 @@ final class SkysoftWaypointExporter {
         return radius;
     }
 
+    /** Cut to what every importer keeps (64 characters, no formatting), so the name survives a round trip. */
     private static String name(String value, boolean route) {
-        if (value.length() > 80 || route && value.isBlank()
-                || value.chars().anyMatch(c -> c < ' ' || c == 127 || c == '\u00a7'))
-            throw new IllegalArgumentException("Skysoft names must be at most 80 characters without formatting; route names cannot be blank.");
-        return value;
+        String clean = WaypointCodec.Options.sanitizeLabel(value);
+        if (route && clean.isBlank())
+            throw new IllegalArgumentException("Skysoft route names cannot be blank.");
+        return clean;
     }
 
     private static String island(String zone) {

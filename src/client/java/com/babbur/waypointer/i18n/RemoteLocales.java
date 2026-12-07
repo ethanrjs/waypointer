@@ -1,13 +1,19 @@
 package com.babbur.waypointer.i18n;
 
 import com.babbur.waypointer.Waypointer;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonParser;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -21,14 +27,12 @@ public final class RemoteLocales {
     private static final RemoteLocaleManifest MANIFEST;
     private static final RemoteLocaleCache CACHE;
     private static final RemoteLocaleDownloader DOWNLOADER = new RemoteLocaleDownloader();
-    private static final ConcurrentHashMap<String, byte[]> OVERLAYS = new ConcurrentHashMap<>();
-    private static final Set<String> CACHE_CHECKED = ConcurrentHashMap.newKeySet();
-    private static final RemoteLocaleReloadState RELOADS = new RemoteLocaleReloadState();
-    private static final ConcurrentHashMap<String, Long> RETRY_AFTER = new ConcurrentHashMap<>();
-    private static final Set<String> REJECTED = ConcurrentHashMap.newKeySet();
-    private static final ConcurrentHashMap<String, CompletableFuture<byte[]>> IN_FLIGHT =
-            new ConcurrentHashMap<>();
-    private static final long RETRY_DELAY_NANOS = TimeUnit.SECONDS.toNanos(60);
+    private static final RemoteLocaleState STATE = new RemoteLocaleState();
+    /**
+     * The language the tick has nothing left to do for: every file it uses is applied or refused
+     * for good, or it uses none. Both are final for a session, so the tick stops there.
+     */
+    private static volatile String settledLanguage;
 
     static {
         RemoteLocaleManifest manifest = null;
@@ -46,18 +50,60 @@ public final class RemoteLocales {
         CACHE = cache;
     }
 
+    /** The count keys a language's downloaded files translate, as of {@code loadedFiles} loaded files. */
+    private record OwnCountKeys(String locale, int loadedFiles, Set<String> keys) {}
+
+    private static volatile OwnCountKeys ownCountKeys;
+
     private RemoteLocales() {}
+
+    /**
+     * Whether {@code locale}'s downloaded files (its own or its parent's) translate the count key
+     * {@code key}. The English text underneath every language does not count.
+     */
+    public static boolean translates(String locale, String key) {
+        if (locale == null || !isEnabled()) return false;
+        int loadedFiles = STATE.overlays.size();
+        OwnCountKeys known = ownCountKeys;
+        if (known == null || known.loadedFiles() != loadedFiles || !known.locale().equals(locale)) {
+            List<byte[]> loaded = new ArrayList<>(2);
+            for (String file : files(locale)) {
+                byte[] bytes = STATE.overlays.get(file);
+                if (bytes != null) loaded.add(bytes);
+            }
+            known = new OwnCountKeys(locale, loadedFiles, countKeys(loaded));
+            ownCountKeys = known;
+        }
+        return known.keys().contains(key);
+    }
+
+    /** The {@code waypointer.count.} keys in language files; a file that is not a JSON object has none. */
+    static Set<String> countKeys(List<byte[]> files) {
+        Set<String> keys = new HashSet<>();
+        for (byte[] file : files) {
+            try {
+                JsonElement root = JsonParser.parseString(new String(file, StandardCharsets.UTF_8));
+                if (!root.isJsonObject()) continue;
+                for (String key : root.getAsJsonObject().keySet()) {
+                    if (key.startsWith("waypointer.count.")) keys.add(key);
+                }
+            } catch (RuntimeException unreadable) {
+                // Validated before it was loaded; an unreadable file simply translates nothing.
+            }
+        }
+        return Set.copyOf(keys);
+    }
 
     public static DebugSnapshot debugSnapshot(String locale) {
         locale = Objects.requireNonNullElse(locale, "");
         RemoteLocaleManifest.Entry entry = MANIFEST == null ? null : MANIFEST.entry(locale);
-        Long retryAfter = RETRY_AFTER.get(locale);
         return new DebugSnapshot(MANIFEST != null, isEnabled(),
                 MANIFEST == null ? "" : MANIFEST.commit(),
                 MANIFEST == null ? 0 : MANIFEST.locales().size(), entry != null,
-                OVERLAYS.containsKey(locale), entry != null && RELOADS.applied(locale + ":" + entry.sha256()),
-                IN_FLIGHT.containsKey(locale), retryAfter == null ? 0
-                        : TimeUnit.NANOSECONDS.toMillis(Math.max(0, retryAfter - System.nanoTime())));
+                STATE.overlays.containsKey(locale),
+                entry != null && STATE.reloads.applied(token(locale, entry)),
+                STATE.inFlight.containsKey(locale),
+                TimeUnit.NANOSECONDS.toMillis(STATE.retries.remainingNanos(locale, System.nanoTime())));
     }
 
     public record DebugSnapshot(boolean manifestValid, boolean enabled, String commit,
@@ -73,48 +119,79 @@ public final class RemoteLocales {
         checkSelectedLocale(Minecraft.getInstance());
     }
 
-    static byte[] overlay(String locale) {
+    /**
+     * The downloaded files that make up {@code locale} for the language loader, the one to load first
+     * first: a regional locale's parent (see {@link LocaleParents}), then its own file. Being asked
+     * means the files are part of the language being loaded now, so they need no extra reload afterwards.
+     */
+    static List<byte[]> overlays(String locale) {
+        List<byte[]> out = new ArrayList<>(2);
+        for (String file : files(locale)) {
+            byte[] bytes = overlay(file);
+            if (bytes != null) out.add(bytes);
+        }
+        return out;
+    }
+
+    /** The locale files {@code locale} is made of that this build can download, the one to load first first. */
+    private static List<String> files(String locale) {
+        return LocaleParents.chain(locale).stream().filter(RemoteLocales::isSupported).toList();
+    }
+
+    private static byte[] overlay(String locale) {
         byte[] loaded = loadedOverlay(locale);
-        return loaded == null ? null : Arrays.copyOf(loaded, loaded.length);
+        if (loaded == null) return null;
+        STATE.reloads.served(token(locale, MANIFEST.entry(locale)));
+        return Arrays.copyOf(loaded, loaded.length);
     }
 
     /** The shared array itself, for callers that only ask whether there is one. */
     private static byte[] loadedOverlay(String locale) {
         if (!isSupported(locale)) return null;
-        byte[] loaded = OVERLAYS.get(locale);
+        byte[] loaded = STATE.overlays.get(locale);
         if (loaded != null) return loaded;
-        if (CACHE_CHECKED.add(locale)) {
+        if (STATE.cacheChecked.add(locale)) {
             RemoteLocaleManifest.Entry entry = MANIFEST.entry(locale);
-            CACHE.load(MANIFEST.commit(), locale, entry).ifPresent(bytes -> OVERLAYS.put(locale, bytes));
+            CACHE.load(MANIFEST.commit(), locale, entry).ifPresent(bytes -> STATE.overlays.put(locale, bytes));
         }
-        return OVERLAYS.get(locale);
+        return STATE.overlays.get(locale);
     }
 
     private static void checkSelectedLocale(Minecraft minecraft) {
         if (!isEnabled() || minecraft == null || minecraft.getLanguageManager() == null) return;
-        String locale = minecraft.getLanguageManager().getSelected();
-        if (!isSupported(locale)) return;
+        String selected = minecraft.getLanguageManager().getSelected();
+        if (selected == null || selected.equals(settledLanguage)) return;
+        boolean settled = true;
+        for (String file : files(selected)) {
+            checkLocaleFile(minecraft, selected, file);
+            settled &= STATE.rejected.contains(file)
+                    || STATE.reloads.applied(token(file, MANIFEST.entry(file)));
+        }
+        if (settled) settledLanguage = selected;
+    }
+
+    /** Loads, downloads or reloads {@code locale}'s file, one of the files the {@code selected} language uses. */
+    private static void checkLocaleFile(Minecraft minecraft, String selected, String locale) {
+        if (STATE.retries.waiting(locale, System.nanoTime())) return;
 
         RemoteLocaleManifest.Entry entry = MANIFEST.entry(locale);
-        String token = locale + ":" + entry.sha256();
-        long now = System.nanoTime();
-        Long retryAfter = RETRY_AFTER.get(locale);
-        if (retryAfter != null) {
-            if (now < retryAfter) return;
-            RETRY_AFTER.remove(locale, retryAfter);
-        }
+        String token = token(locale, entry);
         if (loadedOverlay(locale) != null) {
-            requestReload(minecraft, locale, token);
+            requestReload(minecraft, selected, locale, token);
             return;
         }
-        if (REJECTED.contains(locale)) return;
+        if (STATE.rejected.contains(locale)) return;
 
         SharedOperation<byte[]> shared = shareOperation(
-                IN_FLIGHT, locale, () -> downloadAndCache(locale, entry));
+                STATE.inFlight, locale, () -> downloadAndCache(locale, entry));
         if (!shared.started()) return;
         CompletableFuture<byte[]> operation = shared.future();
         operation.whenComplete((bytes, failure) -> finishDownload(
-                minecraft, locale, token, operation, bytes, failure));
+                minecraft, selected, locale, token, operation, bytes, failure));
+    }
+
+    private static String token(String locale, RemoteLocaleManifest.Entry entry) {
+        return locale + ":" + entry.sha256();
     }
 
     private static CompletableFuture<byte[]> downloadAndCache(
@@ -138,23 +215,21 @@ public final class RemoteLocales {
     }
 
     private static void finishDownload(
-            Minecraft minecraft, String locale, String token,
+            Minecraft minecraft, String selected, String locale, String token,
             CompletableFuture<byte[]> operation, byte[] bytes, Throwable failure) {
-        DownloadCompletion completion = finishDownloadState(
-                IN_FLIGHT, RETRY_AFTER, OVERLAYS, locale, operation, bytes, failure,
-                System.nanoTime(), RETRY_DELAY_NANOS);
-        if (completion == DownloadCompletion.FAILED && permanent(failure)) {
-            REJECTED.add(locale);
-            RETRY_AFTER.remove(locale);
+        RemoteLocaleState.DownloadCompletion completion =
+                STATE.finishDownload(locale, operation, bytes, failure, System.nanoTime());
+        if (completion == RemoteLocaleState.DownloadCompletion.FAILED && permanent(failure)) {
+            STATE.reject(locale);
             Waypointer.LOGGER.warn(
                     "The {} language file does not match this build's manifest; English remains active",
                     locale, failure);
-        } else if (completion == DownloadCompletion.FAILED) {
+        } else if (completion == RemoteLocaleState.DownloadCompletion.FAILED) {
             Waypointer.LOGGER.debug(
                     "Could not download the selected language file; English remains active",
                     failure);
-        } else if (completion == DownloadCompletion.STORED) {
-            requestReload(minecraft, locale, token);
+        } else if (completion == RemoteLocaleState.DownloadCompletion.STORED) {
+            requestReload(minecraft, selected, locale, token);
         }
     }
 
@@ -164,31 +239,6 @@ public final class RemoteLocales {
             if (cause instanceof RemoteLocaleCache.RejectedException) return true;
         }
         return false;
-    }
-
-    static DownloadCompletion finishDownloadState(
-            ConcurrentHashMap<String, CompletableFuture<byte[]>> inFlight,
-            ConcurrentHashMap<String, Long> retryAfter,
-            ConcurrentHashMap<String, byte[]> overlays,
-            String locale, CompletableFuture<byte[]> operation,
-            byte[] bytes, Throwable failure, long nowNanos, long retryDelayNanos) {
-        Objects.requireNonNull(inFlight, "inFlight");
-        Objects.requireNonNull(retryAfter, "retryAfter");
-        Objects.requireNonNull(overlays, "overlays");
-        Objects.requireNonNull(locale, "locale");
-        Objects.requireNonNull(operation, "operation");
-        if (inFlight.get(locale) != operation) return DownloadCompletion.STALE;
-        try {
-            if (failure != null) {
-                retryAfter.put(locale, nowNanos + retryDelayNanos);
-                return DownloadCompletion.FAILED;
-            }
-            retryAfter.remove(locale);
-            overlays.put(locale, Objects.requireNonNull(bytes, "downloaded bytes"));
-            return DownloadCompletion.STORED;
-        } finally {
-            inFlight.remove(locale, operation);
-        }
     }
 
     static <T> SharedOperation<T> shareOperation(
@@ -210,53 +260,33 @@ public final class RemoteLocales {
     record SharedOperation<T>(CompletableFuture<T> future, boolean started) {
     }
 
-    private static void requestReload(Minecraft minecraft, String locale, String token) {
-        if (!RELOADS.begin(token)) return;
+    /** Reloads the {@code selected} language so it picks up {@code locale}'s file (its own or its parent's). */
+    private static void requestReload(Minecraft minecraft, String selected, String locale, String token) {
+        if (!STATE.reloads.begin(token)) return;
         minecraft.execute(() -> {
             if (minecraft.getLanguageManager() == null
-                    || !locale.equals(minecraft.getLanguageManager().getSelected())) {
-                RELOADS.finish(token, false);
+                    || !selected.equals(minecraft.getLanguageManager().getSelected())) {
+                STATE.reloads.finish(token, false);
                 return;
             }
             try {
                 minecraft.reloadResourcePacks().whenComplete((ignored, failure) ->
-                        finishReload(minecraft, locale, token, failure));
+                        finishReload(minecraft, selected, locale, token, failure));
             } catch (RuntimeException failure) {
-                finishReload(minecraft, locale, token, failure);
+                finishReload(minecraft, selected, locale, token, failure);
             }
         });
     }
 
     private static void finishReload(
-            Minecraft minecraft, String locale, String token, Throwable failure) {
-        String selectedLocale = minecraft == null || minecraft.getLanguageManager() == null
+            Minecraft minecraft, String selected, String locale, String token, Throwable failure) {
+        String selectedNow = minecraft == null || minecraft.getLanguageManager() == null
                 ? null : minecraft.getLanguageManager().getSelected();
-        ReloadCompletion completion = finishReloadState(
-                RELOADS, RETRY_AFTER, locale, token, selectedLocale, failure,
-                System.nanoTime(), RETRY_DELAY_NANOS);
+        RemoteLocaleState.ReloadCompletion completion =
+                STATE.finishReload(locale, selected, token, selectedNow, failure, System.nanoTime());
         if (completion.retryScheduled()) {
             Waypointer.LOGGER.debug("Could not reload the downloaded language file", failure);
         }
-    }
-
-    static ReloadCompletion finishReloadState(
-            RemoteLocaleReloadState reloads,
-            ConcurrentHashMap<String, Long> retryAfter,
-            String locale, String token, String selectedLocale, Throwable failure,
-            long nowNanos, long retryDelayNanos) {
-        Objects.requireNonNull(reloads, "reloads");
-        Objects.requireNonNull(retryAfter, "retryAfter");
-        Objects.requireNonNull(locale, "locale");
-        Objects.requireNonNull(token, "token");
-        boolean stillSelected = Objects.equals(locale, selectedLocale);
-        boolean applied = reloads.finishSelected(
-                token, locale, selectedLocale, failure == null);
-        if (stillSelected && failure != null) {
-            retryAfter.put(locale, nowNanos + retryDelayNanos);
-            return new ReloadCompletion(applied, true);
-        }
-        retryAfter.remove(locale);
-        return new ReloadCompletion(applied, false);
     }
 
     private static boolean isEnabled() {
@@ -270,14 +300,5 @@ public final class RemoteLocales {
     @FunctionalInterface
     interface OverlayStore {
         void store(byte[] bytes) throws IOException;
-    }
-
-    enum DownloadCompletion {
-        STALE,
-        FAILED,
-        STORED
-    }
-
-    record ReloadCompletion(boolean applied, boolean retryScheduled) {
     }
 }

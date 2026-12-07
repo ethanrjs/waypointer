@@ -1,5 +1,7 @@
 package com.babbur.waypointer.chat;
 
+
+import com.babbur.waypointer.text.CoordScanner;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;

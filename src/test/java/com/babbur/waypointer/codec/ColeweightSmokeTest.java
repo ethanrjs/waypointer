@@ -18,7 +18,7 @@ class ColeweightSmokeTest {
 
     @Test
     @EnabledIfSystemProperty(named = "coleweight.file", matches = ".+")
-    void imports_real_coleweight_export() throws Exception {
+    void importsRealColeweightExport() throws Exception {
         Path p = Path.of(System.getProperty("coleweight.file"));
         String json = Files.readString(p);
 

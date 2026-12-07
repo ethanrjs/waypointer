@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointPaint;
@@ -7,9 +8,8 @@ import com.babbur.waypointer.core.WaypointStyle;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
-import java.security.MessageDigest;
 import java.util.ArrayList;
-import java.util.HexFormat;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -17,6 +17,7 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -129,12 +130,18 @@ class V11CodecTest {
     }
 
     @Test
-    void theShippedStartingStatisticsArePinned() throws Exception {
-        assertNotNull(V11CompactCodec.model);
+    void aModelFileOtherThanTheShippedOneIsRefused() throws Exception {
+        byte[] shipped;
         try (InputStream in = V11CodecTest.class.getResourceAsStream(V11Model.RESOURCE)) {
-            String hash = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(in.readAllBytes()));
-            assertEquals("02468d7962b6aabc26feb60c929866cfa762a19e6662bee87803d75d663e08d2", hash);
+            assertNotNull(in);
+            shipped = in.readAllBytes();
         }
+        assertSame(shipped, V11Model.verified(shipped));
+        byte[] changed = shipped.clone();
+        changed[changed.length / 2] ^= 1;
+        assertThrows(IllegalStateException.class, () -> V11Model.verified(changed));
+        assertThrows(IllegalStateException.class,
+                () -> V11Model.verified(Arrays.copyOf(shipped, shipped.length - 1)));
     }
 
     @Test
@@ -169,7 +176,7 @@ class V11CodecTest {
     void aRouteLongerThanAnyImporterAcceptsIsRefusedAtExport() {
         WaypointGroup route = WaypointGroup.create("Long", "hub");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
-        for (int i = 0; i <= WaypointImporter.MAX_WAYPOINTS_PER_GROUP; i++) {
+        for (int i = 0; i <= ShareLimits.MAX_WAYPOINTS_PER_ROUTE; i++) {
             route.add(Waypoint.at(i, 64, 0));
         }
 
@@ -204,7 +211,7 @@ class V11CodecTest {
         topaz.setPaint(new WaypointPaint(palette, pixels));
         topaz.add(new Waypoint(1_000_000, -64, -1_000_000, "ナビ", 0xFF123456, 0, 100.0));
         topaz.add(new Waypoint(1_000_003, 300, -999_990, "", Waypoint.DEFAULT_COLOR, 0, 0.0,
-                Waypoint.TEMP_TIME, 5L));
+                TempMode.TIME, 5L));
 
         WaypointGroup room = WaypointGroup.create("FlameOfWar", "atlas");
         room.setRouteKind(WaypointGroup.RouteKind.DUNGEON);

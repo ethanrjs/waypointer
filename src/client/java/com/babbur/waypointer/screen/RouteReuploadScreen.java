@@ -1,9 +1,10 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.catalog.PublishedSources;
 import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.catalog.CatalogProtocol;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationManager;
@@ -14,6 +15,10 @@ import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.catalog.CatalogWorker;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -25,28 +30,28 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 /** Replaces a published route's waypoints with routes picked from the player's own list. */
 final class RouteReuploadScreen extends Screen implements RoutePickerHost {
     private static final int CONTENT_W = 392;
     private static final int MARGIN = 16;
-    private static final int LINE_H = 10;
+    private static final int LINE_H = Theme.LINE_H;
     private static final int MAX_ROWS = 6;
     private static final int MIN_LIST_H = 40;
     private static final int TIGHT_HEIGHT = 300;
 
     private final PublishedRouteEditScreen parent;
+    private final ClientServices services;
     private final WaypointerConfig config;
     private final RouteCatalogClient catalogClient;
     private final PublisherIdentity identity;
@@ -60,12 +65,13 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
     private int titleY, routesY, listY, listRows, listBottom, statusY, footerY;
 
     RouteReuploadScreen(
-            PublishedRouteEditScreen parent, WaypointerConfig config, RouteCatalogClient catalogClient,
+            PublishedRouteEditScreen parent, ClientServices services, RouteCatalogClient catalogClient,
             PublisherIdentity identity, CatalogPublicationRegistry registry,
             CatalogPublication publication) {
         super(Component.translatable("waypointer.screen.route_reupload.title"));
         this.parent = parent;
-        this.config = config;
+        this.services = services;
+        this.config = services.config();
         this.catalogClient = catalogClient;
         this.identity = identity;
         this.registry = registry;
@@ -82,7 +88,7 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
         int chrome = pad * 2 + LINE_H * 2 + headerGap + BTN_H + GAP_TIGHT + GAP + LINE_H + GAP + BTN_H;
         panelW = contentW + pad * 2;
         panelH = Math.min(Math.max(0, height - margin * 2),
-                chrome + PublishRouteList.height(Math.max(3, Math.min(MAX_ROWS, routes.size()))));
+                chrome + PublishRouteList.height(MathUtil.clamp(routes.size(), 3, MAX_ROWS)));
         panelX = Math.max(0, (width - panelW) / 2);
         panelY = Math.max(0, (height - panelH) / 2);
         contentX = panelX + pad;
@@ -92,8 +98,7 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
         footerY = panelY + panelH - pad - BTN_H;
         statusY = footerY - GAP - LINE_H;
         listBottom = Math.max(listY + MIN_LIST_H, statusY - GAP);
-        listRows = Math.max(1, Math.min(MAX_ROWS,
-                (listBottom - listY - PublishRouteList.PAD * 2) / PublishRouteList.ROW_H));
+        listRows = MathUtil.clamp((listBottom - listY - PublishRouteList.PAD * 2) / PublishRouteList.ROW_H, 1, MAX_ROWS);
 
         Component clearLabel = Component.translatable("waypointer.screen.route_reupload.action.clear");
         int clearW = GuiTokens.iconButtonWidth(font, clearLabel, Icons.Icon.CLOSE);
@@ -119,7 +124,7 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
     }
 
     void openPicker(Minecraft client) {
-        WaypointerScreen picker = new WaypointerScreen(WaypointerClient.manager(), config);
+        WaypointerScreen picker = new WaypointerScreen(services);
         picker.publishDraft = this;
         picker.selectedZoneId = routeKind() == WaypointGroup.RouteKind.DUNGEON
                 ? WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID
@@ -189,13 +194,15 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
 
     private void upload() {
         if (routes.isEmpty() || identity == null) return;
-        List<WaypointGroup> chosen = List.copyOf(routes);
+        // Routes are live client-thread objects: the worker encodes copies taken here.
+        List<WaypointGroup> chosen = routes.stream().map(WaypointGroup::exportSnapshot).toList();
+        List<String> chosenIds = routes.stream().map(WaypointGroup::id).toList();
         String zoneId = zoneIdFor(chosen);
         CatalogRouteUpdate metadata = parent.metadataUpdate();
         MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, parent.home(), publication,
                 "re-upload",
                 (progress, bodySent) -> CompletableFuture.supplyAsync(
-                                () -> CatalogProtocol.prepareCatalogPayload(chosen))
+                                () -> CatalogProtocol.prepareCatalogPayload(chosen), CatalogWorker.executor())
                         .thenCompose(prepared -> CatalogPublicationManager.update(
                                 catalogClient, parent.home().linker(), identity, registry, publication,
                                 replacementUpdate(metadata, prepared.payload(), zoneId),
@@ -203,17 +210,16 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
                 updated -> {
                     var sources = PublishedSources.active();
                     if (sources != null) {
-                        sources.remember(publication.routeId(), chosen.stream().map(WaypointGroup::id).toList());
+                        sources.remember(publication.routeId(), chosenIds);
                     }
                 }));
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0x80000000);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
-        graphics.text(font, GuiTokens.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
-        graphics.text(font, GuiTokens.ellipsize(font, Component.translatable(
+        Surfaces.dialog(graphics, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
+        graphics.text(font, TextFit.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
+        graphics.text(font, TextFit.ellipsize(font, Component.translatable(
                         "waypointer.screen.route_reupload.subtitle", publication.title()).getString(), contentW),
                 contentX, titleY + LINE_H + 1, TEXT_MUTED, false);
         int dividerY = routesY - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
@@ -231,7 +237,7 @@ final class RouteReuploadScreen extends Screen implements RoutePickerHost {
             long waypoints = routes.stream().mapToLong(WaypointGroup::size).sum();
             Component ready = Component.translatable("waypointer.screen.route_reupload.status.ready",
                     Counts.of("route", routes.size()), Counts.of("waypoint", waypoints));
-            graphics.text(font, GuiTokens.ellipsize(font, ready.getString(), contentW), contentX, statusY,
+            graphics.text(font, TextFit.ellipsize(font, ready.getString(), contentW), contentX, statusY,
                     TEXT_DIM, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);

@@ -16,11 +16,11 @@ class DungeonBossAreaTest {
 
     @Test
     void floorNumbersComeFromFloorZones() {
-        assertEquals(7, DungeonBossArea.floorNumber("dungeon_f7"));
-        assertEquals(3, DungeonBossArea.floorNumber("dungeon_m3"));
-        assertEquals(0, DungeonBossArea.floorNumber("dungeon"));
-        assertEquals(0, DungeonBossArea.floorNumber("arrow-trap"));
-        assertEquals(0, DungeonBossArea.floorNumber(null));
+        assertEquals(7, Zone.catacombsFloorNumber("dungeon_f7"));
+        assertEquals(3, Zone.catacombsFloorNumber("dungeon_m3"));
+        assertEquals(0, Zone.catacombsFloorNumber("dungeon"));
+        assertEquals(0, Zone.catacombsFloorNumber("arrow-trap"));
+        assertEquals(0, Zone.catacombsFloorNumber(null));
     }
 
     @Test
@@ -36,7 +36,7 @@ class DungeonBossAreaTest {
     }
 
     @Test
-    void bossRoutesOnlyShowInTheBoss() {
+    void floorRoutesOnlyShowInTheBoss() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup boss = WaypointGroup.create("F7 Boss", "dungeon_f7");
         boss.add(new Waypoint(69, 220, 41, "", Waypoint.DEFAULT_COLOR, Waypoint.FLAG_SKIP_ON_MINE, 0.0));
@@ -46,10 +46,10 @@ class DungeonBossAreaTest {
         manager.add(handMade);
         manager.onZoneChanged(Zone.fromId("dungeon_m7"));
 
-        assertEquals(List.of(handMade), manager.activeGroups());
+        assertEquals(List.of(), manager.activeGroups());
         manager.setInDungeonBoss(true);
         assertEquals(List.of(boss, handMade), manager.activeGroups());
         manager.setInDungeonBoss(false);
-        assertEquals(List.of(handMade), manager.activeGroups());
+        assertEquals(List.of(), manager.activeGroups());
     }
 }

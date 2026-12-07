@@ -152,7 +152,7 @@ class LocationInvariantTest {
         int playerListAdoptions = 0;
         for (int run = 0; run < 300; run++) {
             List<Zone> emitted = new ArrayList<>();
-            ScoreboardZoneResolver resolver = new ScoreboardZoneResolver(emitted::add);
+            HypixelApiZoneSource resolver = new HypixelApiZoneSource(emitted::add);
             resolver.updateWorld(new Object());
             List<String> areasThisWorld = new ArrayList<>();
             int steps = 0;
@@ -212,7 +212,7 @@ class LocationInvariantTest {
         List<String> sidebars = sidebarPool();
         for (int run = 0; run < 2_000; run++) {
             List<Zone> emitted = new ArrayList<>();
-            ScoreboardZoneResolver resolver = new ScoreboardZoneResolver(emitted::add);
+            HypixelApiZoneSource resolver = new HypixelApiZoneSource(emitted::add);
             resolver.updateWorld(new Object());
             for (int i = 0; i < 3; i++) resolver.acceptSidebar(sidebars.get(r.nextInt(sidebars.size())));
             String s = sidebars.get(r.nextInt(sidebars.size()));
@@ -228,7 +228,7 @@ class LocationInvariantTest {
         for (int i = 0; i <= text.length(); i++) {
             boolean inside = i > protectFrom && i < protectTo;
             if (!inside && r.nextInt(3) == 0) {
-                sb.append('§').append(CODES.charAt(r.nextInt(CODES.length())));
+                sb.append('\u00A7').append(CODES.charAt(r.nextInt(CODES.length())));
             }
             if (i < text.length()) sb.append(text.charAt(i));
         }

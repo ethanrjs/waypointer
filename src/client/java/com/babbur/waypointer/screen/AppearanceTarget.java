@@ -19,28 +19,35 @@ import java.util.function.Consumer;
 import com.babbur.waypointer.text.AmpersandFormatting;
 import net.minecraft.network.chat.Component;
 
-record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWrite, int color) {
+/**
+ * What the appearance editor edits: the style scope, its display name, and the matching paint
+ * scope for the painter, built from the same group and index so nothing has to be parsed back
+ * out of the scope key.
+ */
+record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWrite, int color,
+                        PaintScope paint) {
 
     static final int NO_COLOR = -1;
 
-    AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWrite) {
-        this(scope, name, afterWrite, NO_COLOR);
-    }
-
     static final List<String> ZONE_FAMILIES = List.of("dungeon", "mineshaft", "crystal_hollows");
-
     private static final Set<String> ROUTE_HIDDEN = Set.of("defaultWaypointColor");
 
     private static final Set<String> WAYPOINT_HIDDEN = Set.of(
             "defaultWaypointColor", "waypointSkipFadeMs", "colorSequenceWaypointsByRole",
             "sequencePreviousWaypointColor", "sequenceCurrentWaypointColor",
-            "sequenceNextWaypointColor", "dimSequenceContextWaypoints", "showRouteLines",
+            "sequenceNextWaypointColor", "dimSequenceContextWaypoints", "sequencePreviousOpacity",
+            "sequenceContextOpacity", "showRouteLines",
             "useEtherwarpHeight", "routeLineColor", "routeMinRenderDistance",
             "routeMaxRenderDistance", "routeLineWidth", "routeLineOpacity", "routeLineDashed",
             "hideTracerOnStaticRoutes", "showRouteProgress");
 
+    AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWrite) {
+        this(scope, name, afterWrite, NO_COLOR, PaintScope.GLOBAL);
+    }
+
     static AppearanceTarget zone(WaypointerConfig config, String zoneKey) {
-        return new AppearanceTarget(AppearanceScope.zone(config, zoneKey), zoneLabel(zoneKey), () -> { });
+        return new AppearanceTarget(AppearanceScope.zone(config, zoneKey), zoneLabel(zoneKey), () -> { },
+                NO_COLOR, PaintScope.zone(zoneKey));
     }
 
     static AppearanceTarget route(ActiveGroupManager manager, WaypointerConfig config,
@@ -58,7 +65,7 @@ record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWri
         });
         int color = stored.isEmpty() ? stored.staticColor() : stored.get(0).color();
         return new AppearanceTarget(scope, Component.literal(AmpersandFormatting.translate(stored.name())),
-                afterWrite, color & 0xFFFFFF);
+                afterWrite, color & 0xFFFFFF, PaintScope.route(stored));
     }
 
     static AppearanceTarget waypoint(ActiveGroupManager manager, WaypointerConfig config,
@@ -72,7 +79,8 @@ record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWri
                 ? Component.translatable("waypointer.screen.appearance.waypoint_number",
                         group.displayIndexLabel(index).replaceFirst("^#", ""))
                 : Component.literal(AmpersandFormatting.translate(label));
-        return new AppearanceTarget(scope, name, afterWrite, group.get(index).color() & 0xFFFFFF);
+        return new AppearanceTarget(scope, name, afterWrite, group.get(index).color() & 0xFFFFFF,
+                PaintScope.waypoint(group, index));
     }
 
     Component coloredName() {

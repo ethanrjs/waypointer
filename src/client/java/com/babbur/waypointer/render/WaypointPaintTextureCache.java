@@ -23,7 +23,7 @@ public final class WaypointPaintTextureCache {
     private static final int MAX_TEXTURES = 64;
     public static final int MAX_RETAINED_ACTIVE_TEXTURES = 256;
     private static int activeCapacity = MAX_TEXTURES;
-    private static final Set<WaypointPaint> RETAINED_PAINTS = new LinkedHashSet<>();
+    private static final Set<WaypointPaint> RESERVED_PAINTS = new LinkedHashSet<>();
     private static final AtomicLong SEQUENCE = new AtomicLong();
     private static final Map<WaypointPaint, Entry> CACHE =
             new LinkedHashMap<>(16, 0.75f, true);
@@ -33,28 +33,28 @@ public final class WaypointPaintTextureCache {
     private WaypointPaintTextureCache() {}
 
     public static int reserveForActivePaints(Iterable<WaypointPaint> paints) {
-        int overflow = selectRetainedPaints(paints, RETAINED_PAINTS);
-        activeCapacity = Math.max(MAX_TEXTURES, RETAINED_PAINTS.size());
+        int overflow = selectReservedPaints(paints, RESERVED_PAINTS);
+        activeCapacity = Math.max(MAX_TEXTURES, RESERVED_PAINTS.size());
         evictOldTextures();
         return overflow;
     }
 
-    public static void resetRetainedReservation() {
-        if (RETAINED_PAINTS.isEmpty() && activeCapacity == MAX_TEXTURES) return;
-        RETAINED_PAINTS.clear();
+    public static void resetReservation() {
+        if (RESERVED_PAINTS.isEmpty() && activeCapacity == MAX_TEXTURES) return;
+        RESERVED_PAINTS.clear();
         activeCapacity = MAX_TEXTURES;
         evictOldTextures();
     }
 
-    static boolean isRetained(WaypointPaint paint) {
-        return RETAINED_PAINTS.contains(paint);
+    static boolean isReserved(WaypointPaint paint) {
+        return RESERVED_PAINTS.contains(paint);
     }
 
-    static Entry getRetained(WaypointPaint paint) {
-        return isRetained(paint) ? get(paint) : null;
+    static Entry getReserved(WaypointPaint paint) {
+        return isReserved(paint) ? get(paint) : null;
     }
 
-    static int selectRetainedPaints(Iterable<WaypointPaint> paints, Set<WaypointPaint> selected) {
+    static int selectReservedPaints(Iterable<WaypointPaint> paints, Set<WaypointPaint> selected) {
         selected.clear();
         int overflow = 0;
         if (paints == null) return 0;
@@ -69,7 +69,7 @@ public final class WaypointPaintTextureCache {
     public static void clear() {
         List<Entry> entries = List.copyOf(CACHE.values());
         CACHE.clear();
-        RETAINED_PAINTS.clear();
+        RESERVED_PAINTS.clear();
         activeCapacity = MAX_TEXTURES;
         for (Entry entry : entries) releaseEntry(entry);
     }
@@ -146,7 +146,7 @@ public final class WaypointPaintTextureCache {
     private static void evictOldTextures() {
         while (CACHE.size() > activeCapacity) {
             Map.Entry<WaypointPaint, Entry> eviction =
-                    selectEvictionEntry(CACHE, RETAINED_PAINTS);
+                    selectEvictionEntry(CACHE, RESERVED_PAINTS);
             if (eviction == null) return;
             Entry entry = eviction.getValue();
             CACHE.remove(eviction.getKey());

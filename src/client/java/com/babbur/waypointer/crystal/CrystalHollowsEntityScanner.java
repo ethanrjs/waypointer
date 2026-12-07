@@ -132,6 +132,8 @@ public final class CrystalHollowsEntityScanner {
             return Optional.of(new NamedAnchor("Boss Corleone",
                     CrystalHollowsEntityAnchor.match("Boss Corleone").orElseThrow(), false));
         }
+        // A listed player is a real one whatever rank or suffix the display name wraps around it.
+        if (playerNames.contains(cleanName(player.getName().getString()))) return Optional.empty();
         String[] names = {entity.getName().getString(), entity.getDisplayName().getString()};
         for (String name : names) {
             Optional<CrystalHollowsEntityAnchor.Match> match = CrystalHollowsEntityAnchor.match(name);

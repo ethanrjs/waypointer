@@ -26,7 +26,7 @@ class WaypointPaintTextureCacheTest {
         for (int i = 0; i < 257; i++) paints.add(WaypointPaint.solid(i));
         LinkedHashSet<WaypointPaint> selected = new LinkedHashSet<>();
 
-        int overflow = WaypointPaintTextureCache.selectRetainedPaints(paints, selected);
+        int overflow = WaypointPaintTextureCache.selectReservedPaints(paints, selected);
 
         assertEquals(1, overflow);
         assertEquals(WaypointPaintTextureCache.MAX_RETAINED_ACTIVE_TEXTURES, selected.size());

@@ -1,5 +1,7 @@
 package com.babbur.waypointer.core;
 
+import com.babbur.waypointer.util.PreciseCoords;
+
 public record Waypoint(
         int x,
         int y,
@@ -8,12 +10,13 @@ public record Waypoint(
         int color,
         int flags,
         double customRadius,
-        int tempMode,
+        TempMode tempMode,
         long expiresAtMillis,
         int preciseX,
         int preciseY,
         int preciseZ,
-        WaypointStyle styleOverride) {
+        WaypointStyle styleOverride,
+        String sender) {
 
     public static final int FLAG_HIDE_BEACON  = 1;
     public static final int FLAG_HIDE_NAME    = 1 << 1;
@@ -57,41 +60,50 @@ public record Waypoint(
             | FLAG_DISABLED
             | FLAG_STEP_ANY_ORDER;
 
-    public static final int TEMP_NONE = 0;
-    public static final int TEMP_TIME = 1;
-    public static final int TEMP_UNTIL_REACHED = 2;
-    public static final int TEMP_UNTIL_LEAVE = 3;
-
     public static final int DEFAULT_COLOR = 0x4FE05A;
     public static final double MIN_REACH_RADIUS = 0.5;
     public static final double DEFAULT_REACH_RADIUS = 3.0;
     public static final double MAX_REACH_RADIUS = 100.0;
-    public static final int PRECISE_SCALE = 16;
+    public static final int PRECISE_SCALE = PreciseCoords.SCALE;
     private static final int PRECISE_BLOCK_CENTER_OFFSET = PRECISE_SCALE / 2;
     public static final int MIN_BLOCK_COORDINATE = -134_217_728;
     public static final int MAX_BLOCK_COORDINATE = 134_217_727;
 
+    /**
+     * {@code x}, {@code y} and {@code z} always follow the precise sixteenths, which are the
+     * position; the block arguments are accepted for the constructors' shape only. {@code sender}
+     * is the chat player a temporary waypoint came from, empty otherwise; it is never saved or shared.
+     */
     public Waypoint {
         styleOverride = styleOverride == null ? WaypointStyle.EMPTY : styleOverride;
+        tempMode = tempMode == null ? TempMode.NONE : tempMode;
         name = name == null ? "" : name;
+        sender = sender == null ? "" : sender;
         customRadius = normalizeCustomRadius(customRadius);
         x = blockCoordinateFromPrecise(preciseX);
         y = blockCoordinateFromPrecise(preciseY);
         z = blockCoordinateFromPrecise(preciseZ);
     }
 
+    public Waypoint(int x, int y, int z, String name, int color, int flags,
+                    double customRadius, TempMode tempMode, long expiresAtMillis,
+                    int preciseX, int preciseY, int preciseZ, WaypointStyle styleOverride) {
+        this(x, y, z, name, color, flags, customRadius, tempMode, expiresAtMillis,
+                preciseX, preciseY, preciseZ, styleOverride, "");
+    }
+
     public Waypoint(int x, int y, int z, String name, int color, int flags, double customRadius) {
-        this(x, y, z, name, color, flags, customRadius, TEMP_NONE, 0L);
+        this(x, y, z, name, color, flags, customRadius, TempMode.NONE, 0L);
     }
 
     public Waypoint(int x, int y, int z, String name, int color, int flags,
-                    double customRadius, int tempMode, long expiresAtMillis) {
+                    double customRadius, TempMode tempMode, long expiresAtMillis) {
         this(x, y, z, name, color, flags, customRadius, tempMode, expiresAtMillis,
                 preciseBlockCenter(x), preciseBlockCenter(y), preciseBlockCenter(z));
     }
 
     public Waypoint(int x, int y, int z, String name, int color, int flags,
-                    double customRadius, int tempMode, long expiresAtMillis,
+                    double customRadius, TempMode tempMode, long expiresAtMillis,
                     int preciseX, int preciseY, int preciseZ) {
         this(x, y, z, name, color, flags, customRadius, tempMode, expiresAtMillis,
                 preciseX, preciseY, preciseZ, WaypointStyle.EMPTY);
@@ -99,7 +111,16 @@ public record Waypoint(
 
     public Waypoint withStyleOverride(WaypointStyle style) {
         return new Waypoint(x, y, z, name, color, flags, customRadius, tempMode,
-                expiresAtMillis, preciseX, preciseY, preciseZ, style);
+                expiresAtMillis, preciseX, preciseY, preciseZ, style, sender);
+    }
+
+    public Waypoint withSender(String newSender) {
+        return new Waypoint(x, y, z, name, color, flags, customRadius, tempMode,
+                expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride, newSender);
+    }
+
+    public boolean hasSender() {
+        return !sender.isEmpty();
     }
 
     public static Waypoint at(int x, int y, int z) {
@@ -109,6 +130,17 @@ public record Waypoint(
     public static double normalizeCustomRadius(double radius) {
         if (!Double.isFinite(radius) || radius <= 0.0) return 0.0;
         return Math.min(radius, MAX_REACH_RADIUS);
+    }
+
+    /**
+     * A reach radius someone chose for one waypoint: 0 (or anything not positive) means the route's
+     * default, and a positive value is kept between {@link #MIN_REACH_RADIUS} and
+     * {@link #MAX_REACH_RADIUS}, the range a route radius allows. Decoders keep using
+     * {@link #normalizeCustomRadius}, so shares that already carry smaller radii still read.
+     */
+    public static double normalizeEditedCustomRadius(double radius) {
+        if (!Double.isFinite(radius) || radius <= 0.0) return 0.0;
+        return Math.clamp(radius, MIN_REACH_RADIUS, MAX_REACH_RADIUS);
     }
 
     public static double normalizeDefaultRadius(double radius) {
@@ -125,7 +157,7 @@ public record Waypoint(
     }
 
     public boolean isTemp() {
-        return tempMode != TEMP_NONE;
+        return tempMode.isTemporary();
     }
 
     public boolean isSubwaypoint() {
@@ -137,47 +169,42 @@ public record Waypoint(
     }
 
     public boolean isExpired(long nowMillis) {
-        return tempMode == TEMP_TIME && expiresAtMillis > 0 && nowMillis >= expiresAtMillis;
+        return tempMode == TempMode.TIME && expiresAtMillis > 0 && nowMillis >= expiresAtMillis;
     }
 
-    public static int normalizeTempMode(int mode) {
-        if (mode < TEMP_TIME || mode > TEMP_UNTIL_LEAVE) return TEMP_UNTIL_REACHED;
-        return mode;
+    /** The block position as {@code "x, y, z"}, the way labels, chat and screens show it. */
+    public String coordinatesText() {
+        return coordinatesText(x, y, z);
     }
 
-    public static String tempModeName(int mode) {
-        return switch (mode) {
-            case TEMP_TIME          -> "TIME";
-            case TEMP_UNTIL_REACHED -> "REACH";
-            case TEMP_UNTIL_LEAVE   -> "LEAVE";
-            default -> "?";
-        };
+    public static String coordinatesText(int x, int y, int z) {
+        return x + ", " + y + ", " + z;
     }
 
     public Waypoint withName(String newName) {
         return new Waypoint(x, y, z, newName, color, flags, customRadius,
-                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride);
+                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride, sender);
     }
 
     public Waypoint withColor(int newColor) {
         return new Waypoint(x, y, z, name, newColor, flags, customRadius,
-                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride);
+                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride, sender);
     }
 
     public Waypoint withFlags(int newFlags) {
         return new Waypoint(x, y, z, name, color, newFlags, customRadius,
-                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride);
+                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride, sender);
     }
 
     public Waypoint withRadius(double newRadius) {
         return new Waypoint(x, y, z, name, color, flags, newRadius,
-                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride);
+                tempMode, expiresAtMillis, preciseX, preciseY, preciseZ, styleOverride, sender);
     }
 
     public Waypoint withPos(int nx, int ny, int nz) {
         return new Waypoint(nx, ny, nz, name, color, flags, customRadius,
                 tempMode, expiresAtMillis, preciseBlockCenter(nx), preciseBlockCenter(ny),
-                preciseBlockCenter(nz), styleOverride);
+                preciseBlockCenter(nz), styleOverride, sender);
     }
 
     /** The same waypoint moved by whole blocks, keeping its position within the block. */
@@ -186,9 +213,21 @@ public record Waypoint(
                 preciseZ + dz * PRECISE_SCALE);
     }
 
+    /** This waypoint with its sixteenths position mapped through {@code transform}; nothing else changes. */
+    public Waypoint withPreciseTransform(PreciseTransform transform) {
+        int[] mapped = transform.apply(preciseX, preciseY, preciseZ);
+        return withPreciseSixteenths(mapped[0], mapped[1], mapped[2]);
+    }
+
+    /** Maps a sixteenths position to another, for example into or out of a rotated structure. */
+    @FunctionalInterface
+    public interface PreciseTransform {
+        int[] apply(int preciseX, int preciseY, int preciseZ);
+    }
+
     public Waypoint withPreciseSixteenths(int nextPreciseX, int nextPreciseY, int nextPreciseZ) {
         return new Waypoint(x, y, z, name, color, flags, customRadius,
-                tempMode, expiresAtMillis, nextPreciseX, nextPreciseY, nextPreciseZ, styleOverride);
+                tempMode, expiresAtMillis, nextPreciseX, nextPreciseY, nextPreciseZ, styleOverride, sender);
     }
 
     public double centerX() {
@@ -212,19 +251,9 @@ public record Waypoint(
                 || preciseZ != preciseBlockCenter(z);
     }
 
-    /**
-     * Mirrors a sixteenths coordinate on one axis the way whole blocks mirror: block {@code b}
-     * goes to block {@code -b}, and the offset inside the block is reflected with the exact block
-     * centre kept in place. So block centres stay centres, every point stays inside its mirrored
-     * block (faces included), and mirroring twice gives the input back. Rotations of dungeon rooms
-     * and Crystal Hollows structures are built from this.
-     */
+    /** See {@link PreciseCoords#mirror}. */
     public static int mirrorPrecise(int precise) {
-        int block = Math.floorDiv(precise, PRECISE_SCALE);
-        int offset = Math.floorMod(precise, PRECISE_SCALE);
-        int centre = PRECISE_SCALE / 2;
-        int mirrored = offset == centre || offset == centre - 1 ? offset : PRECISE_SCALE - 1 - offset;
-        return -block * PRECISE_SCALE + mirrored;
+        return PreciseCoords.mirror(precise);
     }
 
     public static int snapToPreciseSixteenths(double coordinate) {
@@ -245,9 +274,9 @@ public record Waypoint(
         return withFlags(nextFlags);
     }
 
-    public Waypoint withTemp(int mode, long expiresAt) {
+    public Waypoint withTemp(TempMode mode, long expiresAt) {
         return new Waypoint(x, y, z, name, color, flags, customRadius, mode, expiresAt,
-                preciseX, preciseY, preciseZ, styleOverride);
+                preciseX, preciseY, preciseZ, styleOverride, sender);
     }
 
     public static int preciseBlockCenter(int blockCoordinate) {

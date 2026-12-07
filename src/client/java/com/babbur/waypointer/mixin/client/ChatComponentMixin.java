@@ -1,5 +1,6 @@
 package com.babbur.waypointer.mixin.client;
 
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.chat.WaypointerContributorBadge;
 import net.minecraft.client.gui.components.ChatComponent;
@@ -12,12 +13,15 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
 public abstract class ChatComponentMixin {
     @ModifyVariable(method = "addServerSystemMessage", at = @At("HEAD"), argsOnly = true)
     private Component waypointer$badgeServerSystemMessage(Component message) {
-        return WaypointerContributorBadge.apply(message, WaypointerClient.config());
+        ClientServices services = WaypointerClient.services();
+        return WaypointerContributorBadge.apply(message, services == null ? null : services.config());
     }
 
     @ModifyVariable(method = "addPlayerMessage", at = @At("HEAD"), argsOnly = true)
     private Component waypointer$badgePlayerMessage(Component message) {
-        Component badged = WaypointerContributorBadge.apply(message, WaypointerClient.config());
-        return WaypointerClient.decorateChatImport(badged);
+        ClientServices services = WaypointerClient.services();
+        if (services == null) return WaypointerContributorBadge.apply(message, null);
+        Component badged = WaypointerContributorBadge.apply(message, services.config());
+        return services.chatImportDetector().decorate(badged);
     }
 }

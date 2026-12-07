@@ -1,13 +1,14 @@
 {
     "required": true,
     "package": "com.babbur.waypointer.mixin.client",
-    "compatibilityLevel": "JAVA_21",
+    "compatibilityLevel": "JAVA_25",
     "client": [
         "ChatComponentMixin",
         "ClientLanguageMixin",
         "ClientPacketListenerMixin",
         "ConnectionMixin",
         "ContributorNameTagMixin",
+        "GameRendererLevelMixin",
         "GameRendererMixin",
         "GuiRendererMixin",
         "MinecraftMixin",

@@ -3,6 +3,10 @@ package com.babbur.waypointer.codec;
 import java.util.HashMap;
 import java.util.Map;
 
+/**
+ * Zone ids the wire formats name by index. Part of the wire format: entries are only ever
+ * appended, never reordered, removed or renamed (aliases included).
+ */
 public final class CodecZoneDictionary {
 
     private static final String[] IDS = {
@@ -99,15 +103,13 @@ public final class CodecZoneDictionary {
 
     static {
         for (int i = 0; i < IDS.length; i++) {
-            String previous = IDS[i] == null ? null : IDS[i].intern();
-            if (previous == null || previous.isEmpty()) {
+            String id = IDS[i];
+            if (id == null || id.isEmpty()) {
                 throw new IllegalStateException("blank zone dictionary entry at " + i);
             }
-            Integer old = INDEX_BY_ID.put(previous, i);
-            if (old != null) {
-                throw new IllegalStateException("duplicate zone dictionary entry: " + previous);
+            if (INDEX_BY_ID.put(id, i) != null) {
+                throw new IllegalStateException("duplicate zone dictionary entry: " + id);
             }
-            IDS[i] = previous;
         }
     }
 

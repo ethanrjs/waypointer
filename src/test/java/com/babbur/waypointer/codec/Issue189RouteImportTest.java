@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class Issue189RouteImportTest {
 
     private static String route() throws Exception {
-        return Files.readString(Path.of("src/test/resources/fixtures/issue-189-coleweight-route.json"));
+        return Files.readString(Path.of(System.getProperty("waypointer.projectDir", "."), "src/test/resources/fixtures/issue-189-coleweight-route.json"));
     }
 
     @Test

@@ -9,6 +9,7 @@ import com.babbur.waypointer.crystal.CrystalHollowsStructure;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 import com.babbur.waypointer.dungeon.data.DungeonRoomCatalogEntry;
+import net.minecraft.network.chat.Component;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,12 +24,7 @@ public final class WaypointerZoneCatalog {
     static final String TEMPORARY_ZONE_ID = "__temporary__";
     static final String DUNGEON_ROOMS_ZONE_ID = "__dungeon_rooms__";
     private static final String STRUCTURE_BROWSE_PREFIX = "__structure_browse__";
-
-    private static final String TEMPORARY_ZONE_LABEL = "Temporary";
-    private static final String DUNGEON_ROOMS_LABEL = "Dungeon Rooms";
-    private static final String DUNGEON_ROOM_LABEL_PREFIX = "Dungeons: ";
-
-    private WaypointerZoneCatalog() {}
+    private static final String CRYSTAL_HOLLOWS_ZONE_ID = "crystal_hollows";
 
     /*
      * The menu opens on the player's current island (issue #198). If they pick another island in
@@ -36,6 +32,8 @@ public final class WaypointerZoneCatalog {
      */
     private static String rememberedArea;
     private static String rememberedSelection;
+
+    private WaypointerZoneCatalog() {}
 
     static String initialSelectedZoneId(ActiveGroupManager manager) {
         List<String> ids = zoneIdsForManager(manager);
@@ -74,7 +72,7 @@ public final class WaypointerZoneCatalog {
     public static String areaKey(String zoneId) {
         if (zoneId == null) return Zone.UNKNOWN.id();
         if (isDungeonRoomZone(zoneId)) return DUNGEON_ROOMS_ZONE_ID;
-        if (CrystalHollowsStructureZones.isStructureZone(zoneId)) return "crystal_hollows";
+        if (CrystalHollowsStructureZones.isStructureZone(zoneId)) return CRYSTAL_HOLLOWS_ZONE_ID;
         return Zone.routeZoneKey(zoneId);
     }
 
@@ -106,7 +104,7 @@ public final class WaypointerZoneCatalog {
                 && !out.contains(currentSelection)) {
             out.add(currentSelection);
         }
-        if ("crystal_hollows".equals(currentSelection)
+        if (CRYSTAL_HOLLOWS_ZONE_ID.equals(currentSelection)
                 && (CrystalHollowsStructureZones.isStructureZone(currentStructureZoneId)
                     || isStructureBrowseZone(currentStructureZoneId))) {
             out.add(currentStructureZoneId);
@@ -149,6 +147,8 @@ public final class WaypointerZoneCatalog {
         return zoneId != null && zoneId.startsWith(STRUCTURE_BROWSE_PREFIX);
     }
 
+    static final String GENERIC_CATACOMBS_ZONE_ID = "dungeon";
+
     static List<String> zoneIdsForManager(ActiveGroupManager manager) {
         List<String> zones = new ArrayList<>();
         zones.add(TEMPORARY_ZONE_ID);
@@ -177,6 +177,9 @@ public final class WaypointerZoneCatalog {
             }
         }
         for (Zone zone : Zone.knownZones()) {
+            // The generic Catacombs zone is the Entrance floor (or a floor not read yet): it has
+            // no boss room, so it is not offered for routes.
+            if (GENERIC_CATACOMBS_ZONE_ID.equals(zone.id())) continue;
             if (!zones.contains(zone.id())) zones.add(zone.id());
         }
         if (!dungeonRooms.isEmpty()) zones.add(DUNGEON_ROOMS_ZONE_ID);
@@ -247,10 +250,14 @@ public final class WaypointerZoneCatalog {
                 if (zoneId.equals(structureMenuZoneId(structure))) return structure.displayName();
             }
         }
-        if (isTemporaryZone(zoneId)) return TEMPORARY_ZONE_LABEL;
-        if (isDungeonRoomsZone(zoneId)) return DUNGEON_ROOMS_LABEL;
+        if (isTemporaryZone(zoneId)) {
+            return Component.translatable("waypointer.screen.main.route.temporary").getString();
+        }
+        if (isDungeonRoomsZone(zoneId)) return Component.translatable("waypointer.zone.dungeon_rooms").getString();
         DungeonRoomCatalogEntry catalogEntry = DungeonRoomData.entry(zoneId);
-        if (catalogEntry != null) return DUNGEON_ROOM_LABEL_PREFIX + catalogEntry.displayName();
+        if (catalogEntry != null) {
+            return Component.translatable("waypointer.zone.dungeon_room", catalogEntry.displayName()).getString();
+        }
         return Zone.fromId(zoneId).displayName();
     }
 
@@ -276,10 +283,7 @@ public final class WaypointerZoneCatalog {
     }
 
     static boolean isCatacombsOrMasterModeZone(String zoneId) {
-        String id = Zone.canonicalId(zoneId);
-        return id.equals("dungeon")
-                || id.startsWith("dungeon_f")
-                || id.startsWith("dungeon_m");
+        return Zone.isCatacombsFloor(Zone.canonicalId(zoneId));
     }
 
     public static boolean retargetRoute(WaypointGroup group, String zoneId) {
@@ -307,10 +311,10 @@ public final class WaypointerZoneCatalog {
         return selectedZoneId == null ? Zone.UNKNOWN.id() : selectedZoneId;
     }
 
-    static String newRouteBlockedNotice(String selectedZoneId) {
-        return isDungeonRoomsZone(selectedZoneId)
-                ? "Stand in a detected dungeon room to create a room route."
-                : "Choose a route zone first.";
+    static Component newRouteBlockedNotice(String selectedZoneId) {
+        return Component.translatable(isDungeonRoomsZone(selectedZoneId)
+                ? "waypointer.screen.main.new_route.blocked.room"
+                : "waypointer.screen.main.new_route.blocked.zone");
     }
 
     static String importTargetZoneId(String selectedZoneId, String currentZoneId) {

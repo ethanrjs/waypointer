@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class WaypointCodecDebugTest {
 
     @Test
-    void debug_groups_match_normal_decode() {
+    void debugGroupsMatchNormalDecode() {
         WaypointGroup g = sampleGroup();
         String encoded = WaypointCodec.encode(List.of(g));
 
@@ -26,7 +26,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void input_and_payload_char_counts_are_consistent() {
+    void inputAndPayloadCharCountsAreConsistent() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup()));
         DecodeDebug d = WaypointCodec.debugDecode(encoded);
 
@@ -39,36 +39,36 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void header_identifies_general_route_and_debug_reports_names() {
+    void headerIdentifiesGeneralRouteAndDebugReportsNames() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup()), WaypointCodec.Options.WITH_NAMES);
         DecodeDebug d = WaypointCodec.debugDecode(encoded);
 
-        assertEquals(WaypointCodec.V10_WIRE_VERSION, d.version(),
+        assertEquals(V9Wire.V10, d.version(),
                 "encoder must stamp the current wire version");
         assertEquals(0, d.headerByte() & 0b1100_0000,
                 "reserved high bits must stay 0");
         assertTrue(d.includesNames());
         assertFalse(d.hasLabel(),     "no label set on this export -- bit 7 must be 0");
-        assertFalse(d.reservedBit6(), "reserved bit 6 must never be set by the current encoder");
-        assertFalse(d.reservedBit7(), "reserved bit 7 must never be set by the current encoder");
+        assertFalse(d.coordinateOnly(), "reserved bit 6 must never be set by the current encoder");
+        assertFalse(d.headerBit7(), "reserved bit 7 must never be set by the current encoder");
     }
 
     @Test
-    void header_byte_marks_v10_general_body_when_waypoint_names_are_excluded() {
+    void headerByteMarksV10GeneralBodyWhenWaypointNamesAreExcluded() {
         String encoded = encodeGeneral(sampleGroup(), WaypointCodec.Options.NO_NAMES);
         DecodeDebug d = WaypointCodec.debugDecode(encoded);
 
-        assertEquals(WaypointCodec.V10_WIRE_VERSION, d.version());
+        assertEquals(V9Wire.V10, d.version());
         assertEquals(V10GeneralRouteCodec.CONTENT_KIND,
-                WaypointCodec.v9ContentKind(d.headerByte()));
+                V9Wire.contentKind(d.headerByte()));
         assertFalse(d.includesNames());
         assertFalse(d.hasLabel());
-        assertFalse(d.reservedBit6());
-        assertFalse(d.reservedBit7());
+        assertFalse(d.coordinateOnly());
+        assertFalse(d.headerBit7());
     }
 
     @Test
-    void label_round_trips_through_header_bit_and_decoded_field() {
+    void labelRoundTripsThroughHeaderBitAndDecodedField() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup()),
                 WaypointCodec.Options.builder().label("Boss path -- F7").build());
         DecodeDebug d = WaypointCodec.debugDecode(encoded);
@@ -80,7 +80,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void empty_label_clears_header_bit() {
+    void emptyLabelClearsHeaderBit() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup()),
                 WaypointCodec.Options.builder().label("").build());
         DecodeDebug d = WaypointCodec.debugDecode(encoded);
@@ -90,7 +90,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void group_flags_byte_decodes_into_labeled_fields() {
+    void groupFlagsByteDecodesIntoLabeledFields() {
         WaypointGroup g = WaypointGroup.create("custom", "zone");
         g.add(Waypoint.at(10, 70, 20));
         g.setDefaultRadius(5.5);
@@ -116,7 +116,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void coord_mode_debug_round_trips_in_bounds_yoyo_routes() {
+    void coordModeDebugRoundTripsInBoundsYoyoRoutes() {
 
         WaypointGroup g = WaypointGroup.create("yoyo", "zone");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -139,7 +139,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void coord_mode_falls_back_when_out_of_fixed_bounds() {
+    void coordModeFallsBackWhenOutOfFixedBounds() {
         WaypointGroup g = WaypointGroup.create("far", "zone");
         g.add(Waypoint.at(0, 70, 0));
         g.add(Waypoint.at(1_000_000, 70, 1_000_000));
@@ -152,7 +152,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void coord_and_body_block_bytes_are_measured_separately() {
+    void coordAndBodyBlockBytesAreMeasuredSeparately() {
         WaypointGroup g = WaypointGroup.create("blocks", "zone");
         for (int i = 0; i < 12; i++) {
             g.add(new Waypoint(i * 3, 70, i * 2, "pt" + i,
@@ -170,7 +170,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void waypoint_flag_byte_reflects_per_point_fields() {
+    void waypointFlagByteReflectsPerPointFields() {
         WaypointGroup g = WaypointGroup.create("flags", "zone");
 
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -209,14 +209,14 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void string_pool_starts_with_empty_string() {
+    void stringPoolStartsWithEmptyString() {
         DecodeDebug d = WaypointCodec.debugDecode(WaypointCodec.encode(List.of(sampleGroup())));
         assertFalse(d.stringPool().isEmpty(), "pool should be non-empty");
         assertEquals("", d.stringPool().get(0), "pool slot 0 reserved for empty string");
     }
 
     @Test
-    void multiple_groups_appear_in_wire_order() {
+    void multipleGroupsAppearInWireOrder() {
         WaypointGroup a = WaypointGroup.create("alpha", "z");  a.add(Waypoint.at(0, 70, 0));
         WaypointGroup b = WaypointGroup.create("bravo", "z");  b.add(Waypoint.at(1, 70, 1));
         WaypointGroup c = WaypointGroup.create("charlie", "z"); c.add(Waypoint.at(2, 70, 2));
@@ -231,7 +231,7 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void rejects_non_codec_input() {
+    void rejectsNonCodecInput() {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.debugDecode("hello world"));
         assertTrue(e.getMessage().contains(WaypointCodec.MAGIC),
@@ -239,12 +239,12 @@ class WaypointCodecDebugTest {
     }
 
     @Test
-    void rejects_null_input() {
+    void rejectsNullInput() {
         assertThrows(IllegalArgumentException.class, () -> WaypointCodec.debugDecode(null));
     }
 
     @Test
-    void rejects_truncated_payload() {
+    void rejectsTruncatedPayload() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup()));
 
         String truncated = encoded.substring(0, WaypointCodec.MAGIC.length()

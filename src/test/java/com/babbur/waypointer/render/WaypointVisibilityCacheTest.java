@@ -36,4 +36,21 @@ class WaypointVisibilityCacheTest {
         assertTrue(cache.getOrCompute(waypoint, () -> checks.incrementAndGet() > 0));
         assertEquals(2, checks.get());
     }
+
+    @Test
+    void smallCameraMovesWithinATickKeepResultsButLargerOnesRetake() {
+        WaypointVisibilityCache cache = new WaypointVisibilityCache();
+        Waypoint waypoint = Waypoint.at(1, 2, 3);
+        AtomicInteger checks = new AtomicInteger();
+        cache.beginFrame(null, 10L, 1.0, 2.0, 3.0);
+        cache.getOrCompute(waypoint, () -> checks.incrementAndGet() > 0);
+
+        cache.beginFrame(null, 10L, 1.0 + WaypointVisibilityCache.CAMERA_TOLERANCE / 2, 2.0, 3.0);
+        cache.getOrCompute(waypoint, () -> checks.incrementAndGet() > 0);
+        assertEquals(1, checks.get());
+
+        cache.beginFrame(null, 10L, 1.0 + WaypointVisibilityCache.CAMERA_TOLERANCE * 2, 2.0, 3.0);
+        cache.getOrCompute(waypoint, () -> checks.incrementAndGet() > 0);
+        assertEquals(2, checks.get());
+    }
 }

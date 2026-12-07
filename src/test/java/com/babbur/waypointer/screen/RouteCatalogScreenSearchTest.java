@@ -9,6 +9,8 @@ import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
+import com.babbur.waypointer.screen.ui.Theme;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
@@ -47,7 +49,7 @@ class RouteCatalogScreenSearchTest {
         for (int contentWidth : new int[] {420, 424, 584, 744}) {
             int listWidth = RouteCatalogScreen.catalogListWidth(contentWidth);
             assertTrue(listWidth >= 224);
-            assertTrue(contentWidth - listWidth - GuiTokens.GAP_SECTION >= 180);
+            assertTrue(contentWidth - listWidth - Theme.GAP_SECTION >= 180);
         }
     }
 
@@ -103,15 +105,6 @@ class RouteCatalogScreenSearchTest {
         assertEquals(1, fired);
         assertFalse(RouteCatalogScreen.searchDebounceFired(
                 0, RouteCatalogScreen.advanceSearchDebounce(0)));
-    }
-
-    @Test
-    void highlightAnchorRecoversTheSelectionAnchorAroundTheCursor() {
-        assertEquals(3, RouteCatalogScreen.searchHighlightAnchor("abcdef", 3, ""));
-        assertEquals(3, RouteCatalogScreen.searchHighlightAnchor("abcdef", 3, null));
-        assertEquals(5, RouteCatalogScreen.searchHighlightAnchor("abcdef", 2, "cde"));
-        assertEquals(0, RouteCatalogScreen.searchHighlightAnchor("abcdef", 3, "abc"));
-        assertEquals(0, RouteCatalogScreen.searchHighlightAnchor("aaa", 3, "aaa"));
     }
 
     @Test
@@ -189,17 +182,6 @@ class RouteCatalogScreenSearchTest {
     }
 
     @Test
-    void dropdownScrollbarThumbOnlyAppearsWhenContentOverflows() {
-        assertNull(RouteCatalogScreen.dropdownThumb(110, 66, 0, 0));
-        int[] top = RouteCatalogScreen.dropdownThumb(110, 1320, 0, 1210);
-        int[] bottom = RouteCatalogScreen.dropdownThumb(110, 1320, 1210, 1210);
-        assertEquals(0, top[0]);
-        assertEquals(110 - bottom[1], bottom[0]);
-        assertTrue(bottom[1] >= 8);
-        assertEquals(0, RouteCatalogScreen.dropdownThumb(110, 200, 0, 0)[0]);
-    }
-
-    @Test
     void manualRefreshCooldownCountsWholeSecondsAndCapsAtTen() {
         assertEquals(0, RouteCatalogScreen.refreshCooldownSeconds(false, 0, 5_000_000_000L));
         assertEquals(0, RouteCatalogScreen.refreshCooldownSeconds(true, 6_000_000_000L,
@@ -236,7 +218,7 @@ class RouteCatalogScreenSearchTest {
     @Test
     void filterSelectGeometryAlignsLabelWithDropdownRowsAndInsetsCaret() {
         int[] geo = RouteCatalogScreen.filterSelectGeometry(40, 30, 110, 20);
-        assertEquals(40 + GuiTokens.GAP, geo[0], "label shares the dropdown row column");
+        assertEquals(40 + Theme.GAP, geo[0], "label shares the dropdown row column");
         assertEquals(110 - 27, geo[1], "label stops 2px short of the caret");
         assertEquals(40 + 110 - 8, geo[2] + 5, "caret right edge mirrors the label inset");
         assertEquals(30 + 9, geo[3], "caret optically centered in a 20px control");
@@ -247,8 +229,8 @@ class RouteCatalogScreenSearchTest {
     @Test
     void aRouteThisClientCannotReadSaysWhichReleaseCan() {
         var newer = new CatalogRouteSummary("AAAAAAAAAAAAAAAAAAAAAA", "Gems", "",
-                "A", "", false, "public", "hub", "Hub", 3, 1, 12, 1, 0, "", "", "/r/a",
-                List.of(), "", "1.14.0");
+                "A", "", false, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 3, 1, 12, 1, 0, "", "", "/r/a",
+                List.of(), "", "1.14.0", false);
         var state = CatalogInstallState.inspect(
                 "https://waypointermod.com/api/", newer, List.of());
         assertEquals(CatalogInstallState.Action.UNSUPPORTED_CODEC, state.action());
@@ -267,7 +249,7 @@ class RouteCatalogScreenSearchTest {
         assertEquals("waypointer.screen.route_catalog.state.requires_line", failure.getKey());
 
         var unnamed = new CatalogRouteSummary("BBBBBBBBBBBBBBBBBBBBBB", "Gems", "",
-                "B", "", false, "public", "hub", "Hub", 3, 1, 12, 1, 0, "", "", "/r/b");
+                "B", "", false, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 3, 1, 12, 1, 0, "", "", "/r/b", List.of(), "", "", false);
         TranslatableContents generic = assertInstanceOf(TranslatableContents.class,
                 RouteCatalogScreen.installStateLine(
                         CatalogInstallState.inspect("https://waypointermod.com/api/", unnamed, List.of()),
@@ -284,7 +266,7 @@ class RouteCatalogScreenSearchTest {
                 requested.zoneId(), requested.zoneLabel(), requested.waypointCount(),
                 requested.groupCount(), requested.codecVersion(), requested.version() + 1,
                 requested.downloads(), requested.createdAt(), requested.updatedAt(),
-                requested.sharePath());
+                requested.sharePath(), List.of(), "", "", false);
         var same = new CatalogRouteDetails(requested, "WP:test");
         assertSame(same, RouteCatalogScreen.validateDetails(requested, same));
 
@@ -299,8 +281,8 @@ class RouteCatalogScreenSearchTest {
     private static CatalogRouteSummary summary() {
         return new CatalogRouteSummary(
                 "AAAAAAAAAAAAAAAAAAAAAA", "Route", "Description", "Tester", "", false,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1,
-                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1,
+                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA", List.of(), "", "", false);
     }
 
     @Test
@@ -312,10 +294,10 @@ class RouteCatalogScreenSearchTest {
                 CatalogBrowserModel.Sort.RECOMMENDED)));
 
         var tagged = new CatalogRouteSummary("AAAAAAAAAAAAAAAAAAAAAA", "Gems", "",
-                "A", "", false, "public", "hub", "Hub", 3, 1, 9, 1, 0, "", "", "/r/a",
-                List.of("mining-cult"));
+                "A", "", false, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 3, 1, 9, 1, 0, "", "", "/r/a",
+                List.of("mining-cult"), "", "", false);
         var untagged = new CatalogRouteSummary("BBBBBBBBBBBBBBBBBBBBBB", "Gems too", "",
-                "B", "", false, "public", "hub", "Hub", 3, 1, 9, 1, 0, "", "", "/r/b");
+                "B", "", false, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 3, 1, 9, 1, 0, "", "", "/r/b", List.of(), "", "", false);
         Map<String, com.babbur.waypointer.catalog.CatalogPage> cache = new HashMap<>();
         cache.put(RouteCatalogScreen.searchCacheKey(null, ""),
                 new com.babbur.waypointer.catalog.CatalogPage(List.of(tagged, untagged), false, null));

@@ -4,9 +4,6 @@ import com.babbur.waypointer.config.V10ConfigBodyCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointerConfigCodec;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
-import com.babbur.waypointer.dungeon.data.V10DungeonBodyCodec;
 
 import java.io.IOException;
 import java.util.Collection;
@@ -60,10 +57,13 @@ public final class UniversalShareCodec {
         }
     }
 
+    private static volatile BooleanSupplier bracketFreeShares = () -> false;
+
     private UniversalShareCodec() {}
 
     public static String encodeWaypoints(List<WaypointGroup> groups,
                                          WaypointCodec.Options options) {
+        EmptyShareException.requireWaypoints(groups);
         return shared(V11Codec.encodeBest(groups, options, RouteLibraryMetadata.empty()));
     }
 
@@ -71,6 +71,7 @@ public final class UniversalShareCodec {
             List<WaypointGroup> groups,
             WaypointCodec.Options options,
             RouteLibraryMetadata metadata) {
+        EmptyShareException.requireWaypoints(groups);
         return shared(V11Codec.encodeBest(groups, options, metadata));
     }
 
@@ -83,6 +84,7 @@ public final class UniversalShareCodec {
     }
 
     public static String encodeDungeon(Collection<WaypointGroup> routes) {
+        EmptyShareException.requireWaypoints(routes);
         return shared(V11Codec.encodeBestDungeon(routes));
     }
 
@@ -93,8 +95,6 @@ public final class UniversalShareCodec {
             throw new IllegalStateException("v10 catalog reference encode failed", failure);
         }
     }
-
-    private static volatile BooleanSupplier bracketFreeShares = () -> false;
 
     /**
      * Decides whether shared codes use the bracket-free spelling. Off unless the player opts in:
@@ -117,7 +117,7 @@ public final class UniversalShareCodec {
         String transport = code.substring(WaypointCodec.MAGIC.length());
         if (!V10Transport.hasAngleBracket(transport)) return code;
         int version = V10Transport.looksLikeWireVersion(transport, V11Codec.WIRE_VERSION)
-                ? V11Codec.WIRE_VERSION : WaypointCodec.V10_WIRE_VERSION;
+                ? V11Codec.WIRE_VERSION : V9Wire.V10;
         try {
             V10Transport.probe(transport, version);
             return WaypointCodec.MAGIC + V10Transport.bracketFree(transport);
@@ -127,6 +127,27 @@ public final class UniversalShareCodec {
     }
 
     public static Decoded decode(String payload) {
+        return decode(payload, null);
+    }
+
+    /**
+     * Decodes any share. {@code defaultImportedRouteName} names routes from formats that carry no
+     * name of their own; null keeps the importer's default.
+     */
+    public static Decoded decode(String payload, String defaultImportedRouteName) {
+        return decode(payload, defaultImportedRouteName, ShareLimits.MAX_TOTAL_WAYPOINTS);
+    }
+
+    /**
+     * Decodes a share nobody has asked to import yet, such as a code seen in chat. A compact share
+     * claiming more than {@code maxWaypoints} waypoints is not unpacked: a short code can stand for
+     * tens of thousands, and the caller gets {@link SharePreviewLimitException} with its label.
+     */
+    public static Decoded decodeForPreview(String payload, int maxWaypoints) {
+        return decode(payload, null, maxWaypoints);
+    }
+
+    private static Decoded decode(String payload, String defaultImportedRouteName, int previewWaypoints) {
         if (payload == null) throw new IllegalArgumentException("null payload");
         WaypointImporter.enforceTextPayloadLimit(payload);
         String normalized = WaypointImporter.stripMarkdownCodeFence(payload);
@@ -137,8 +158,8 @@ public final class UniversalShareCodec {
         if (normalized.startsWith(WaypointerConfigCodec.MAGIC)) {
             return new Configuration(WaypointerConfigCodec.decode(normalized));
         }
-        if (V11Codec.isPayload(normalized)) {
-            V11Codec.Decoded decoded = V11Codec.decode(normalized);
+        V11Codec.Decoded decoded = V11Codec.decodeIfPayload(normalized, previewWaypoints);
+        if (decoded != null) {
             boolean allRooms = decoded.groups().stream()
                     .allMatch(group -> group.routeKind() == WaypointGroup.RouteKind.DUNGEON);
             if (allRooms) {
@@ -146,12 +167,7 @@ public final class UniversalShareCodec {
                         decoded.groups().stream().mapToInt(WaypointGroup::size).sum(), List.of(), 0,
                         DungeonRouteImporter.Format.WAYPOINTER));
             }
-            try {
-                return new Waypoints(WaypointImporter.importV11(decoded));
-            } catch (IllegalArgumentException refused) {
-                // Decodes again so the failure carries what importAny's repair pass reports.
-                return new Waypoints(WaypointImporter.importAny(normalized));
-            }
+            return new Waypoints(WaypointImporter.importV11(decoded));
         }
         V10Transport.CheckedFrame committedV10 = probeV10(normalized);
         if (committedV10 != null) {
@@ -163,7 +179,9 @@ public final class UniversalShareCodec {
         }
 
         try {
-            return new Waypoints(WaypointImporter.importAny(normalized));
+            return new Waypoints(defaultImportedRouteName == null
+                    ? WaypointImporter.importAny(normalized)
+                    : WaypointImporter.importAny(normalized, defaultImportedRouteName));
         } catch (IllegalArgumentException waypointFailure) {
             try {
                 return new DungeonRoutes(DungeonRouteImporter.parse(normalized));
@@ -181,7 +199,7 @@ public final class UniversalShareCodec {
         try {
             return V10Transport.probe(transport);
         } catch (IOException | IllegalArgumentException uncommitted) {
-
+            // Not a verifiable V10 frame: the other formats get a go.
             return null;
         }
     }
@@ -203,15 +221,19 @@ public final class UniversalShareCodec {
                             DungeonRouteImporter.Format.WAYPOINTER));
                 }
                 case V10GeneralRouteCodec.CONTENT_KIND,
-                     V10CompactRouteCodec.CONTENT_KIND, 2, 5,
+                     V10CompactRouteCodec.CONTENT_KIND,
+                     V10BareRouteCodec.CONTENT_KIND,
+                     V10SparseRouteCodec.CONTENT_KIND,
                      V10BareRoutePackCodec.CONTENT_KIND,
                      V10GeneralRouteCodec.LABELED_CONTENT_KIND ->
                         new Waypoints(WaypointImporter.importAny(normalized));
                 default -> throw new IllegalArgumentException(
                         "unsupported committed v10 share kind " + frame.contentKind());
             };
+        } catch (EmptyShareException empty) {
+            throw empty;
         } catch (IOException | IllegalArgumentException failure) {
-            throw new IllegalArgumentException("share decode failed: committed v10 kind "
+            throw new DamagedShareException("share decode failed: committed v10 kind "
                     + frame.contentKind() + "=" + failure.getMessage(), failure);
         }
     }

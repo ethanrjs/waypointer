@@ -58,7 +58,7 @@ class LabelTextTest {
         int name = 0xFF123456;
 
         assertEquals(name, WaypointRenderer.labelRowColor(config, true, name));
-        assertEquals(WaypointWorldRenderer.DISTANCE_ARGB, WaypointRenderer.labelRowColor(config, false, name));
+        assertEquals(WaypointRenderer.DISTANCE_ARGB, WaypointRenderer.labelRowColor(config, false, name));
         config.setLabelColorForAllText(true);
         assertEquals(name, WaypointRenderer.labelRowColor(config, false, name));
     }

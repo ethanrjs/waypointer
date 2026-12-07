@@ -4,7 +4,7 @@ import com.babbur.waypointer.core.RouteIcon;
 import com.babbur.waypointer.core.SafeText;
 import com.babbur.waypointer.crystal.CrystalHollowsStructure;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -20,12 +20,20 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 final class CatalogJson {
-    private static final Pattern ROUTE_ID = Pattern.compile("[A-Za-z0-9_-]{22}");
-    private static final Pattern PUBLISHER_ID = Pattern.compile("wp_[A-Za-z0-9_-]{43}");
-    private static final Pattern CATALOG_CURSOR = Pattern.compile("[A-Za-z0-9_-]{1,683}");
-    private static final int MAX_ROUTES = 50;
+    /** Routes on one catalog page; the client asks for exactly this many. */
+    static final int MAX_ROUTES = 50;
+    /** Routes one account can hold; the account list has no paging. */
+    static final int MAX_PUBLISHER_ROUTES = 200;
     private static final int MAX_TEXT = 512;
-    private static final int MAX_PAYLOAD = CatalogProtocol.MAX_PAYLOAD_CHARS;
+    private static final int MAX_PAYLOAD_BYTES = CatalogProtocol.MAX_PAYLOAD_BYTES;
+    private static final int MAX_CURSOR_CODE_POINTS = 683;
+    private static final int MAX_PREVIEW_GROUPS = 256;
+    private static final int MAX_PREVIEW_POINTS = 5_000;
+    private static final int MAX_COORDINATE = 30_000_000;
+    private static final int MAX_TAGS = 8;
+    private static final Pattern CHALLENGE = Pattern.compile("[0-9a-f]{40}");
+    private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
+    private static final Pattern MOD_VERSION = Pattern.compile("\\d{1,4}(\\.\\d{1,4}){1,3}");
 
     private CatalogJson() {
     }
@@ -56,8 +64,8 @@ final class CatalogJson {
             throw new IllegalArgumentException(
                     "Catalog response has no valid routes; rejected " + rejectedRoutes);
         }
-        String nextCursor = optionalNullableString(root, "nextCursor", 683);
-        if (nextCursor != null && !CATALOG_CURSOR.matcher(nextCursor).matches()) {
+        String nextCursor = optionalNullableString(root, "nextCursor", MAX_CURSOR_CODE_POINTS);
+        if (nextCursor != null && !CatalogIds.CURSOR.matcher(nextCursor).matches()) {
             throw new IllegalArgumentException("nextCursor has an invalid format");
         }
         return new CatalogPage(
@@ -68,7 +76,7 @@ final class CatalogJson {
         JsonObject root = object(JsonParser.parseString(json), "route response");
         JsonObject route = object(root.get("route"), "route");
         CatalogRouteSummary summary = parseSummary(route);
-        String payload = requiredUtf8String(route, "payload", MAX_PAYLOAD);
+        String payload = requiredUtf8String(route, "payload", MAX_PAYLOAD_BYTES);
         if (!payload.startsWith("WP:")
                 && !payload.startsWith(DungeonRoomShareCodec.MAGIC)) {
             CatalogProtocol.requireInstallable(summary);
@@ -76,10 +84,6 @@ final class CatalogJson {
         }
         return new CatalogRouteDetails(summary, payload);
     }
-
-    private static final int MAX_PREVIEW_GROUPS = 256;
-    private static final int MAX_PREVIEW_POINTS = 5_000;
-    private static final int MAX_COORDINATE = 30_000_000;
 
     static CatalogRoutePreviewData parsePreview(String json) {
         JsonObject root = object(JsonParser.parseString(json), "preview response");
@@ -128,9 +132,7 @@ final class CatalogJson {
 
     static CatalogPublishResult parsePublishResult(String json) {
         JsonObject root = object(JsonParser.parseString(json), "publish response");
-        CatalogRouteSummary route = parseSummary(object(root.get("route"), "route"));
-        String manageToken = optionalString(root, "manageToken", 128, "");
-        return new CatalogPublishResult(route, manageToken);
+        return new CatalogPublishResult(parseSummary(object(root.get("route"), "route")));
     }
 
     static CatalogRouteSummary parseRouteResponse(String json) {
@@ -154,7 +156,7 @@ final class CatalogJson {
             root.addProperty("visibility", update.visibility().wireName());
         }
         if (update.payload() != null) {
-            root.addProperty("payload", requireUtf8Length(update.payload(), "payload", MAX_PAYLOAD));
+            root.addProperty("payload", requireUtf8Length(update.payload(), "payload", MAX_PAYLOAD_BYTES));
             if (update.zoneId() != null && !update.zoneId().isBlank()) {
                 root.addProperty("zoneId", requireLength(update.zoneId(), "zoneId", 64));
             }
@@ -176,9 +178,6 @@ final class CatalogJson {
         }
     }
 
-    private static final Pattern CHALLENGE = Pattern.compile("[0-9a-f]{40}");
-    private static final Pattern BASE64 = Pattern.compile("[A-Za-z0-9+/]+={0,2}");
-
     static String parseMinecraftChallenge(String json) {
         JsonObject root = object(JsonParser.parseString(json), "challenge response");
         String challenge = requiredString(root, "challenge", 40);
@@ -188,18 +187,18 @@ final class CatalogJson {
         return challenge;
     }
 
-    static final int MAX_PUBLISHER_ROUTES = 200;
-
-    /** The account's own routes; entries that do not parse are skipped, duplicates kept once. */
+    /**
+     * The account's own routes, newest first; entries that do not parse are skipped, duplicates
+     * kept once. Past {@link #MAX_PUBLISHER_ROUTES} the oldest are left out rather than the
+     * whole list refused, so a large account still syncs its recent routes.
+     */
     static List<CatalogRouteSummary> parsePublisherRoutes(String json) {
         JsonObject root = object(JsonParser.parseString(json), "publisher routes response");
         JsonArray values = array(root.get("routes"), "routes");
-        if (values.size() > MAX_PUBLISHER_ROUTES) {
-            throw new IllegalArgumentException("Publisher routes response has too many routes");
-        }
-        List<CatalogRouteSummary> routes = new ArrayList<>(values.size());
+        List<CatalogRouteSummary> routes = new ArrayList<>(Math.min(values.size(), MAX_PUBLISHER_ROUTES));
         Set<String> ids = new HashSet<>();
         for (JsonElement value : values) {
+            if (routes.size() == MAX_PUBLISHER_ROUTES) break;
             try {
                 CatalogRouteSummary route = parseSummary(object(value, "route"));
                 if (ids.add(route.id())) routes.add(route);
@@ -262,7 +261,7 @@ final class CatalogJson {
     static String publishBody(CatalogPublishRequest request) {
         JsonObject root = new JsonObject();
         root.addProperty("payload",
-                requireUtf8Length(request.payload(), "payload", MAX_PAYLOAD));
+                requireUtf8Length(request.payload(), "payload", MAX_PAYLOAD_BYTES));
         root.addProperty("title", requireLength(request.title(), "title", 80));
         root.addProperty("description",
                 requireTrimmedLength(request.description(), "description", 10, 500));
@@ -275,11 +274,11 @@ final class CatalogJson {
 
     private static CatalogRouteSummary parseSummary(JsonObject route) {
         String id = requiredString(route, "id", 22);
-        if (!ROUTE_ID.matcher(id).matches()) {
+        if (!CatalogIds.routeId(id)) {
             throw new IllegalArgumentException("Catalog route has an invalid ID");
         }
         String publisherId = optionalString(route, "publisherId", 46, "");
-        if (!publisherId.isEmpty() && !PUBLISHER_ID.matcher(publisherId).matches()) {
+        if (!publisherId.isEmpty() && !CatalogIds.publisherId(publisherId)) {
             throw new IllegalArgumentException("Catalog route has an invalid publisher ID");
         }
         int waypointCount = nonNegativeInt(route, "waypointCount");
@@ -302,7 +301,7 @@ final class CatalogJson {
                 SafeText.line(optionalString(route, "authorName", 40, "")),
                 publisherId,
                 optionalBoolean(route, "publisherVerified", false),
-                optionalString(route, "visibility", 16, "public"),
+                CatalogPublishRequest.Visibility.fromWire(optionalString(route, "visibility", 16, "public")),
                 zoneId,
                 zoneLabel.isEmpty() ? zoneId : zoneLabel,
                 waypointCount,
@@ -319,8 +318,6 @@ final class CatalogJson {
                 optionalBoolean(route, "publisherMigrated", false));
     }
 
-    private static final Pattern MOD_VERSION = Pattern.compile("\\d{1,4}(\\.\\d{1,4}){1,3}");
-
     private static String optionalRequiredVersion(JsonObject route) {
         JsonElement value = route.get("requiresVersion");
         if (value == null || !value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) return "";
@@ -334,17 +331,15 @@ final class CatalogJson {
         return RouteIcon.normalize(value.getAsString());
     }
 
-    private static final Pattern TAG = Pattern.compile("[a-z0-9][a-z0-9-]{0,31}");
-
     private static List<String> optionalTags(JsonObject route) {
         JsonElement value = route.get("tags");
         if (value == null || !value.isJsonArray()) return List.of();
         List<String> tags = new ArrayList<>();
         for (JsonElement element : value.getAsJsonArray()) {
-            if (tags.size() >= 8) break;
+            if (tags.size() >= MAX_TAGS) break;
             if (!element.isJsonPrimitive() || !element.getAsJsonPrimitive().isString()) continue;
             String tag = element.getAsString().trim().toLowerCase(Locale.ROOT);
-            if (TAG.matcher(tag).matches() && !tags.contains(tag)) tags.add(tag);
+            if (CatalogIds.TAG.matcher(tag).matches() && !tags.contains(tag)) tags.add(tag);
         }
         return List.copyOf(tags);
     }
@@ -498,5 +493,18 @@ final class CatalogJson {
 
     private static int codePointLength(String value) {
         return value.codePointCount(0, value.length());
+    }
+
+    /** {@code {"admin": true}} from {@code /api/publisher/admin}; anything else is no. */
+    static boolean parseAdminStatus(String json) {
+        try {
+            JsonElement root = com.google.gson.JsonParser.parseString(json);
+            if (!root.isJsonObject()) return false;
+            JsonElement admin = root.getAsJsonObject().get("admin");
+            return admin != null && admin.isJsonPrimitive() && admin.getAsJsonPrimitive().isBoolean()
+                    && admin.getAsBoolean();
+        } catch (RuntimeException invalid) {
+            return false;
+        }
     }
 }

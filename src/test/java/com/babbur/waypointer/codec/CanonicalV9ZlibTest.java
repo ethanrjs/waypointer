@@ -1,5 +1,7 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import org.junit.jupiter.api.Test;
@@ -63,7 +65,7 @@ class CanonicalV9ZlibTest {
     }
 
     private static String recompress(String code, int level, int strategy) throws Exception {
-        byte[] compressed = AsciiStreamCodec.decode(WaypointCodec.unescapeHypixelEmotes(
+        byte[] compressed = AsciiStreamCodec.decode(HypixelEmoteEscape.unescapeLegacy(
                 code.substring(WaypointCodec.MAGIC.length())));
         Inflater inflater = new Inflater(true);
         inflater.setInput(compressed);
@@ -77,7 +79,7 @@ class CanonicalV9ZlibTest {
         deflater.finish();
         byte[] other = drain(buffer -> deflater.deflate(buffer), deflater::finished);
         deflater.end();
-        return WaypointCodec.MAGIC + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(other));
+        return WaypointCodec.MAGIC + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(other));
     }
 
     private interface Step { int into(byte[] buffer) throws Exception; }

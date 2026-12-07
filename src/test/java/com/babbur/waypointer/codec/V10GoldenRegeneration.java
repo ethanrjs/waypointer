@@ -8,8 +8,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
 import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
@@ -21,6 +19,10 @@ import java.util.HexFormat;
 import java.util.Locale;
 import java.util.zip.Deflater;
 
+/**
+ * Rewrites the committed V10 golden fixtures from whatever the codec emits now. Not a test: run it with
+ * {@code ./gradlew regenerateV10Goldens} and review the fixture diff before committing it.
+ */
 class V10GoldenRegeneration {
 
     static final String KIND2_PROFILE =
@@ -28,11 +30,14 @@ class V10GoldenRegeneration {
     static final String KIND2_FIXTURE = "/fixtures/waypointer-v10-next-no-golomb-goldens.json";
     static final String CONFIG_FIXTURE = "/fixtures/waypointer-v10-config-golden-vectors.json";
 
-    @Test
-    @EnabledIfSystemProperty(named = "v10.regen", matches = ".+")
-    void regenerate() throws Exception {
-        Path root = Path.of(System.getProperty("v10.regen"));
-        Path fixtures = root.resolve("src/test/resources/fixtures");
+    private V10GoldenRegeneration() {}
+
+    public static void main(String[] args) throws Exception {
+        if (args.length != 1) {
+            throw new IllegalArgumentException("usage: V10GoldenRegeneration <src/test/resources/fixtures directory>");
+        }
+        Path fixtures = Path.of(args[0]);
+        if (!Files.isDirectory(fixtures)) throw new IllegalArgumentException("not a directory: " + fixtures);
 
         JsonObject kind2 = readJson(KIND2_FIXTURE).getAsJsonObject();
         JsonArray vectors = kind2.getAsJsonArray("vectors");

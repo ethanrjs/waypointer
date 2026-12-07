@@ -17,10 +17,17 @@ public final class LocalizedNumberFormatter {
 
     private final Locale locale;
     private final DecimalFormatSymbols symbols;
+    /** Made once: labels format numbers every frame. Guarded by this formatter's monitor. */
+    private final NumberFormat integerFormat;
+    private final DecimalFormat oneDecimalFormat;
 
     private LocalizedNumberFormatter(Locale locale) {
         this.locale = locale;
         this.symbols = DecimalFormatSymbols.getInstance(locale);
+        this.integerFormat = NumberFormat.getIntegerInstance(locale);
+        this.integerFormat.setGroupingUsed(false);
+        this.oneDecimalFormat = new DecimalFormat("0.0", symbols);
+        this.oneDecimalFormat.setGroupingUsed(false);
     }
 
     public static LocalizedNumberFormatter active() {
@@ -46,16 +53,12 @@ public final class LocalizedNumberFormatter {
         });
     }
 
-    public String integer(long value) {
-        NumberFormat format = NumberFormat.getIntegerInstance(locale);
-        format.setGroupingUsed(false);
-        return format.format(value);
+    public synchronized String integer(long value) {
+        return integerFormat.format(value);
     }
 
-    public String oneDecimal(double value) {
-        DecimalFormat format = new DecimalFormat("0.0", symbols);
-        format.setGroupingUsed(false);
-        return format.format(value);
+    public synchronized String oneDecimal(double value) {
+        return oneDecimalFormat.format(value);
     }
 
     public String waypointOrdinal(String asciiLabel) {

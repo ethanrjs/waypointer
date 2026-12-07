@@ -6,9 +6,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collection;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -205,28 +203,22 @@ public final class FairyGrottoLayout {
         int minVotes = Math.max(2, (int) Math.ceil(sampled * MATCH_FRACTION));
 
         List<Match> accepted = new ArrayList<>();
+        PivotVotes votes = new PivotVotes();
         for (int turns = 0; turns < 4; turns++) {
-            Map<Long, Integer> votes = new HashMap<>();
+            votes.clear();
             for (int i = 0; i < size(); i += step) {
                 int[] turned = StructurePlacement.turnBlock(cells[i * 3], cells[i * 3 + 2], turns);
                 int dy = cells[i * 3 + 1];
                 for (int j = 0; j < world.length; j += 3) {
-                    votes.merge(pack(world[j] - turned[0], world[j + 1] - dy, world[j + 2] - turned[1]),
-                            1, Integer::sum);
+                    votes.add(pack(world[j] - turned[0], world[j + 1] - dy, world[j + 2] - turned[1]));
                 }
             }
-            int turn = turns;
-            votes.entrySet().stream()
-                    .filter(entry -> entry.getValue() >= minVotes)
-                    .sorted(Map.Entry.<Long, Integer>comparingByValue().reversed())
-                    .limit(CANDIDATES_PER_TURN)
-                    .forEach(entry -> {
-                        long pivot = entry.getKey();
-                        StructurePlacement placement = new StructurePlacement(new CrystalHollowsPosition(
-                                unpackX(pivot), unpackY(pivot), unpackZ(pivot)), turn);
-                        int matched = matches(placement, worldGlass);
-                        if (matched >= needed()) accepted.add(new Match(placement, matched));
-                    });
+            for (long pivot : votes.strongest(minVotes, CANDIDATES_PER_TURN)) {
+                StructurePlacement placement = new StructurePlacement(new CrystalHollowsPosition(
+                        unpackX(pivot), unpackY(pivot), unpackZ(pivot)), turns);
+                int matched = matches(placement, worldGlass);
+                if (matched >= needed()) accepted.add(new Match(placement, matched));
+            }
         }
         if (accepted.isEmpty()) return Optional.empty();
         int best = accepted.stream().mapToInt(Match::matched).max().orElse(0);
@@ -236,6 +228,68 @@ public final class FairyGrottoLayout {
                                 : match.placement().pivot().distanceSquared(near))
                         .thenComparing(Comparator.comparingInt(Match::matched).reversed())
                         .thenComparingInt(match -> match.placement().quarterTurns()));
+    }
+
+    /**
+     * How many sampled cells put the layout's pivot at each world block. Matching casts a vote for
+     * every pair of a sampled cell and a glass block, so the counts sit in plain arrays.
+     */
+    private static final class PivotVotes {
+        private long[] pivots = new long[1 << 12];
+        private int[] counts = new int[1 << 12];
+        private int used;
+
+        void clear() {
+            Arrays.fill(counts, 0);
+            used = 0;
+        }
+
+        void add(long pivot) {
+            int mask = counts.length - 1;
+            int slot = slot(pivot, mask);
+            while (counts[slot] != 0) {
+                if (pivots[slot] == pivot) {
+                    counts[slot]++;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+            pivots[slot] = pivot;
+            counts[slot] = 1;
+            if (++used * 2 > counts.length) grow();
+        }
+
+        /** Up to {@code limit} pivots with at least {@code minVotes}, most votes first. */
+        long[] strongest(int minVotes, int limit) {
+            List<long[]> strong = new ArrayList<>();
+            for (int slot = 0; slot < counts.length; slot++) {
+                if (counts[slot] >= minVotes) strong.add(new long[] { pivots[slot], counts[slot] });
+            }
+            strong.sort(Comparator.<long[]>comparingLong(entry -> -entry[1])
+                    .thenComparingLong(entry -> entry[0]));
+            long[] result = new long[Math.min(limit, strong.size())];
+            for (int i = 0; i < result.length; i++) result[i] = strong.get(i)[0];
+            return result;
+        }
+
+        private void grow() {
+            long[] oldPivots = pivots;
+            int[] oldCounts = counts;
+            pivots = new long[oldPivots.length * 2];
+            counts = new int[oldCounts.length * 2];
+            int mask = counts.length - 1;
+            for (int old = 0; old < oldCounts.length; old++) {
+                if (oldCounts[old] == 0) continue;
+                int slot = slot(oldPivots[old], mask);
+                while (counts[slot] != 0) slot = (slot + 1) & mask;
+                pivots[slot] = oldPivots[old];
+                counts[slot] = oldCounts[old];
+            }
+        }
+
+        private static int slot(long pivot, int mask) {
+            return (int) ((pivot * 0x9E3779B97F4A7C15L) >>> 32) & mask;
+        }
     }
 
     public static long pack(int x, int y, int z) {

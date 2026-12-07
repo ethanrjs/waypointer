@@ -62,7 +62,13 @@ final class ChunkLoggerRouteCodec {
             Waypoint parent = new Waypoint(position[0], position[1], position[2],
                     "", Waypoint.DEFAULT_COLOR, 0, 0.0);
             waypoints.add(parent);
-            for (RelativeOffset offset : decodeCoal(source)) {
+            List<RelativeOffset> coal = decodeCoal(source);
+            // Refused before the blocks are built: one coal field can name a quarter of a million.
+            if (waypoints.size() + coal.size() > ShareLimits.MAX_WAYPOINTS_PER_ROUTE) {
+                throw new IllegalArgumentException("ChunkLogger route has too many waypoints (more than "
+                        + ShareLimits.MAX_WAYPOINTS_PER_ROUTE + ")");
+            }
+            for (RelativeOffset offset : coal) {
                 waypoints.add(coalChild(parent, offset));
             }
         }
@@ -83,6 +89,10 @@ final class ChunkLoggerRouteCodec {
             return List.of();
         }
         if (decoded.length < 3) return List.of();
+        if (decoded.length / 3 > ShareLimits.MAX_WAYPOINTS_PER_ROUTE) {
+            throw new IllegalArgumentException("ChunkLogger coal list has too many waypoints (more than "
+                    + ShareLimits.MAX_WAYPOINTS_PER_ROUTE + ")");
+        }
 
         List<RelativeOffset> offsets = new ArrayList<>(decoded.length / 3);
         for (int index = 0; index + 2 < decoded.length; index += 3) {

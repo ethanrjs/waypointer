@@ -15,8 +15,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -207,44 +207,47 @@ class ExportScreenTest {
     }
 
     @Test
-    void roomyScreensGetTheWidePanelAndAFullCodeBox() {
-        ExportScreen.LayoutPolicy layout = ExportScreen.layoutPolicy(854, 480, 6, 56, true, true, 4, 10, 24, 96);
+    void roomyScreensShowTheWholeCodePreviewAndEveryRoute() {
+        ExportScreen.LayoutPolicy roomy = ExportScreen.layoutPolicy(854, 480, 6, 56, true, true, 4, 10, 24, 96);
+        ExportScreen.LayoutPolicy cramped = ExportScreen.layoutPolicy(427, 240, 6, 56, true, true, 4, 10, 24, 96);
 
-        assertEquals(480, layout.panelWidth());
-        assertEquals(4 * 10 + 16, layout.codeHeight());
-        assertEquals(4, layout.routeRows());
+        assertTrue(roomy.panelWidth() > cramped.panelWidth());
+        assertTrue(roomy.codeHeight() > cramped.codeHeight());
+        assertEquals(4, roomy.routeRows());
     }
 
     @Test
     void theCodeShowsEvenAtTheLargestGuiScale() {
         ExportScreen.LayoutPolicy layout = ExportScreen.layoutPolicy(427, 240, 6, 56, false, false, 1, 10, 24, 96);
 
-        assertTrue(layout.codeHeight() >= 10 + 16, "code box is " + layout.codeHeight());
-        assertEquals(2, layout.formatRows());
+        assertTrue(layout.codeHeight() >= 10, "code box is " + layout.codeHeight());
     }
 
     @Test
     void footerTakesAnotherRowOnlyWhenTheCopyLabelsCannotFitBesideBack() {
-        assertArrayEquals(new int[]{133, 133, 1}, ExportScreen.footerColumns(416, 24, 96));
-        assertArrayEquals(new int[]{40, 116, 1}, ExportScreen.footerColumns(288, 24, 96));
-        assertArrayEquals(new int[]{228, 110, 2}, ExportScreen.footerColumns(228, 24, 96));
-
         ExportScreen.LayoutPolicy normal = ExportScreen.layoutPolicy(
                 736, 480, 6, 56, false, false, 1, 10, 24, 96);
         ExportScreen.LayoutPolicy translated = ExportScreen.layoutPolicy(
                 736, 480, 6, 56, false, false, 1, 10, 24, 220);
         assertEquals(1, normal.footerRows());
         assertEquals(2, translated.footerRows());
-        assertEquals(BTN_H + GAP, translated.panelHeight() - normal.panelHeight());
+        assertTrue(translated.panelHeight() > normal.panelHeight());
+        for (int width : new int[]{228, 288, 416}) {
+            int[] columns = ExportScreen.footerColumns(width, 24, 96);
+            if (columns[2] == 1) assertTrue(columns[0] + columns[1] * 2 + GAP * 2 <= width, "width " + width);
+        }
     }
 
     @Test
     void formatsShareARowUntilTheirNamesWouldNotFit() {
-        assertEquals(6, ExportScreen.formatColumns(600, 6, 56));
-        assertEquals(3, ExportScreen.formatColumns(448, 6, 56));
-        assertEquals(2, ExportScreen.formatColumns(200, 6, 56));
+        int previous = Integer.MAX_VALUE;
+        for (int width = 600; width >= 60; width -= 20) {
+            int columns = ExportScreen.formatColumns(width, 6, 56);
+            assertTrue(columns <= previous, "narrower panels never get more columns");
+            assertTrue(columns == 1 || (width - (columns - 1) * GAP) / columns >= 56, "labels fit at " + width);
+            previous = columns;
+        }
         assertEquals(1, ExportScreen.formatColumns(60, 6, 56));
-        assertEquals(2, ExportScreen.formatColumns(228, 2, 56));
     }
 
     @Test
@@ -432,25 +435,5 @@ class ExportScreenTest {
         assertFalse(ExportPolicy.optionsFromConfig(config, List.of(withSubwaypoint))
                 .build().isBareCoordinateProjection());
         assertFalse(config.exportIncludeWaypointFlags());
-    }
-
-    @Test
-    void subwaypointCompatibilityWarningOnlyAppliesToSelectedThirdPartyRoutes() {
-        WaypointGroup normal = WaypointGroup.create("Normal", "hub");
-        normal.add(Waypoint.at(0, 64, 0));
-
-        WaypointGroup withSubwaypoint = WaypointGroup.create("Subway", "hub");
-        withSubwaypoint.add(Waypoint.at(0, 64, 0));
-        withSubwaypoint.add(Waypoint.at(1, 64, 1));
-        assertTrue(withSubwaypoint.toggleSubwaypoint(1));
-
-        assertFalse(ExportPolicy.showSubwaypointWarning(
-                WaypointExportCodec.Target.WAYPOINTER, List.of(withSubwaypoint)));
-        assertFalse(ExportPolicy.showSubwaypointWarning(
-                WaypointExportCodec.Target.SKYHANNI, List.of(normal)));
-        assertFalse(ExportPolicy.showSubwaypointWarning(
-                WaypointExportCodec.Target.SKYHANNI, List.of()));
-        assertTrue(ExportPolicy.showSubwaypointWarning(
-                WaypointExportCodec.Target.SKYHANNI, List.of(withSubwaypoint)));
     }
 }

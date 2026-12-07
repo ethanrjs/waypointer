@@ -20,7 +20,7 @@ class WaypointTest {
         int flags = Waypoint.FLAG_SUBWAYPOINT | Waypoint.FLAG_SMALL_SUBWAYPOINT;
         Waypoint tiny = new Waypoint(10, 64, -5,
                 "", Waypoint.DEFAULT_COLOR, flags, 0.0,
-                Waypoint.TEMP_NONE, 0L,
+                TempMode.NONE, 0L,
                 10 * Waypoint.PRECISE_SCALE,
                 64 * Waypoint.PRECISE_SCALE,
                 -5 * Waypoint.PRECISE_SCALE);

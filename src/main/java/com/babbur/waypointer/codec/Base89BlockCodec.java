@@ -48,10 +48,6 @@ final class Base89BlockCodec {
         return DIGITS_FOR_BYTES[BLOCK_BYTES];
     }
 
-    static boolean isAlphabetChar(char c) {
-        return c < DECODE.length && DECODE[c] >= 0;
-    }
-
     static String encode(byte[] input) {
         if (input == null) throw new IllegalArgumentException("null input");
         StringBuilder out = new StringBuilder(input.length / BLOCK_BYTES * blockDigits() + blockDigits());

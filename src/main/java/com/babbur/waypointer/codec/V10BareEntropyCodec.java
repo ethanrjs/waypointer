@@ -24,7 +24,7 @@ final class V10BareEntropyCodec {
     }
 
     static DirectDescriptor descriptor(byte[] semantic) throws IOException {
-        V10BareRouteCodec.ByteReader reader = new V10BareRouteCodec.ByteReader(semantic);
+        WireReader reader = new WireReader(semantic, "v10", "v10 semantic body");
         V10BareRouteCodec.Prefix prefix = V10BareRouteCodec.decodePrefix(reader);
         if (prefix.count() <= 1) return DirectDescriptor.RICE;
         V10BareRouteCodec.RiceBitReader bits = new V10BareRouteCodec.RiceBitReader(
@@ -51,7 +51,7 @@ final class V10BareEntropyCodec {
             parameters[axis] = V10BareRouteCodec.isAllZero(axes[axis])
                     ? CONSTANT_AXIS : chooseQuotientK(axes[axis], budget);
         }
-        V10BareRouteCodec.RiceBitWriter bits = new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         bits.writeBits(3, 2);
         bits.writeBits(7, 3);
         bits.writeBits(1, 5);
@@ -67,7 +67,7 @@ final class V10BareEntropyCodec {
 
     static int[][] decodeQuotient(byte[] semantic) throws IOException {
         WorkBudget budget = new WorkBudget();
-        V10BareRouteCodec.ByteReader reader = new V10BareRouteCodec.ByteReader(semantic);
+        WireReader reader = new WireReader(semantic, "v10", "v10 semantic body");
         V10BareRouteCodec.Prefix prefix = V10BareRouteCodec.decodePrefix(reader);
         int count = prefix.count();
         if (count <= 1) throw new IOException("v10 quotient descriptor is redundant");
@@ -107,7 +107,7 @@ final class V10BareEntropyCodec {
             parameters[axis] = V10BareRouteCodec.isAllZero(axes[axis])
                     ? CONSTANT_AXIS : chooseQuotientK(axes[axis], budget);
         }
-        V10BareRouteCodec.RiceBitWriter bits = new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         bits.writeBits(3, 2);
         bits.writeBits(7, 3);
         bits.writeBits(1, 5);
@@ -121,7 +121,7 @@ final class V10BareEntropyCodec {
         return V10BareRouteCodec.requireSemanticLimit(output.toByteArray(), "quotient");
     }
 
-    private static void writeQuotientAxis(V10BareRouteCodec.RiceBitWriter bits,
+    private static void writeQuotientAxis(BitIO.LsbWriter bits,
                                           int[] values, int parameter,
                                           WorkBudget budget) throws IOException {
         int presentCount = 0;
@@ -211,7 +211,7 @@ final class V10BareEntropyCodec {
         return bestParameter;
     }
 
-    private static void writeRiceParameter(V10BareRouteCodec.RiceBitWriter bits, int parameter) {
+    private static void writeRiceParameter(BitIO.LsbWriter bits, int parameter) {
         if (parameter == CONSTANT_AXIS) {
             bits.writeBits(7, 3);
             bits.writeBits(31, 5);
@@ -235,7 +235,7 @@ final class V10BareEntropyCodec {
         return extended;
     }
 
-    private static void writeGamma(V10BareRouteCodec.RiceBitWriter bits, int value) {
+    private static void writeGamma(BitIO.LsbWriter bits, int value) {
         int width = Integer.SIZE - Integer.numberOfLeadingZeros(value);
         for (int index = 1; index < width; index++) bits.writeBit(0);
         for (int shift = width - 1; shift >= 0; shift--) bits.writeBit((value >>> shift) & 1);
@@ -254,7 +254,7 @@ final class V10BareEntropyCodec {
         return value;
     }
 
-    private static void writeMsb(V10BareRouteCodec.RiceBitWriter bits,
+    private static void writeMsb(BitIO.LsbWriter bits,
                                  BigInteger value, int width) {
         if (value.signum() < 0 || value.bitLength() > width) {
             throw new IllegalArgumentException("v10 combinatorial rank does not fit");

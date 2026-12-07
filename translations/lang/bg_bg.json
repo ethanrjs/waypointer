@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "Наследяване",
   "waypointer.screen.appearance.inherit.tooltip": "Зададено тук. Щракни, за да ползваш %1$s от %2$s.",
   "waypointer.screen.appearance.reset": "Нулиране на вида",
-  "waypointer.screen.appearance.reset.confirm": "Щракни отново за нулиране",
   "waypointer.screen.appearance.editing": "Редактиране: %s",
   "waypointer.screen.appearance.everywhere": "Навсякъде",
   "waypointer.screen.appearance.set_count": "зададени: %s",

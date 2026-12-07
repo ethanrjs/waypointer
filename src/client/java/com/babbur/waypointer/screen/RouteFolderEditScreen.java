@@ -4,22 +4,32 @@ import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.core.WaypointGroup;
-import net.minecraft.client.Minecraft;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
+import com.babbur.waypointer.util.HexColor;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-import java.util.HexFormat;
+import java.util.OptionalInt;
 import java.util.List;
-import java.util.Locale;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.DANGER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.GuiTokens.styledButton;
 
 final class RouteFolderEditScreen extends Screen {
+    private static final int NAME_MAX_LENGTH = 64;
+    private static final int COLOR_MAX_LENGTH = 7;
+    private static final int ACCENT_STRIPE_H = 3;
+    private static final int LABEL_PAD = 16;
+
     private final Screen parent;
     private final ActiveGroupManager manager;
     private final String zoneId;
@@ -50,12 +60,16 @@ final class RouteFolderEditScreen extends Screen {
     @Override
     protected void init() {
         layout = RouteFolderEditLayout.calculate(
-                width, height, folder != null, !selectedGroupIds.isEmpty());
+                width, height, folder != null, !selectedGroupIds.isEmpty(),
+                RouteFolderEditLayout.ActionWidths.DEFAULT.atLeast(
+                        labelWidth(actionLabel(RouteFolderEditLayout.Action.CANCEL)),
+                        labelWidth(actionLabel(RouteFolderEditLayout.Action.SAVE)),
+                        labelWidth(actionLabel(RouteFolderEditLayout.Action.DELETE))));
         nameBox = new EditBox(
                 font, layout.contentX(), layout.nameFieldY(),
                 layout.contentWidth(), BTN_H,
                 Component.translatable("waypointer.screen.route_folder.name"));
-        nameBox.setMaxLength(64);
+        nameBox.setMaxLength(NAME_MAX_LENGTH);
         nameBox.setValue(nameValue);
         nameBox.setResponder(value -> {
             nameValue = value == null ? "" : value;
@@ -68,7 +82,7 @@ final class RouteFolderEditScreen extends Screen {
                 font, layout.colorFieldX(), layout.colorControlY(),
                 layout.colorFieldWidth(), BTN_H,
                 Component.translatable("waypointer.screen.route_folder.color"));
-        colorBox.setMaxLength(7);
+        colorBox.setMaxLength(COLOR_MAX_LENGTH);
         colorBox.setValue(colorValue);
         colorBox.setResponder(value -> {
             colorValue = value == null ? "" : value;
@@ -98,28 +112,28 @@ final class RouteFolderEditScreen extends Screen {
         refreshSaveState();
     }
 
+    private static Component actionLabel(RouteFolderEditLayout.Action action) {
+        return Component.translatable(switch (action) {
+            case CANCEL -> "gui.cancel";
+            case SAVE -> "waypointer.common.save";
+            case DELETE -> "waypointer.screen.route_folder.delete";
+        });
+    }
+
+    private int labelWidth(Component label) {
+        return font.width(label) + LABEL_PAD;
+    }
+
     private void addActionButton(RouteFolderEditLayout.ActionPlacement placement) {
-        Component label;
-        Button.OnPress onPress;
-        switch (placement.action()) {
-            case CANCEL -> {
-                label = Component.translatable("gui.cancel");
-                onPress = button -> onClose();
-            }
-            case SAVE -> {
-                label = Component.translatable("waypointer.common.save");
-                onPress = button -> save();
-            }
-            case DELETE -> {
-                label = Component.translatable("waypointer.screen.route_folder.delete");
-                onPress = button -> confirmDeleteFolder();
-            }
-            default -> throw new IllegalStateException(
-                    "Unexpected folder action: " + placement.action());
-        }
-        Button button = styledButton(
-                placement.x(), placement.y(), placement.width(), BTN_H,
-                label, onPress, null);
+        Component label = actionLabel(placement.action());
+        int x = placement.x();
+        int y = placement.y();
+        int w = placement.width();
+        Button button = switch (placement.action()) {
+            case CANCEL -> styledButton(x, y, w, BTN_H, label, b -> onClose(), null);
+            case SAVE -> styledButton(x, y, w, BTN_H, label, b -> save(), null);
+            case DELETE -> GuiTokens.dangerButton(x, y, w, BTN_H, label, b -> confirmDeleteFolder());
+        };
         if (placement.action() == RouteFolderEditLayout.Action.SAVE) {
             saveButton = button;
         }
@@ -146,17 +160,11 @@ final class RouteFolderEditScreen extends Screen {
 
     private void confirmDeleteFolder() {
         if (folder == null) return;
-        ConfirmScreen confirm = new ConfirmScreen(confirmed -> {
-            MinecraftCompat.setScreen(
-                    minecraft == null ? Minecraft.getInstance() : minecraft, this);
-            if (confirmed) deleteFolder();
-        }, Component.translatable("waypointer.screen.route_folder.confirm.title"),
-                Component.translatable(
-                        "waypointer.screen.route_folder.confirm.message", folder.name()),
+        ConfirmDialogScreen.askDestructive(this,
+                Component.translatable("waypointer.screen.route_folder.confirm.title"),
+                Component.translatable("waypointer.screen.route_folder.confirm.message", folder.name()),
                 Component.translatable("waypointer.screen.route_folder.delete"),
-                Component.translatable("gui.cancel"));
-        MinecraftCompat.setScreen(
-                minecraft == null ? Minecraft.getInstance() : minecraft, confirm);
+                this::deleteFolder);
     }
 
     private void deleteFolder() {
@@ -176,13 +184,11 @@ final class RouteFolderEditScreen extends Screen {
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY,
                                    float partialTick) {
-        graphics.fill(0, 0, width, height, 0x80000000);
+        Surfaces.dialog(graphics, width, height, layout.panelX(), layout.panelY(),
+                layout.panelX() + layout.panelWidth(), layout.panelBottom());
         graphics.fill(layout.panelX(), layout.panelY(),
-                layout.panelX() + layout.panelWidth(), layout.panelBottom(), SURFACE);
-        int previewColor = displayColor();
-        graphics.fill(layout.panelX(), layout.panelY(),
-                layout.panelX() + layout.panelWidth(), layout.panelY() + 3, previewColor);
-        graphics.text(font, font.plainSubstrByWidth(
+                layout.panelX() + layout.panelWidth(), layout.panelY() + ACCENT_STRIPE_H, displayColor());
+        graphics.text(font, TextFit.ellipsize(font,
                         getTitle().getString(), layout.contentWidth()),
                 layout.contentX(), layout.titleY(), TEXT, false);
         if (layout.detailVisible()) {
@@ -192,7 +198,7 @@ final class RouteFolderEditScreen extends Screen {
             String detail = Component.translatable(
                     RouteListPresentation.folderRouteCountKey(routeCount),
                     routeCount).getString();
-            graphics.text(font, font.plainSubstrByWidth(
+            graphics.text(font, TextFit.ellipsize(font,
                             detail, layout.contentWidth()),
                     layout.contentX(), layout.detailY(), TEXT_DIM, false);
             graphics.fill(layout.contentX(), layout.sectionDividerY(),
@@ -207,15 +213,21 @@ final class RouteFolderEditScreen extends Screen {
         if (parseColor(colorValue) == null && layout.validationVisible()) {
             String validation = Component.translatable(
                     "waypointer.screen.route_folder.color.invalid").getString();
-            graphics.text(font, font.plainSubstrByWidth(validation, layout.contentWidth()),
+            graphics.text(font, TextFit.ellipsize(font, validation, layout.contentWidth()),
                     layout.contentX(), layout.validationY(), DANGER, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
     }
 
     @Override
+    public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partial) {
+        if (Surfaces.seeThroughBackground(graphics, width, height)) return;
+        super.extractBackground(graphics, mouseX, mouseY, partial);
+    }
+
+    @Override
     public void onClose() {
-        MinecraftCompat.setScreen(minecraft == null ? Minecraft.getInstance() : minecraft, parent);
+        MinecraftCompat.setScreen(minecraft, parent);
     }
 
     private static String nextFolderName(ActiveGroupManager manager, String zoneId) {
@@ -228,24 +240,16 @@ final class RouteFolderEditScreen extends Screen {
     }
 
     static String defaultFolderName(int index) {
-        return Component.translatableWithFallback(
-                "waypointer.screen.route_folder.default_name", "Folder %s", index).getString();
+        return Component.translatable("waypointer.screen.route_folder.default_name", index).getString();
     }
 
     static Integer parseColor(String value) {
-        if (value == null) return null;
-        String hex = value.trim();
-        if (hex.startsWith("#")) hex = hex.substring(1);
-        if (hex.length() != 6) return null;
-        try {
-            return HexFormat.fromHexDigits(hex);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
+        OptionalInt rgb = HexColor.parseRgb(value);
+        return rgb.isPresent() ? rgb.getAsInt() : null;
     }
 
     static String formatColor(int color) {
-        return String.format(Locale.ROOT, "#%06X", color & 0xFFFFFF);
+        return HexColor.format(color);
     }
 
     private int displayColor() {

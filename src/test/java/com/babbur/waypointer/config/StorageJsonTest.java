@@ -1,5 +1,6 @@
 package com.babbur.waypointer.config;
 
+import com.babbur.waypointer.core.TempMode;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -49,6 +50,11 @@ class StorageJsonTest {
         assertFalse(Storage.routeToShareJson(group).has("radiusSource"));
         assertEquals(WaypointGroup.RadiusSource.UNKNOWN,
                 Storage.groupFromJson(Storage.routeToShareJson(group)).radiusSource());
+
+        JsonObject crafted = Storage.routeToShareJson(group);
+        crafted.addProperty("radiusSource", WaypointGroup.RadiusSource.CUSTOM.name());
+        assertEquals(WaypointGroup.RadiusSource.UNKNOWN, Storage.routeFromShareJson(crafted).radiusSource(),
+                "a share cannot say where the importer's radius came from");
     }
 
     @Test
@@ -118,7 +124,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void waypoint_roundTripPreservesAllFields() {
+    void waypointRoundTripPreservesAllFields() {
         Waypoint original = new Waypoint(-123, 67, 512, "Terminal 3", 0xABCDEF,
                 Waypoint.FLAG_THROUGH_WALL | Waypoint.FLAG_LOCKED_COLOR
                         | Waypoint.FLAG_DISABLED, 4.5);
@@ -128,7 +134,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void waypoint_omitsOptionalFieldsWhenDefault() {
+    void waypointOmitsOptionalFieldsWhenDefault() {
         Waypoint plain = Waypoint.at(1, 2, 3);
         JsonObject json = Storage.waypointToJson(plain);
         assertFalse(json.has("name"),   "empty name should not serialize");
@@ -138,7 +144,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void waypoint_precisePositionRoundTripsWhenCustom() {
+    void waypointPrecisePositionRoundTripsWhenCustom() {
         Waypoint original = Waypoint.at(1, 2, -2)
                 .withPreciseSixteenths(20, 39, -25);
 
@@ -157,16 +163,16 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_dropsTempWaypointsOnSave() {
+    void groupDropsTempWaypointsOnSave() {
         WaypointGroup g = WaypointGroup.create("temp-route", "dungeon_f7");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         g.add(Waypoint.at(1, 10, 1).withName("keeper"));
         g.add(Waypoint.at(2, 10, 2).withName("timed")
-                .withTemp(Waypoint.TEMP_TIME, System.currentTimeMillis() + 60_000));
+                .withTemp(TempMode.TIME, System.currentTimeMillis() + 60_000));
         g.add(Waypoint.at(3, 10, 3).withName("reach")
-                .withTemp(Waypoint.TEMP_UNTIL_REACHED, 0L));
+                .withTemp(TempMode.UNTIL_REACHED, 0L));
         g.add(Waypoint.at(4, 10, 4).withName("leave")
-                .withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+                .withTemp(TempMode.UNTIL_LEAVE, 0L));
 
         JsonObject json = Storage.groupToJson(g);
         WaypointGroup copy = Storage.groupFromJson(json);
@@ -177,7 +183,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_catalogProvenanceRoundTripsButMalformedOptionalDataIsDropped() {
+    void groupCatalogProvenanceRoundTripsButMalformedOptionalDataIsDropped() {
         WaypointGroup group = WaypointGroup.create("Catalog route", "hub");
         CatalogRouteProvenance provenance = new CatalogRouteProvenance(
                 "https://catalog.example/api/", "Abcdefghijklmnopqrstuv",
@@ -194,7 +200,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_routePackIsSavedButNeverShared() {
+    void groupRoutePackIsSavedButNeverShared() {
         WaypointGroup group = WaypointGroup.create("Altar", "altar");
         group.add(Waypoint.at(1, 2, 3));
         group.setRoutePack(new RoutePack("pack-1", "FlameOfWar"));
@@ -210,13 +216,13 @@ class StorageJsonTest {
     }
 
     @Test
-    void save_skipsTempGroups() throws Exception {
+    void saveSkipsTempGroups() throws Exception {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup real = WaypointGroup.create("real", "hub");
         real.add(Waypoint.at(1, 2, 3).withName("keeper"));
         WaypointGroup temp = new WaypointGroup("temp::hub", "Temporary", "hub");
         temp.setTemp(true);
-        temp.add(Waypoint.at(4, 5, 6).withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+        temp.add(Waypoint.at(4, 5, 6).withTemp(TempMode.UNTIL_LEAVE, 0L));
         manager.add(real);
         manager.add(temp);
 
@@ -229,7 +235,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void save_skipsRuntimeOnlyGroups() throws Exception {
+    void saveSkipsRuntimeOnlyGroups() throws Exception {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup real = WaypointGroup.create("real", "hub");
         real.add(Waypoint.at(1, 2, 3).withName("keeper"));
@@ -248,8 +254,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void attached_save_snapshots_live_state_at_pump_time() throws Exception {
-
+    void attachedSaveSnapshotsLiveStateAtPumpTime() throws Exception {
         ActiveGroupManager manager = new ActiveGroupManager();
         Path file = tempDir.resolve("waypoints.json");
         Storage storage = new Storage(file);
@@ -283,13 +288,13 @@ class StorageJsonTest {
         manager.add(WaypointGroup.create("Retry me", "hub"));
 
         assertThrows(UncheckedIOException.class, storage::flush);
-        assertEquals(0, storage.writeCount());
+        assertEquals(0, storage.debugSnapshot().writesCompleted());
 
         Files.delete(blockedParent);
         Files.createDirectory(blockedParent);
         storage.flush();
 
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
         assertEquals("Retry me", root.getAsJsonArray("groups").get(0)
                 .getAsJsonObject().get("name").getAsString());
@@ -300,17 +305,17 @@ class StorageJsonTest {
         ActiveGroupManager manager = new ActiveGroupManager();
         Storage storage = new Storage(tempDir.resolve("waypoints.json"));
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
 
         WaypointGroup temp = new WaypointGroup("temp::hub", "Temporary", "hub");
         temp.setTemp(true);
-        temp.add(Waypoint.at(1, 2, 3).withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+        temp.add(Waypoint.at(1, 2, 3).withTemp(TempMode.UNTIL_LEAVE, 0L));
         manager.add(temp);
         manager.clearTemporaryWaypoints();
 
         WaypointGroup overlay = new WaypointGroup("api-overlay::test", "Overlay", "hub");
         overlay.setTemp(true);
-        overlay.add(Waypoint.at(4, 5, 6).withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+        overlay.add(Waypoint.at(4, 5, 6).withTemp(TempMode.UNTIL_LEAVE, 0L));
         manager.add(overlay);
         manager.remove(overlay.id());
 
@@ -323,8 +328,8 @@ class StorageJsonTest {
         manager.removeAll(List.of(rebuiltRuntime.id()));
         storage.flush();
 
-        assertEquals(snapshotsAfterAttach, storage.snapshotCount());
-        assertEquals(0, storage.writeCount());
+        assertEquals(snapshotsAfterAttach, storage.debugSnapshot().snapshotsCaptured());
+        assertEquals(0, storage.debugSnapshot().writesCompleted());
 
         boolean[] nestedRuntimeAdded = {false};
         manager.addDataListener(() -> {
@@ -337,30 +342,29 @@ class StorageJsonTest {
         });
         manager.add(WaypointGroup.create("Persistent", "hub"));
         storage.pumpPendingSnapshot();
-        assertEquals(snapshotsAfterAttach + 1, storage.snapshotCount());
+        assertEquals(snapshotsAfterAttach + 1, storage.debugSnapshot().snapshotsCaptured());
         storage.flush();
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
     }
 
     @Test
     void aBurstOfPersistentChangesCostsOneSnapshot() {
-
         ActiveGroupManager manager = new ActiveGroupManager();
         Storage storage = new Storage(tempDir.resolve("waypoints.json"));
         storage.attach(manager);
-        int before = storage.snapshotCount();
+        int before = storage.debugSnapshot().snapshotsCaptured();
 
         for (int i = 0; i < 50; i++) {
             manager.add(WaypointGroup.create("Route " + i, "hub"));
         }
 
-        assertEquals(before, storage.snapshotCount(), "no snapshot until the pump runs");
+        assertEquals(before, storage.debugSnapshot().snapshotsCaptured(), "no snapshot until the pump runs");
 
         storage.pumpPendingSnapshot();
-        assertEquals(before + 1, storage.snapshotCount());
+        assertEquals(before + 1, storage.debugSnapshot().snapshotsCaptured());
 
         storage.pumpPendingSnapshot();
-        assertEquals(before + 1, storage.snapshotCount(), "a clean pump is free");
+        assertEquals(before + 1, storage.debugSnapshot().snapshotsCaptured(), "a clean pump is free");
     }
 
     @Test
@@ -373,12 +377,12 @@ class StorageJsonTest {
         manager.add(WaypointGroup.create("Persistent", "hub"));
         storage.flush();
 
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         assertTrue(Files.readString(file).contains("Persistent"));
     }
 
     @Test
-    void load_replacesGroupsOnlyAfterWholeFileParses() throws Exception {
+    void loadReplacesGroupsOnlyAfterWholeFileParses() throws Exception {
         ActiveGroupManager manager = managerWithExistingGroup();
         Path file = tempDir.resolve("waypoints.json");
         Files.writeString(file, """
@@ -404,7 +408,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void load_keepsExistingGroupsWhenRootOrGroupsAreMalformed() throws Exception {
+    void loadKeepsExistingGroupsWhenRootOrGroupsAreMalformed() throws Exception {
         List<String> malformedFiles = List.of(
                 " ",
                 "null",
@@ -429,7 +433,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void load_keepsANewerSchemaFileInPlaceAndBlocksWrites() throws Exception {
+    void loadKeepsANewerSchemaFileInPlaceAndBlocksWrites() throws Exception {
         ActiveGroupManager manager = managerWithExistingGroup();
         Path file = tempDir.resolve("future-schema.json");
         String raw = """
@@ -455,7 +459,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void load_quarantinesDuplicateGroupIdsInsteadOfSilentlyDroppingOne() throws Exception {
+    void loadKeepsTheFirstOfTwoRoutesWithOneIdAndCopiesTheOriginalAside() throws Exception {
         ActiveGroupManager manager = managerWithExistingGroup();
         Path file = tempDir.resolve("duplicate-ids.json");
         String raw = """
@@ -469,10 +473,13 @@ class StorageJsonTest {
                 """;
         Files.writeString(file, raw);
 
-        new Storage(file).load(manager);
+        Storage storage = new Storage(file);
+        storage.load(manager);
 
-        assertExistingGroupSurvived(manager, "duplicate ids must reject the whole file");
-        assertQuarantined(file, raw);
+        assertEquals(1, manager.allGroups().size());
+        assertEquals("First", manager.get("same").name());
+        assertEquals(raw, Files.readString(findDamagedCopy(file)));
+        assertFalse(storage.debugSnapshot().writesBlocked(), "the copy makes the cleaned file safe to save");
     }
 
     @Test
@@ -496,7 +503,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void load_keepsExistingGroupsWhenLaterGroupFailsToParse() throws Exception {
+    void loadKeepsExistingGroupsWhenLaterGroupFailsToParse() throws Exception {
         ActiveGroupManager manager = managerWithExistingGroup();
         Path file = tempDir.resolve("mid-array-failure.json");
         String raw = """
@@ -520,14 +527,66 @@ class StorageJsonTest {
                 """;
         Files.writeString(file, raw);
 
-        new Storage(file).load(manager);
+        Storage storage = new Storage(file);
+        storage.load(manager);
+        storage.attach(manager);
+        storage.flush();
 
-        assertExistingGroupSurvived(manager, "partially parsed file must not replace live state");
-        assertQuarantined(file, raw);
+        assertNull(manager.get("existing"));
+        assertEquals(1, manager.get("loaded").size());
+        assertEquals(0, manager.get("broken").size(), "only the unreadable waypoint is left out");
+        assertEquals(raw, Files.readString(findDamagedCopy(file)), "the original survives the next save");
+        JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        assertEquals(2, saved.getAsJsonArray("groups").size());
     }
 
     @Test
-    void group_perGroupGradientEndpointsRoundTrip() {
+    void loadDropsAFolderMemberThatNamesNoRouteButKeepsTheFolder() throws Exception {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        Path file = tempDir.resolve("folder-member.json");
+        Files.writeString(file, """
+                {
+                  "schema": 2,
+                  "groups": [{"id": "kept", "name": "Kept", "zone": "hub"}],
+                  "folders": [{"id": "f", "name": "Folder", "zone": "hub", "groupIds": ["kept", "gone"]}],
+                  "routeNumberHighWatermarks": {}
+                }
+                """);
+
+        new Storage(file).load(manager);
+
+        assertEquals("f", manager.folderIdForGroup("kept"));
+        assertNotNull(manager.folder("f"));
+        assertTrue(Files.exists(findDamagedCopy(file)));
+    }
+
+    @Test
+    void unchangedRoutesAreNotRewritten() throws Exception {
+        Path file = tempDir.resolve("waypoints.json");
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup route = WaypointGroup.create("Route", "hub");
+        route.add(Waypoint.at(1, 2, 3));
+        manager.add(route);
+        new Storage(file).save(manager);
+
+        ActiveGroupManager reloaded = new ActiveGroupManager();
+        Storage storage = new Storage(file);
+        storage.load(reloaded);
+        storage.attach(reloaded);
+        reloaded.fireDataChanged();
+        storage.flush();
+
+        assertEquals(0, storage.debugSnapshot().writesCompleted());
+
+        reloaded.allGroups().iterator().next().add(Waypoint.at(4, 5, 6));
+        reloaded.fireDataChanged();
+        storage.flush();
+
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
+    }
+
+    @Test
+    void groupPerGroupGradientEndpointsRoundTrip() {
         WaypointGroup g = WaypointGroup.create("palette", "galatea");
 
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -542,7 +601,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_hiddenManualColorsSurviveNonManualModeRoundTrip() {
+    void groupHiddenManualColorsSurviveNonManualModeRoundTrip() {
         WaypointGroup group = WaypointGroup.create("subway colors", "hub");
         group.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         group.add(Waypoint.at(0, 70, 0).withColor(0xAA1100));
@@ -567,7 +626,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_routeKindRoundTripsIncludingExplicitRegularForKnownRoom() {
+    void groupRouteKindRoundTripsIncludingExplicitRegularForKnownRoom() {
         WaypointGroup dungeon = WaypointGroup.create("Dungeon route", "admin");
         dungeon.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         WaypointGroup regular = WaypointGroup.create("Regular route", "admin");
@@ -584,7 +643,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_missingRouteKindUsesTemporaryDungeonCatalogInference() {
+    void groupMissingRouteKindUsesTemporaryDungeonCatalogInference() {
         JsonObject knownRoom = Storage.groupToJson(WaypointGroup.create("Legacy", "admin"));
         knownRoom.remove("routeKind");
         JsonObject ordinaryZone = Storage.groupToJson(WaypointGroup.create("Legacy", "hub"));
@@ -597,7 +656,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_waypointPaintRoundTripsAndInvalidOptionalPaintIsIgnored() {
+    void groupWaypointPaintRoundTripsAndInvalidOptionalPaintIsIgnored() {
         WaypointGroup group = WaypointGroup.create("painted", "hub");
         byte[] pixels = new byte[WaypointPaint.PIXEL_COUNT];
         pixels[WaypointPaint.pixelOffset(WaypointPaint.Face.UP, 4, 5)] = 7;
@@ -619,8 +678,8 @@ class StorageJsonTest {
                 "bad optional paint must not discard the otherwise valid group");
     }
 
-        @Test
-    void group_staticColorAndModeRoundTrip() {
+    @Test
+    void groupStaticColorAndModeRoundTrip() {
         WaypointGroup g = WaypointGroup.create("one-color", "hub");
         g.add(Waypoint.at(1, 2, 3).withColor(0x111111));
         g.add(Waypoint.at(4, 5, 6).withColor(0x222222));
@@ -660,8 +719,8 @@ class StorageJsonTest {
         assertEquals("2", reloaded.get(1).name());
     }
 
-        @Test
-    void group_legacyGradientModeJsonStillLoads() {
+    @Test
+    void groupLegacyGradientModeJsonStillLoads() {
         JsonObject json = JsonParser.parseString("""
                 {
                   "id": "legacy-gradient",
@@ -680,7 +739,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_skipAheadSettingRoundTrips() {
+    void groupSkipAheadSettingRoundTrips() {
         WaypointGroup g = WaypointGroup.create("strict-route", "dungeon_f7");
         g.setSkipAheadEnabled(false);
 
@@ -702,7 +761,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_subwaypointStructureRoundTrips() {
+    void groupSubwaypointStructureRoundTrips() {
         WaypointGroup g = WaypointGroup.create("subway-route", "dungeon_f7");
         g.add(Waypoint.at(1, 10, 1).withName("main"));
         g.add(Waypoint.at(2, 10, 2).withName("helper"));
@@ -717,7 +776,7 @@ class StorageJsonTest {
     }
 
     @Test
-    void group_roundTripPreservesProgressAndOrder() {
+    void groupRoundTripPreservesProgressAndOrder() {
         WaypointGroup g = WaypointGroup.create("my-route", "dungeon_f7");
         g.setName("Terminals route");
         g.setDefaultRadius(2.5);
@@ -811,7 +870,7 @@ class StorageJsonTest {
         storage.attach(manager);
         storage.flush();
 
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
         assertEquals(2, saved.get("schema").getAsInt());
         assertTrue(saved.getAsJsonArray("folders").isEmpty());
@@ -834,7 +893,7 @@ class StorageJsonTest {
         reloadedStorage.attach(reloadedManager);
         reloadedStorage.flush();
 
-        assertEquals(0, reloadedStorage.writeCount(),
+        assertEquals(0, reloadedStorage.debugSnapshot().writesCompleted(),
                 "the canonical file must not be rewritten on every startup");
         assertEquals(List.of("tunnels-route", "camp-route", "lake-route"),
                 reloadedManager.allGroups().stream().map(WaypointGroup::id).toList());
@@ -875,7 +934,7 @@ class StorageJsonTest {
         storage.attach(manager);
         storage.flush();
 
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         JsonObject saved = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
         assertEquals("mineshaft_unknown", saved.getAsJsonArray("groups").get(0)
                 .getAsJsonObject().get("zone").getAsString());
@@ -887,7 +946,7 @@ class StorageJsonTest {
         reloadedStorage.load(reloadedManager);
         reloadedStorage.attach(reloadedManager);
         reloadedStorage.flush();
-        assertEquals(0, reloadedStorage.writeCount());
+        assertEquals(0, reloadedStorage.debugSnapshot().writesCompleted());
     }
 
     @Test
@@ -966,7 +1025,7 @@ class StorageJsonTest {
 
         Storage storage = new Storage(tempDir.resolve("runtime-folder-lifecycle.json"));
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
         AtomicInteger allChanges = new AtomicInteger();
         AtomicInteger persistentChanges = new AtomicInteger();
         manager.addDataListener(allChanges::incrementAndGet);
@@ -986,8 +1045,8 @@ class StorageJsonTest {
 
         assertEquals(7, allChanges.get());
         assertEquals(0, persistentChanges.get());
-        assertEquals(snapshotsAfterAttach, storage.snapshotCount());
-        assertEquals(0, storage.writeCount());
+        assertEquals(snapshotsAfterAttach, storage.debugSnapshot().snapshotsCaptured());
+        assertEquals(0, storage.debugSnapshot().writesCompleted());
         assertFalse(Files.exists(storage.file()));
     }
 
@@ -1000,7 +1059,7 @@ class StorageJsonTest {
         Path file = tempDir.resolve("saved-folder-lifecycle.json");
         Storage storage = new Storage(file);
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
         AtomicInteger allChanges = new AtomicInteger();
         AtomicInteger persistentChanges = new AtomicInteger();
         manager.addDataListener(allChanges::incrementAndGet);
@@ -1017,13 +1076,13 @@ class StorageJsonTest {
 
         assertEquals(7, allChanges.get());
         assertEquals(7, persistentChanges.get());
-        assertEquals(snapshotsAfterAttach, storage.snapshotCount());
+        assertEquals(snapshotsAfterAttach, storage.debugSnapshot().snapshotsCaptured());
 
         storage.pumpPendingSnapshot();
-        assertEquals(snapshotsAfterAttach + 1, storage.snapshotCount());
+        assertEquals(snapshotsAfterAttach + 1, storage.debugSnapshot().snapshotsCaptured());
         storage.flush();
 
-        assertEquals(1, storage.writeCount());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         JsonObject savedJson = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
         assertTrue(savedJson.getAsJsonArray("folders").isEmpty());
         assertEquals("saved", savedJson.getAsJsonArray("groups").get(0)
@@ -1038,13 +1097,13 @@ class StorageJsonTest {
         Path file = tempDir.resolve("clear-empty-folder.json");
         Storage storage = new Storage(file);
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
 
         manager.clear();
         storage.flush();
 
-        assertEquals(snapshotsAfterAttach + 1, storage.snapshotCount());
-        assertEquals(1, storage.writeCount());
+        assertEquals(snapshotsAfterAttach + 1, storage.debugSnapshot().snapshotsCaptured());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         assertTrue(JsonParser.parseString(Files.readString(file)).getAsJsonObject()
                 .getAsJsonArray("folders").isEmpty());
     }
@@ -1057,13 +1116,13 @@ class StorageJsonTest {
         Path file = tempDir.resolve("replace-all-empty-folder.json");
         Storage storage = new Storage(file);
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
 
         manager.replaceAll(List.of(), List.of(), Map.of());
         storage.flush();
 
-        assertEquals(snapshotsAfterAttach + 1, storage.snapshotCount());
-        assertEquals(1, storage.writeCount());
+        assertEquals(snapshotsAfterAttach + 1, storage.debugSnapshot().snapshotsCaptured());
+        assertEquals(1, storage.debugSnapshot().writesCompleted());
         assertTrue(JsonParser.parseString(Files.readString(file)).getAsJsonObject()
                 .getAsJsonArray("folders").isEmpty());
     }
@@ -1079,7 +1138,7 @@ class StorageJsonTest {
         Path file = tempDir.resolve("duplicate-folder-lifetime.json");
         Storage storage = new Storage(file);
         storage.attach(manager);
-        int snapshotsAfterAttach = storage.snapshotCount();
+        int snapshotsAfterAttach = storage.debugSnapshot().snapshotsCaptured();
         AtomicInteger allChanges = new AtomicInteger();
         AtomicInteger persistentChanges = new AtomicInteger();
         manager.addDataListener(allChanges::incrementAndGet);
@@ -1094,8 +1153,8 @@ class StorageJsonTest {
         assertFalse(manager.folderForGroup(saved.id()).runtimeOnly());
         assertEquals(0, allChanges.get());
         assertEquals(0, persistentChanges.get());
-        assertEquals(snapshotsAfterAttach, storage.snapshotCount());
-        assertEquals(0, storage.writeCount());
+        assertEquals(snapshotsAfterAttach, storage.debugSnapshot().snapshotsCaptured());
+        assertEquals(0, storage.debugSnapshot().writesCompleted());
         assertFalse(Files.exists(file));
     }
 
@@ -1140,25 +1199,6 @@ class StorageJsonTest {
         assertEquals(List.of("route"), loaded.groupIdsInFolder("folder"));
     }
 
-    @Test
-    void catalogSourceRoundTripsAndMalformedOptionalSourceKeepsGroup() {
-        CatalogRouteProvenance source = new CatalogRouteProvenance(
-                "https://catalog.example/api", "abcdefghijklmnopqrstuv", 2, 9,
-                "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQ", 0, 1);
-        WaypointGroup group = new WaypointGroup("route", "Route", "hub");
-        group.setCatalogProvenance(source);
-
-        WaypointGroup copy = Storage.groupFromJson(Storage.groupToJson(group));
-
-        assertEquals(source, copy.catalogProvenance());
-
-        JsonObject malformed = Storage.groupToJson(group);
-        malformed.add("catalogSource", JsonParser.parseString("{\"routeId\":7}"));
-        WaypointGroup retained = assertDoesNotThrow(() -> Storage.groupFromJson(malformed));
-        assertEquals("route", retained.id());
-        assertNull(retained.catalogProvenance());
-    }
-
     private static ActiveGroupManager managerWithExistingGroup() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup existing = new WaypointGroup("existing", "Existing", "hub");
@@ -1178,6 +1218,17 @@ class StorageJsonTest {
         assertEquals(expectedContents, Files.readString(findQuarantine(original)));
     }
 
+    private static Path findDamagedCopy(Path original) throws Exception {
+        String prefix = original.getFileName() + ".damaged";
+        try (Stream<Path> files = Files.list(original.getParent())) {
+            List<Path> matches = files
+                    .filter(path -> path.getFileName().toString().startsWith(prefix))
+                    .toList();
+            assertEquals(1, matches.size(), "exactly one copy of the damaged file should be kept");
+            return matches.get(0);
+        }
+    }
+
     private static Path findQuarantine(Path original) throws Exception {
         String prefix = original.getFileName() + ".invalid";
         try (Stream<Path> files = Files.list(original.getParent())) {
@@ -1188,6 +1239,7 @@ class StorageJsonTest {
             return matches.get(0);
         }
     }
+
     @Test
     void routeNumbersAreSavedButNeverShared() throws Exception {
         Path file = tempDir.resolve("waypoints.json");

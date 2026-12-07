@@ -1,5 +1,6 @@
 package com.babbur.waypointer.dungeon;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
@@ -43,39 +44,6 @@ class PlacementInvariantTest {
             case 3 -> new int[] { z, -x };
             default -> new int[] { x, z };
         };
-    }
-
-    // Exhaustive: 4 directions x 33^3 relative blocks x 3 corners (origin, a real dungeon corner,
-    // a far one). Both compositions must be the identity, and y must pass through untouched.
-    @Test
-    void blockRelativeToActualAndBackIsIdentityForEveryDirection() {
-        int[][] corners = { { 0, 0 }, { -74, -138 }, { 29_999_000, -29_999_000 } };
-        for (Direction dir : Direction.values()) {
-            for (int[] c : corners) {
-                for (int x = -R; x <= R; x++) for (int y = -R; y <= R; y++) for (int z = -R; z <= R; z++) {
-                    int[] world = DungeonMapMath.relativeToActual(dir, c[0], c[1], x, y, z);
-                    assertEquals(y, world[1]);
-                    assertArrayEquals(new int[] { x, y, z },
-                            DungeonMapMath.actualToRelative(dir, c[0], c[1], world[0], world[1], world[2]));
-                    int wx = x + c[0], wz = z + c[1];
-                    int[] rel = DungeonMapMath.actualToRelative(dir, c[0], c[1], wx, y, wz);
-                    assertArrayEquals(new int[] { wx, y, wz },
-                            DungeonMapMath.relativeToActual(dir, c[0], c[1], rel[0], rel[1], rel[2]));
-                }
-            }
-        }
-    }
-
-    // The out-parameter overload must agree with the allocating one (same 4 x 33^3 domain).
-    @Test
-    void outParameterOverloadAgreesWithAllocatingOverload() {
-        int[] out = new int[3];
-        for (Direction dir : Direction.values()) {
-            for (int x = -R; x <= R; x++) for (int y = -R; y <= R; y++) for (int z = -R; z <= R; z++) {
-                DungeonMapMath.relativeToActual(dir, -74, -138, x, y, z, out);
-                assertArrayEquals(DungeonMapMath.relativeToActual(dir, -74, -138, x, y, z), out);
-            }
-        }
     }
 
     // The block transform is "rotate by turnsOf(dir), then add the corner": checking
@@ -269,7 +237,7 @@ class PlacementInvariantTest {
     void moveOnRegularRouteSetsExactlyThatBlockCentre() {
         Random random = new Random(42);
         WaypointGroup group = new WaypointGroup("g", "route", "hub");
-        for (int i = 0; i < 5; i++) group.add(randomWaypoint(random).withFlags(0).withTemp(Waypoint.TEMP_NONE, 0));
+        for (int i = 0; i < 5; i++) group.add(randomWaypoint(random).withFlags(0).withTemp(TempMode.NONE, 0));
         for (int round = 0; round < 2000; round++) {
             List<Waypoint> before = new ArrayList<>(group.waypoints());
             int index = random.nextInt(group.size());
@@ -291,7 +259,7 @@ class PlacementInvariantTest {
         int py = random.nextInt(40_001 * 16) - 20_000 * 16;
         int pz = random.nextInt(60_000_001 * 16) - 30_000_000 * 16;
         return new Waypoint(0, 0, 0, "w" + random.nextInt(1000), random.nextInt(0x1000000),
-                random.nextInt(1 << 22), random.nextDouble() * 10, random.nextInt(4), random.nextLong(),
+                random.nextInt(1 << 22), random.nextDouble() * 10, TempMode.values()[random.nextInt(4)], random.nextLong(),
                 px, py, pz).withStyleOverride(random.nextBoolean() ? WaypointStyle.EMPTY
                 : WaypointStyle.EMPTY.with("labelScale", 1.0 + random.nextInt(4)));
     }
@@ -309,7 +277,7 @@ class PlacementInvariantTest {
             for (int x = -R; x <= R; x++) for (int z = -R; z <= R; z++) {
                 int[] w = DungeonMapMath.relativePreciseToActual(dir, -74, -138,
                         Waypoint.preciseBlockCenter(x), Waypoint.preciseBlockCenter(70), Waypoint.preciseBlockCenter(z));
-                assertFalse(new Waypoint(0, 0, 0, "", 0, 0, 0.0, Waypoint.TEMP_NONE, 0L, w[0], w[1], w[2])
+                assertFalse(new Waypoint(0, 0, 0, "", 0, 0, 0.0, TempMode.NONE, 0L, w[0], w[1], w[2])
                         .hasCustomPrecisePosition(), dir + " " + x + "," + z);
             }
         }

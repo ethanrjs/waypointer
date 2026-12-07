@@ -81,6 +81,28 @@ class ChunkLoggerRouteCodecTest {
         assertTrue(failure.getMessage().contains("outside Waypointer's coordinate range"));
     }
 
+    @Test
+    void aCoalListLongerThanARouteIsRefusedBeforeItsBlocksAreBuilt() {
+        String coal = java.util.Base64.getEncoder().encodeToString(
+                new byte[(ShareLimits.MAX_WAYPOINTS_PER_ROUTE + 1) * 3]);
+        JsonObject source = new JsonObject();
+        source.addProperty("coal", coal);
+
+        assertThrows(IllegalArgumentException.class, () -> ChunkLoggerRouteCodec.decodeCoal(source));
+        assertThrows(IllegalArgumentException.class, () -> WaypointImporter.importAny(
+                "[{\"x\":1,\"y\":2,\"z\":3,\"coal\":\"" + coal + "\"}]"));
+    }
+
+    @Test
+    void coalListsThatTogetherOutgrowARouteAreRefused() {
+        String coal = java.util.Base64.getEncoder().encodeToString(
+                new byte[ShareLimits.MAX_WAYPOINTS_PER_ROUTE / 2 * 3]);
+        String waypoint = "{\"x\":1,\"y\":2,\"z\":3,\"coal\":\"" + coal + "\"}";
+
+        assertThrows(IllegalArgumentException.class,
+                () -> WaypointImporter.importAny("[" + waypoint + "," + waypoint + "]"));
+    }
+
     private static String fixture() throws IOException {
         try (var stream = ChunkLoggerRouteCodecTest.class.getResourceAsStream(
                 "/fixtures/chunklogger-routeskipper-coordinate-route.json")) {

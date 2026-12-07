@@ -59,7 +59,6 @@
   "waypointer.screen.appearance.inherit": "Naslijedi",
   "waypointer.screen.appearance.inherit.tooltip": "Postavljeno ovdje. Klikni da koristiš %1$s iz %2$s.",
   "waypointer.screen.appearance.reset": "Vrati izgled",
-  "waypointer.screen.appearance.reset.confirm": "Klikni ponovo za vraćanje",
   "waypointer.screen.appearance.editing": "Uređuješ: %s",
   "waypointer.screen.appearance.everywhere": "Svugdje",
   "waypointer.screen.appearance.set_count": "postavljeno: %s",

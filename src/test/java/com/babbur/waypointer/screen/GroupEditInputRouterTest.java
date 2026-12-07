@@ -1,5 +1,7 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.screen.GroupEditPolicy.SubwaypointStyle;
+import com.babbur.waypointer.screen.GroupEditPolicy.WaypointControl;
 import org.junit.jupiter.api.Test;
 
 import static com.babbur.waypointer.screen.GroupEditInputRouter.ActionType.BEGIN_ROUTE_SCROLLBAR_DRAG;
@@ -22,10 +24,6 @@ import static com.babbur.waypointer.screen.GroupEditInputRouter.ActionType.UNLOC
 import static com.babbur.waypointer.screen.GroupEditInputRouter.MOUSE_BUTTON_LEFT;
 import static com.babbur.waypointer.screen.GroupEditInputRouter.MOUSE_BUTTON_MIDDLE;
 import static com.babbur.waypointer.screen.GroupEditInputRouter.MOUSE_BUTTON_RIGHT;
-import static com.babbur.waypointer.screen.GroupEditPolicy.SUBWAY_STYLE_ACTION_NONE;
-import static com.babbur.waypointer.screen.GroupEditPolicy.SUBWAY_STYLE_ACTION_SMALL;
-import static com.babbur.waypointer.screen.GroupEditPolicy.WAYPOINT_CONTROL_ACTION_DEPTH_CHECK;
-import static com.babbur.waypointer.screen.GroupEditPolicy.WAYPOINT_CONTROL_ACTION_NONE;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class GroupEditInputRouterTest {
@@ -84,14 +82,16 @@ class GroupEditInputRouterTest {
                 before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry));
 
         geometry.dungeonTypeButton = -1;
-        assertAction(TOGGLE_WAYPOINT_CONTROL, 3, WAYPOINT_CONTROL_ACTION_DEPTH_CHECK,
-                before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry));
+        GroupEditInputRouter.Action control = before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry);
+        assertAction(TOGGLE_WAYPOINT_CONTROL, 3, -1, control);
+        assertEquals(WaypointControl.DEPTH_CHECK, control.control());
 
-        geometry.controlAction = WAYPOINT_CONTROL_ACTION_NONE;
-        assertAction(TOGGLE_SUBWAYPOINT_STYLE, 3, SUBWAY_STYLE_ACTION_SMALL,
-                before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry));
+        geometry.controlAction = null;
+        GroupEditInputRouter.Action style = before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry);
+        assertAction(TOGGLE_SUBWAYPOINT_STYLE, 3, -1, style);
+        assertEquals(SubwaypointStyle.SMALL, style.style());
 
-        geometry.styleAction = SUBWAY_STYLE_ACTION_NONE;
+        geometry.styleAction = null;
         geometry.lockedColor = true;
         assertAction(UNLOCK_COLOR, 3, -1,
                 before(pointer(MOUSE_BUTTON_LEFT, true, true), false, geometry));
@@ -159,8 +159,8 @@ class GroupEditInputRouterTest {
         GeometryStub geometry = new GeometryStub();
         geometry.row = 3;
         geometry.dungeonTypeButton = 3;
-        geometry.controlAction = WAYPOINT_CONTROL_ACTION_DEPTH_CHECK;
-        geometry.styleAction = SUBWAY_STYLE_ACTION_SMALL;
+        geometry.controlAction = WaypointControl.DEPTH_CHECK;
+        geometry.styleAction = SubwaypointStyle.SMALL;
         geometry.swatch = 3;
         return geometry;
     }
@@ -172,7 +172,7 @@ class GroupEditInputRouterTest {
             GroupEditInputRouter.Action actual) {
         assertEquals(type, actual.type());
         assertEquals(rowIndex, actual.rowIndex());
-        assertEquals(value, actual.value());
+        assertEquals(value, actual.typeIndex());
     }
 
     private static final class GeometryStub implements GroupEditInputRouter.Geometry {
@@ -182,8 +182,8 @@ class GroupEditInputRouterTest {
         private boolean overScrollbar;
         private int row = -1;
         private int dungeonTypeButton = -1;
-        private int controlAction = WAYPOINT_CONTROL_ACTION_NONE;
-        private int styleAction = SUBWAY_STYLE_ACTION_NONE;
+        private WaypointControl controlAction;
+        private SubwaypointStyle styleAction;
         private int swatch = -1;
         private boolean lockedColor;
         private int rowQueries;
@@ -220,12 +220,12 @@ class GroupEditInputRouterTest {
         }
 
         @Override
-        public int waypointControlActionAt(double x, double y) {
+        public WaypointControl waypointControlAt(double x, double y) {
             return controlAction;
         }
 
         @Override
-        public int subwaypointStyleActionAt(double x, double y) {
+        public SubwaypointStyle subwaypointStyleAt(double x, double y) {
             return styleAction;
         }
 

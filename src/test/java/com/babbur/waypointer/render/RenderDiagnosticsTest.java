@@ -25,43 +25,73 @@ class RenderDiagnosticsTest {
     @AfterEach
     void disableDetailedCapture() {
         RenderDiagnostics.setDetailedCaptureEnabled(false);
+        DungeonPathTracerHandoff.clear();
+    }
+
+    private static void frame(WaypointGroup group, WaypointerConfig config) {
+        DungeonPathTracerHandoff.beginFrame(RenderDiagnostics.beginFrame(List.of(group), config, false), false);
+    }
+
+    private static void submit(WaypointGroup group, boolean drawn) {
+        DungeonPathTracerHandoff.recordSubmitted(group, drawn);
+        RenderDiagnostics.recordDungeonPathSubmission(group, drawn);
     }
 
     @Test
     void dungeonPathRequiresTwoPointsBeforeItCanReplaceStraightTracer() {
-        assertFalse(WaypointRenderer.isDrawableDungeonEntryPath(List.of()));
-        assertFalse(WaypointRenderer.isDrawableDungeonEntryPath(List.of(new Vec3(0.0, 64.0, 0.0))));
-        assertTrue(WaypointRenderer.isDrawableDungeonEntryPath(List.of(
+        assertFalse(WaypointWorldRenderer.isDrawableDungeonEntryPath(List.of()));
+        assertFalse(WaypointWorldRenderer.isDrawableDungeonEntryPath(List.of(new Vec3(0.0, 64.0, 0.0))));
+        assertTrue(WaypointWorldRenderer.isDrawableDungeonEntryPath(List.of(
                 new Vec3(0.0, 64.0, 0.0),
                 new Vec3(5.0, 64.0, 5.0))));
-
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(false, false));
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(false, true));
     }
 
     @Test
-    void irisHudFallbackNeverSuppressesStraightTracerForWorldDungeonPath() {
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(true, true));
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(true, false));
+    void legacyIrisHudFallbackKeepsTheStraightTracer() {
+        WaypointGroup group = WaypointGroup.create("Iris", "altar");
+        DungeonPathTracerHandoff.beginFrame(RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), true), true);
+        submit(group, true);
+        assertFalse(DungeonPathTracerHandoff.suppressesStraightTracer(group));
+    }
+
+    @Test
+    void retainedRendererSuppressesTheStraightTracerEvenWithAShaderPack() {
+        WaypointGroup group = WaypointGroup.create("Shader pack", "altar");
+        // The GPU overlay draws paths under shader packs, so the Iris HUD fallback does not apply.
+        DungeonPathTracerHandoff.beginFrame(RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), true), false);
+        DungeonPathTracerHandoff.recordPrepared(group, true);
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
+    }
+
+    @Test
+    void tracersDrawnBeforeTheWorldUseTheLastFramesDecision() {
+        WaypointGroup group = WaypointGroup.create("Order", "altar");
+        frame(group, new WaypointerConfig());
+        submit(group, true);
+        frame(group, new WaypointerConfig());
+        // This frame's path has not been decided yet; last frame's decision still holds.
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
+        submit(group, false);
+        assertFalse(DungeonPathTracerHandoff.suppressesStraightTracer(group));
     }
 
     @Test
     void retainedPathPreparationSuppressesTracerBeforeActualSubmission() {
         WaypointGroup group = WaypointGroup.create("Prepared", "altar");
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
-        RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), false);
+        frame(group, new WaypointerConfig());
 
-        RenderDiagnostics.recordPreparedDungeonPath(group, true);
+        DungeonPathTracerHandoff.recordPrepared(group, true);
 
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         RenderDiagnostics.recordStraightTracerSuppressed(group);
         assertFalse(RenderDiagnostics.snapshot().groups().getFirst().dungeonPathSubmitted());
         assertEquals("dungeon path prepared; straight tracer suppressed",
                 RenderDiagnostics.snapshot().groups().getFirst().finalOutcome());
 
-        RenderDiagnostics.recordDungeonPathSubmission(group, true);
+        submit(group, true);
 
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         assertTrue(RenderDiagnostics.snapshot().groups().getFirst().dungeonPathSubmitted());
     }
 
@@ -69,31 +99,32 @@ class RenderDiagnosticsTest {
     void failedRetainedPathSubmissionReleasesPreparedTracerSuppression() {
         WaypointGroup group = WaypointGroup.create("Failed", "altar");
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
-        RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), false);
+        frame(group, new WaypointerConfig());
 
-        RenderDiagnostics.recordPreparedDungeonPath(group, true);
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        DungeonPathTracerHandoff.recordPrepared(group, true);
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
 
-        RenderDiagnostics.recordDungeonPathSubmission(group, false);
+        submit(group, false);
 
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertFalse(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         assertFalse(RenderDiagnostics.snapshot().groups().getFirst().dungeonPathSubmitted());
         assertEquals("nothing submitted: dungeon path submission failed",
                 RenderDiagnostics.snapshot().groups().getFirst().finalOutcome());
     }
 
     @Test
-    void preparedPathDoesNotSurviveTheNextFrame() {
+    void preparedPathDoesNotOutliveTheFrameAfterIt() {
         WaypointGroup group = WaypointGroup.create("Stale", "altar");
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         WaypointerConfig config = new WaypointerConfig();
-        RenderDiagnostics.beginFrame(List.of(group), config, false);
-        RenderDiagnostics.recordPreparedDungeonPath(group, true);
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        frame(group, config);
+        DungeonPathTracerHandoff.recordPrepared(group, true);
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
 
-        RenderDiagnostics.beginFrame(List.of(group), config, false);
+        frame(group, config);
+        frame(group, config);
 
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertFalse(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         assertFalse(RenderDiagnostics.snapshot().groups().getFirst().dungeonPathSubmitted());
     }
 
@@ -101,11 +132,11 @@ class RenderDiagnosticsTest {
     void fallbackStateWorksWithDetailedCaptureDisabled() {
         WaypointGroup group = WaypointGroup.create("Minimal", "altar");
         RenderDiagnostics.setDetailedCaptureEnabled(false);
-        RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), false);
+        frame(group, new WaypointerConfig());
 
-        RenderDiagnostics.recordDungeonPathSubmission(group, true);
+        submit(group, true);
 
-        assertTrue(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertTrue(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         assertTrue(RenderDiagnostics.snapshot().groups().isEmpty());
         assertEquals(0L, RenderDiagnostics.snapshot().updatedAtEpochMillis());
     }
@@ -115,7 +146,7 @@ class RenderDiagnosticsTest {
         WaypointGroup group = WaypointGroup.create("Empty Path", "altar");
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         group.add(new Waypoint(5, 64, 5, "Target", Waypoint.DEFAULT_COLOR, 0, 0.0));
-        RenderDiagnostics.beginFrame(List.of(group), new WaypointerConfig(), false);
+        frame(group, new WaypointerConfig());
 
         BlockPos start = new BlockPos(0, 64, 0);
         BlockPos goal = new BlockPos(5, 64, 5);
@@ -133,10 +164,10 @@ class RenderDiagnosticsTest {
                 new GroundPathfinder.PathResult(List.of(), diagnostics),
                 true,
                 125_000_000L);
-        RenderDiagnostics.recordPreparedDungeonPath(group, false);
-        RenderDiagnostics.recordDungeonPathSubmission(group, false);
+        DungeonPathTracerHandoff.recordPrepared(group, false);
+        submit(group, false);
 
-        assertFalse(RenderDiagnostics.shouldSuppressStraightTracer(group));
+        assertFalse(DungeonPathTracerHandoff.suppressesStraightTracer(group));
         RenderDiagnostics.recordStraightTracerSubmitted(group);
 
         RenderDiagnostics.GroupSnapshot snapshot = RenderDiagnostics.snapshot().groups().getFirst();

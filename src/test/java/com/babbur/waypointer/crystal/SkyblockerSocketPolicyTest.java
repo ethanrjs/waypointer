@@ -23,13 +23,13 @@ class SkyblockerSocketPolicyTest {
         policy.refresh();
         policy.refresh();
         assertFalse(policy.allowed());
-        assertEquals("remotely_disabled", policy.status());
+        assertEquals(SocketStatus.REMOTELY_DISABLED, policy.status());
         now.addAndGet(SkyblockerSocketPolicy.POLL_MILLIS);
         response.set(CompletableFuture.failedFuture(new IllegalStateException("offline")));
         policy.refresh();
         policy.refresh();
         assertFalse(policy.allowed());
-        assertEquals("policy_unavailable", policy.status());
+        assertEquals(SocketStatus.POLICY_UNAVAILABLE, policy.status());
         now.addAndGet(SkyblockerSocketPolicy.POLL_MILLIS);
         response.set(CompletableFuture.completedFuture(true));
         policy.refresh();
@@ -37,7 +37,7 @@ class SkyblockerSocketPolicyTest {
         assertTrue(policy.allowed());
         now.addAndGet(SkyblockerSocketPolicy.MAX_AGE_MILLIS);
         assertFalse(policy.allowed());
-        assertEquals("policy_expired", policy.status());
+        assertEquals(SocketStatus.POLICY_EXPIRED, policy.status());
     }
 
     @Test void hungOrLateResponsesCannotGrantIndefinitePermission() {

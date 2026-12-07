@@ -1,6 +1,8 @@
 package com.babbur.waypointer.render;
 
 import com.babbur.waypointer.core.Waypoint;
+import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2DoubleOpenHashMap;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
@@ -9,9 +11,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.PriorityQueue;
 
 final class GroundPathfinder {
@@ -25,6 +25,10 @@ final class GroundPathfinder {
     private static final double LINE_Y_OFFSET = 0.12D;
     private static final double LINE_SAMPLE_STEP = 0.45D;
     private static final int[][] NEIGHBORS = buildNeighbors();
+    private static final double[] NEIGHBOR_COSTS = buildNeighborCosts();
+    private static final byte UNKNOWN = 0;
+    private static final byte WALKABLE = 1;
+    private static final byte BLOCKED = 2;
 
     private GroundPathfinder() {
     }
@@ -120,8 +124,9 @@ final class GroundPathfinder {
                     FailureReason.INVALID_SEARCH_LIMITS, 0, maxExpansions, startedAtNanos);
         }
 
-        BlockPos start = nearestPassable(level, rawStart, 1, 2);
-        BlockPos goal = nearestPassable(level, rawGoal, TARGET_SEARCH_RADIUS, TARGET_SEARCH_RADIUS);
+        Grid grid = memoized(new LevelGrid(level));
+        BlockPos start = nearestPassable(grid, rawStart, 1, 2);
+        BlockPos goal = nearestPassable(grid, rawGoal, TARGET_SEARCH_RADIUS, TARGET_SEARCH_RADIUS);
         if (start == null) {
             return emptyPathResult(rawStart, rawGoal, null, goal,
                     FailureReason.NO_PASSABLE_START, 0, maxExpansions, startedAtNanos);
@@ -131,7 +136,6 @@ final class GroundPathfinder {
                     FailureReason.NO_PASSABLE_GOAL, 0, maxExpansions, startedAtNanos);
         }
 
-        Grid grid = (x, y, z) -> isWalkableForPlayer(level, x, y, z);
         GridPathResult search = findPathResult(grid, start, goal, maxDistance, maxExpansions,
                 searchPadding, searchVerticalPadding);
         Diagnostics searchDiagnostics = search.diagnostics();
@@ -182,65 +186,70 @@ final class GroundPathfinder {
                     0, maxExpansions, startedAtNanos);
         }
 
-        Cell startCell = new Cell(start.getX(), start.getY(), start.getZ());
-        Cell goalCell = new Cell(goal.getX(), goal.getY(), goal.getZ());
-        if (startCell.equals(goalCell)) {
+        int startX = start.getX(), startY = start.getY(), startZ = start.getZ();
+        int goalX = goal.getX(), goalY = goal.getY(), goalZ = goal.getZ();
+        if (startX == goalX && startY == goalY && startZ == goalZ) {
             return successfulGridResult(List.of(start), start, goal, 0,
                     maxExpansions, startedAtNanos);
         }
         double maxDistanceSq = (double) maxDistance * maxDistance;
-        if (distanceSquared(startCell, goalCell) > maxDistanceSq) {
+        if (distanceSquared(startX, startY, startZ, goalX, goalY, goalZ) > maxDistanceSq) {
             return emptyGridResult(start, goal, FailureReason.OUTSIDE_DISTANCE_LIMIT,
                     0, maxExpansions, startedAtNanos);
         }
-        if (lineClear(grid, startCell, goalCell)) {
+        if (lineClear(grid, startX, startY, startZ, goalX, goalY, goalZ)) {
             return successfulGridResult(List.of(start, goal), start, goal, 0,
                     maxExpansions, startedAtNanos);
         }
 
         int horizontalPadding = Math.max(0, searchPadding);
         int verticalPadding = Math.max(0, searchVerticalPadding);
-        int minX = Math.min(start.getX(), goal.getX()) - horizontalPadding;
-        int maxX = Math.max(start.getX(), goal.getX()) + horizontalPadding;
-        int minY = Math.min(start.getY(), goal.getY()) - verticalPadding;
-        int maxY = Math.max(start.getY(), goal.getY()) + verticalPadding;
-        int minZ = Math.min(start.getZ(), goal.getZ()) - horizontalPadding;
-        int maxZ = Math.max(start.getZ(), goal.getZ()) + horizontalPadding;
+        int minX = Math.min(startX, goalX) - horizontalPadding;
+        int maxX = Math.max(startX, goalX) + horizontalPadding;
+        int minY = Math.min(startY, goalY) - verticalPadding;
+        int maxY = Math.max(startY, goalY) + verticalPadding;
+        int minZ = Math.min(startZ, goalZ) - horizontalPadding;
+        int maxZ = Math.max(startZ, goalZ) + horizontalPadding;
 
+        // A search visits thousands of cells, so cells are plain coordinates and the cost table
+        // is keyed by packed position: no object per neighbour, no boxed keys or costs.
         PriorityQueue<Node> open = new PriorityQueue<>(Comparator.comparingDouble(Node::score));
-        Map<Cell, Double> best = new HashMap<>();
-        Node first = new Node(startCell, null, 0.0D, heuristic(startCell, goalCell));
-        open.add(first);
-        best.put(startCell, 0.0D);
+        Long2DoubleOpenHashMap best = new Long2DoubleOpenHashMap();
+        // NaN: no cost recorded for the cell yet.
+        best.defaultReturnValue(Double.NaN);
+        open.add(new Node(startX, startY, startZ, null, 0.0D,
+                distance(startX, startY, startZ, goalX, goalY, goalZ)));
+        best.put(BlockPos.asLong(startX, startY, startZ), 0.0D);
 
         int expansions = 0;
         while (!open.isEmpty() && expansions < maxExpansions) {
             Node current = open.poll();
-            Double knownBest = best.get(current.cell);
-            if (knownBest == null || current.cost > knownBest + 1.0E-6D) continue;
+            double knownBest = best.get(BlockPos.asLong(current.x, current.y, current.z));
+            // A cheaper way to this cell was found after it was queued (or, were it NaN, none).
+            if (!(current.cost <= knownBest + 1.0E-6D)) continue;
             expansions++;
-            if (current.cell.equals(goalCell)) {
+            if (current.x == goalX && current.y == goalY && current.z == goalZ) {
                 return successfulGridResult(simplifyBySight(grid, reconstruct(current)),
                         start, goal, expansions, maxExpansions, startedAtNanos);
             }
 
-            for (int[] neighbor : NEIGHBORS) {
-                Cell next = new Cell(
-                        current.cell.x + neighbor[0],
-                        current.cell.y + neighbor[1],
-                        current.cell.z + neighbor[2]);
-                if (!inside(next, minX, maxX, minY, maxY, minZ, maxZ)) continue;
-                if (distanceSquared(startCell, next) > maxDistanceSq) continue;
-                if (!canTraverse(grid, current.cell, next)) continue;
+            for (int n = 0; n < NEIGHBORS.length; n++) {
+                int[] neighbor = NEIGHBORS[n];
+                int nextX = current.x + neighbor[0];
+                int nextY = current.y + neighbor[1];
+                int nextZ = current.z + neighbor[2];
+                if (nextX < minX || nextX > maxX || nextY < minY || nextY > maxY
+                        || nextZ < minZ || nextZ > maxZ) continue;
+                if (distanceSquared(startX, startY, startZ, nextX, nextY, nextZ) > maxDistanceSq) continue;
+                if (!canTraverse(grid, current.x, current.y, current.z, nextX, nextY, nextZ)) continue;
 
-                double nextCost = current.cost
-                        + Math.sqrt(neighbor[0] * neighbor[0]
-                                + neighbor[1] * neighbor[1]
-                                + neighbor[2] * neighbor[2]);
-                Double previous = best.get(next);
-                if (previous != null && previous <= nextCost) continue;
-                best.put(next, nextCost);
-                open.add(new Node(next, current, nextCost, nextCost + heuristic(next, goalCell)));
+                double nextCost = current.cost + NEIGHBOR_COSTS[n];
+                long nextKey = BlockPos.asLong(nextX, nextY, nextZ);
+                // False for NaN, so a cell without a cost is always taken.
+                if (best.get(nextKey) <= nextCost) continue;
+                best.put(nextKey, nextCost);
+                open.add(new Node(nextX, nextY, nextZ, current, nextCost,
+                        nextCost + distance(nextX, nextY, nextZ, goalX, goalY, goalZ)));
             }
         }
         FailureReason reason = open.isEmpty()
@@ -289,9 +298,9 @@ final class GroundPathfinder {
                 Math.max(0L, System.nanoTime() - startedAtNanos));
     }
 
-    private static BlockPos nearestPassable(ClientLevel level, BlockPos center,
+    private static BlockPos nearestPassable(Grid grid, BlockPos center,
                                             int horizontalRadius, int verticalRadius) {
-        if (level == null || center == null) return null;
+        if (center == null) return null;
 
         BlockPos best = null;
         int bestScore = Integer.MAX_VALUE;
@@ -303,7 +312,7 @@ final class GroundPathfinder {
                         int x = center.getX() + dx;
                         int y = center.getY() + dy;
                         int z = center.getZ() + dz;
-                        if (!isWalkableForPlayer(level, x, y, z)) continue;
+                        if (!grid.walkable(x, y, z)) continue;
 
                         int score = Math.abs(dx) + Math.abs(dz) + Math.abs(dy);
                         if (score >= bestScore) continue;
@@ -317,18 +326,43 @@ final class GroundPathfinder {
         return null;
     }
 
-    private static boolean isWalkableForPlayer(ClientLevel level, int x, int y, int z) {
-        BlockPos feet = new BlockPos(x, y, z);
-        BlockPos head = new BlockPos(x, y + 1, z);
-        BlockPos support = new BlockPos(x, y - 1, z);
-        return isPassable(level, feet)
-                && isPassable(level, head)
-                && !isPassable(level, support);
+    /**
+     * A search asks about the same cell many times (every neighbour of every expanded cell, plus
+     * the line-of-sight checks), and each answer costs three block reads: remember them for the
+     * length of one search.
+     */
+    static Grid memoized(Grid grid) {
+        Long2ByteOpenHashMap known = new Long2ByteOpenHashMap();
+        known.defaultReturnValue(UNKNOWN);
+        return (x, y, z) -> {
+            long key = BlockPos.asLong(x, y, z);
+            byte walkable = known.get(key);
+            if (walkable == UNKNOWN) {
+                walkable = grid.walkable(x, y, z) ? WALKABLE : BLOCKED;
+                known.put(key, walkable);
+            }
+            return walkable == WALKABLE;
+        };
     }
 
-    private static boolean isPassable(ClientLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
-        return state.isAir() || state.getCollisionShape(level, pos).isEmpty();
+    /** Where a player can stand: feet and head free, something solid underneath. */
+    private static final class LevelGrid implements Grid {
+        private final ClientLevel level;
+        private final BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+
+        LevelGrid(ClientLevel level) {
+            this.level = level;
+        }
+
+        @Override
+        public boolean walkable(int x, int y, int z) {
+            return passable(x, y, z) && passable(x, y + 1, z) && !passable(x, y - 1, z);
+        }
+
+        private boolean passable(int x, int y, int z) {
+            BlockState state = level.getBlockState(position.set(x, y, z));
+            return state.isAir() || state.getCollisionShape(level, position).isEmpty();
+        }
     }
 
     private static List<Vec3> toLinePoints(Vec3 playerPos, Waypoint target, List<BlockPos> cells) {
@@ -359,7 +393,7 @@ final class GroundPathfinder {
     private static List<BlockPos> reconstruct(Node end) {
         ArrayList<BlockPos> path = new ArrayList<>();
         for (Node node = end; node != null; node = node.previous) {
-            path.add(new BlockPos(node.cell.x, node.cell.y, node.cell.z));
+            path.add(new BlockPos(node.x, node.y, node.z));
         }
         Collections.reverse(path);
         return path;
@@ -373,8 +407,9 @@ final class GroundPathfinder {
         out.add(path.get(cursor));
         while (cursor < path.size() - 1) {
             int next = path.size() - 1;
-            Cell from = cell(path.get(cursor));
-            while (next > cursor + 1 && !lineClear(grid, from, cell(path.get(next)))) {
+            BlockPos from = path.get(cursor);
+            while (next > cursor + 1 && !lineClear(grid, from.getX(), from.getY(), from.getZ(),
+                    path.get(next).getX(), path.get(next).getY(), path.get(next).getZ())) {
                 next--;
             }
             out.add(path.get(next));
@@ -383,66 +418,54 @@ final class GroundPathfinder {
         return out;
     }
 
-    private static boolean lineClear(Grid grid, Cell from, Cell to) {
-        double dx = to.x - from.x;
-        double dy = to.y - from.y;
-        double dz = to.z - from.z;
+    private static boolean lineClear(Grid grid, int fromX, int fromY, int fromZ,
+                                     int toX, int toY, int toZ) {
+        double dx = toX - fromX;
+        double dy = toY - fromY;
+        double dz = toZ - fromZ;
         double length = Math.sqrt(dx * dx + dy * dy + dz * dz);
         int samples = Math.max(1, (int) Math.ceil(length / LINE_SAMPLE_STEP));
-        Cell previous = from;
+        int previousX = fromX;
+        int previousY = fromY;
+        int previousZ = fromZ;
         for (int i = 0; i <= samples; i++) {
             double t = i / (double) samples;
-            Cell current = new Cell(
-                    blockCoordinate(from.x + dx * t),
-                    blockCoordinate(from.y + dy * t),
-                    blockCoordinate(from.z + dz * t));
-            if (!current.equals(previous) && !canTraverse(grid, previous, current)) return false;
-            previous = current;
+            int x = blockCoordinate(fromX + dx * t);
+            int y = blockCoordinate(fromY + dy * t);
+            int z = blockCoordinate(fromZ + dz * t);
+            if ((x != previousX || y != previousY || z != previousZ)
+                    && !canTraverse(grid, previousX, previousY, previousZ, x, y, z)) return false;
+            previousX = x;
+            previousY = y;
+            previousZ = z;
         }
         return true;
     }
 
-    private static boolean canTraverse(Grid grid, Cell from, Cell to) {
-        int dx = Integer.compare(to.x, from.x);
-        int dz = Integer.compare(to.z, from.z);
-        if (Math.abs(to.x - from.x) > 1
-                || Math.abs(to.y - from.y) > 1
-                || Math.abs(to.z - from.z) > 1) return false;
-        if (!grid.walkable(to.x, to.y, to.z)) return false;
+    private static boolean canTraverse(Grid grid, int fromX, int fromY, int fromZ,
+                                       int toX, int toY, int toZ) {
+        int dx = Integer.compare(toX, fromX);
+        int dz = Integer.compare(toZ, fromZ);
+        if (Math.abs(toX - fromX) > 1
+                || Math.abs(toY - fromY) > 1
+                || Math.abs(toZ - fromZ) > 1) return false;
+        if (!grid.walkable(toX, toY, toZ)) return false;
 
         if (dx == 0 || dz == 0) return true;
 
-        int cornerY = Math.max(from.y, to.y);
-        return grid.walkable(from.x + dx, cornerY, from.z)
-                && grid.walkable(from.x, cornerY, from.z + dz);
+        int cornerY = Math.max(fromY, toY);
+        return grid.walkable(fromX + dx, cornerY, fromZ)
+                && grid.walkable(fromX, cornerY, fromZ + dz);
     }
 
-    private static Cell cell(BlockPos pos) {
-        return new Cell(pos.getX(), pos.getY(), pos.getZ());
+    private static double distance(int ax, int ay, int az, int bx, int by, int bz) {
+        return Math.sqrt(distanceSquared(ax, ay, az, bx, by, bz));
     }
 
-    private static boolean inside(Cell cell, int minX, int maxX, int minY, int maxY,
-                                  int minZ, int maxZ) {
-        return cell.x >= minX
-                && cell.x <= maxX
-                && cell.y >= minY
-                && cell.y <= maxY
-                && cell.z >= minZ
-                && cell.z <= maxZ;
-    }
-
-    private static double heuristic(Cell from, Cell goal) {
-        return distance(from, goal);
-    }
-
-    private static double distance(Cell a, Cell b) {
-        return Math.sqrt(distanceSquared(a, b));
-    }
-
-    private static double distanceSquared(Cell a, Cell b) {
-        double dx = a.x - b.x;
-        double dy = a.y - b.y;
-        double dz = a.z - b.z;
+    private static double distanceSquared(int ax, int ay, int az, int bx, int by, int bz) {
+        double dx = ax - bx;
+        double dy = ay - by;
+        double dz = az - bz;
         return dx * dx + dy * dy + dz * dz;
     }
 
@@ -464,9 +487,17 @@ final class GroundPathfinder {
         return neighbors;
     }
 
-    private record Cell(int x, int y, int z) {
+    private static double[] buildNeighborCosts() {
+        double[] costs = new double[NEIGHBORS.length];
+        for (int i = 0; i < costs.length; i++) {
+            int[] neighbor = NEIGHBORS[i];
+            costs[i] = Math.sqrt(neighbor[0] * neighbor[0]
+                    + neighbor[1] * neighbor[1]
+                    + neighbor[2] * neighbor[2]);
+        }
+        return costs;
     }
 
-    private record Node(Cell cell, Node previous, double cost, double score) {
+    private record Node(int x, int y, int z, Node previous, double cost, double score) {
     }
 }

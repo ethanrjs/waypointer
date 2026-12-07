@@ -1,7 +1,7 @@
 package com.babbur.waypointer.crystal;
 
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.config.AsyncSaver;
+import com.babbur.waypointer.util.AsyncSaver;
 import com.babbur.waypointer.crystal.compass.Crystal;
 import com.babbur.waypointer.crystal.compass.CrystalState;
 import com.google.gson.Gson;
@@ -36,8 +36,11 @@ public final class CrystalHollowsStore {
     private final Path file;
     private final LongSupplier clock;
     private final Map<String, CrystalHollowsLobbyState> lobbies = new LinkedHashMap<>();
+    // Each lobby's JSON, rebuilt only when that lobby is put again; never mutated once built, so
+    // the saver thread can print a snapshot of them.
+    private final Map<String, JsonObject> encodedLobbies = new LinkedHashMap<>();
     private final AsyncSaver saver;
-    private volatile String pendingSnapshot;
+    private volatile JsonObject pendingSnapshot;
     private volatile boolean writesBlockedForFutureSchema;
     private volatile IOException writeBlockCause;
 
@@ -65,6 +68,7 @@ public final class CrystalHollowsStore {
 
     public void load() {
         lobbies.clear();
+        encodedLobbies.clear();
         if (!Files.exists(file)) return;
         try {
             parse(Files.readString(file));
@@ -87,11 +91,11 @@ public final class CrystalHollowsStore {
         long now = clock.getAsLong();
         if (expiresAtMillis(state) < now
                 || currentDay >= 0 && currentDay + 1 < state.lastKnownDay()) {
-            lobbies.remove(serverId);
-            save();
+            remove(serverId);
             return Optional.empty();
         }
         state.touch(now, currentDay);
+        encodedLobbies.remove(serverId);
         return Optional.of(state);
     }
 
@@ -100,20 +104,22 @@ public final class CrystalHollowsStore {
         if (restored.isPresent()) return restored.orElseThrow();
         long now = clock.getAsLong();
         CrystalHollowsLobbyState state = new CrystalHollowsLobbyState(serverId, now, currentDay);
-        lobbies.put(serverId, state);
-        save();
+        put(state);
         return state;
     }
 
     public void put(CrystalHollowsLobbyState state) {
         lobbies.put(state.serverId(), state);
+        encodedLobbies.remove(state.serverId());
         save();
     }
 
     public void remove(String serverId) {
+        encodedLobbies.remove(serverId);
         if (lobbies.remove(serverId) != null) save();
     }
 
+    /** Snapshots what changed since the last save; the file is written after a short debounce. */
     public void save() {
         if (writesBlockedForFutureSchema) return;
         pruneExpired(clock.getAsLong());
@@ -121,12 +127,16 @@ public final class CrystalHollowsStore {
         saver.markDirty();
     }
 
+    /** Re-encodes every lobby, in case one was changed without a put, and writes now. */
     public void flush() {
         if (writesBlockedForFutureSchema) return;
-        pruneExpired(clock.getAsLong());
-        pendingSnapshot = encode();
-        saver.markDirty();
+        encodedLobbies.clear();
+        save();
         saver.flush();
+    }
+
+    boolean hasPendingSave() {
+        return pendingSnapshot != null;
     }
 
     public void discardPendingSave() {
@@ -141,6 +151,7 @@ public final class CrystalHollowsStore {
 
     private void pruneExpired(long nowMillis) {
         lobbies.values().removeIf(state -> expiresAtMillis(state) < nowMillis);
+        encodedLobbies.keySet().retainAll(lobbies.keySet());
     }
 
     private void parse(String raw) {
@@ -208,18 +219,19 @@ public final class CrystalHollowsStore {
                 sightings, crystals, divan);
     }
 
-    private String encode() {
+    private JsonObject encode() {
         JsonObject root = new JsonObject();
         root.addProperty("schema", SCHEMA_VERSION);
-        JsonObject encodedLobbies = new JsonObject();
+        JsonObject encoded = new JsonObject();
         for (CrystalHollowsLobbyState state : lobbies.values()) {
-            encodedLobbies.add(state.serverId(), encodeLobby(state));
+            encoded.add(state.serverId(),
+                    encodedLobbies.computeIfAbsent(state.serverId(), ignored -> encodeLobby(state)));
         }
-        root.add("lobbies", encodedLobbies);
-        return GSON.toJson(root);
+        root.add("lobbies", encoded);
+        return root;
     }
 
-    private static JsonObject encodeLobby(CrystalHollowsLobbyState state) {
+    static JsonObject encodeLobby(CrystalHollowsLobbyState state) {
         JsonObject json = new JsonObject();
         json.addProperty("serverId", state.serverId());
         json.addProperty("firstSeenMillis", state.firstSeenMillis());
@@ -275,8 +287,9 @@ public final class CrystalHollowsStore {
             }
             writeBlockCause = null;
         }
-        String json = pendingSnapshot;
-        if (json == null) return;
+        JsonObject snapshot = pendingSnapshot;
+        if (snapshot == null) return;
+        String json = GSON.toJson(snapshot);
         try {
             Files.createDirectories(file.getParent());
             Path temporary = file.resolveSibling(file.getFileName() + ".tmp");

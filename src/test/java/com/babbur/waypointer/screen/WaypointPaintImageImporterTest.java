@@ -15,6 +15,7 @@ import java.util.Set;
 import javax.imageio.ImageIO;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,9 +27,20 @@ class WaypointPaintImageImporterTest {
     void gifImportIsRejectedEvenWhenRenamed() throws IOException {
         File file = temporary.resolve("paint.png").toFile();
         ImageIO.write(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB), "gif", file);
-        IOException error = assertThrows(IOException.class,
+        WaypointPaintImageImporter.RejectedImageException error = assertThrows(
+                WaypointPaintImageImporter.RejectedImageException.class,
                 () -> WaypointPaintImageImporter.importFile(file, WaypointPaint.solid(0), false));
-        assertTrue(error.getMessage().contains("GIF images are not supported"));
+        assertEquals(WaypointPaintImageImporter.Problem.GIF, error.problem());
+    }
+
+    @Test
+    void imageDimensionsAreCheckedBeforeDecoding() {
+        assertTrue(WaypointPaintImageImporter.acceptsImageDimensions(64, 48));
+        assertFalse(WaypointPaintImageImporter.acceptsImageDimensions(0, 16));
+        assertFalse(WaypointPaintImageImporter.acceptsImageDimensions(
+                WaypointPaintImageImporter.MAX_IMAGE_DIMENSION + 1, 1));
+        assertFalse(WaypointPaintImageImporter.acceptsImageDimensions(
+                WaypointPaintImageImporter.MAX_IMAGE_DIMENSION, WaypointPaintImageImporter.MAX_IMAGE_DIMENSION));
     }
 
     @Test

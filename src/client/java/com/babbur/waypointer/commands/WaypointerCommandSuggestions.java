@@ -4,6 +4,7 @@ import com.babbur.waypointer.dungeon.DungeonWaypointType;
 import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.screen.RouteListPresentation;
 import com.babbur.waypointer.screen.WaypointerZoneCatalog;
+import com.mojang.brigadier.Message;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -45,12 +46,8 @@ final class WaypointerCommandSuggestions {
         this.chatImportCache = chatImportCache;
     }
 
+    /** Route IDs, numbers and names for a route argument that takes the rest of the command. */
     SuggestionProvider<FabricClientCommandSource> suggestRoutes() {
-        return suggestRoutes(false);
-    }
-
-    /** With {@code singleToken} the argument ends at a space, so a name that has one is offered quoted. */
-    SuggestionProvider<FabricClientCommandSource> suggestRoutes(boolean singleToken) {
         return (ctx, builder) -> {
             String typed = builder.getRemainingLowerCase();
             if (RouteIds.looksLikeReference(typed)) {
@@ -67,10 +64,8 @@ final class WaypointerCommandSuggestions {
                 if (typed.isEmpty() || Integer.toString(i + 1).startsWith(typed)) {
                     if (!typed.isEmpty() || i < 9) builder.suggest(Integer.toString(i + 1), tip);
                 }
-                String named = singleToken && typed.startsWith("\"") ? typed.substring(1) : typed;
-                if (!named.isEmpty() && route.name().toLowerCase(Locale.ROOT).startsWith(named)) {
-                    builder.suggest(singleToken
-                            ? StringArgumentType.escapeIfRequired(route.name()) : route.name(), tip);
+                if (!typed.isEmpty() && route.name().toLowerCase(Locale.ROOT).startsWith(typed)) {
+                    builder.suggest(route.name(), tip);
                 }
             }
             return builder.buildFuture();
@@ -134,7 +129,7 @@ final class WaypointerCommandSuggestions {
                     String id = prefix == null ? RouteIds.waypointId(route, i)
                             : prefix + "#" + RouteTargets.label(route, i);
                     if (id != null && id.startsWith(typed)) {
-                        builder.suggest(id, Component.literal(describeWaypoint(route.get(i))));
+                        builder.suggest(id, waypointTip(route.get(i)));
                     }
                 }
             } else {
@@ -170,7 +165,7 @@ final class WaypointerCommandSuggestions {
             for (int i = 0; i < route.size(); i++) {
                 String id = typed.substring(0, hash) + "#" + RouteTargets.label(route, i);
                 if (!id.startsWith(typed)) continue;
-                builder.suggest(id, Component.literal(describeWaypoint(route.get(i))));
+                builder.suggest(id, waypointTip(route.get(i)));
                 count++;
             }
             return count;
@@ -251,7 +246,7 @@ final class WaypointerCommandSuggestions {
         for (int i = 0; i < route.size(); i++) {
             String label = RouteTargets.label(route, i);
             if (!label.startsWith(typed)) continue;
-            builder.suggest(label, Component.literal(describeWaypoint(route.get(i))));
+            builder.suggest(label, waypointTip(route.get(i)));
             count++;
         }
         return count;
@@ -454,8 +449,13 @@ final class WaypointerCommandSuggestions {
         };
     }
 
+    /** A waypoint's tooltip, worded only if it is shown: a long route offers thousands at once. */
+    private static Message waypointTip(Waypoint w) {
+        return () -> describeWaypoint(w);
+    }
+
     static String describeWaypoint(Waypoint w) {
-        String coords = w.x() + ", " + w.y() + ", " + w.z();
+        String coords = w.coordinatesText();
         return w.hasName() ? w.name() + "  " + coords : coords;
     }
 

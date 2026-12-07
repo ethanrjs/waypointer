@@ -7,7 +7,7 @@ import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -164,6 +164,31 @@ class CatalogRouteInstallerTest {
                 CatalogInstallState.inspect(API_ROOT, second.summary(), manager.allGroups()).action());
         assertThrows(IllegalArgumentException.class, () -> CatalogRouteInstaller.prepare(
                 new CatalogRouteDetails(summary(218, 109, "dungeon", 9), first.payload())));
+    }
+
+    @Test
+    void aRouteAddedInTheMiddleOfABundleDoesNotShiftLocalSettingsOntoOtherRoutes() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        CatalogRouteDetails first = new CatalogRouteDetails(summary(3, 3, "multiple", 9, 1),
+                WaypointCodec.encodeCatalog(List.of(
+                        route("hub", 1), route("garden", 1), route("crystal_hollows", 1))));
+        var installed = CatalogRouteInstaller.install(manager, API_ROOT, first);
+        WaypointGroup garden = manager.get(installed.groupIds().get(1));
+        garden.setEnabled(false);
+        RouteFolder folder = manager.createFolder("Garden routes", "garden", List.of(garden.id()));
+
+        CatalogRouteDetails next = new CatalogRouteDetails(summary(4, 4, "multiple", 9, 2),
+                WaypointCodec.encodeCatalog(List.of(route("hub", 1), route("dwarven_mines", 1),
+                        route("garden", 1), route("crystal_hollows", 1))));
+        var updated = CatalogRouteInstaller.install(manager, API_ROOT, next);
+
+        List<WaypointGroup> routes = updated.groupIds().stream().map(manager::get).toList();
+        assertEquals(List.of("hub", "dwarven_mines", "garden", "crystal_hollows"),
+                routes.stream().map(WaypointGroup::zoneId).toList());
+        assertEquals(List.of(true, true, false, true),
+                routes.stream().map(WaypointGroup::enabled).toList());
+        assertEquals(folder, manager.folderForGroup(routes.get(2).id()));
+        assertEquals(garden.routeNumber(), routes.get(2).routeNumber());
     }
 
     @Test
@@ -408,8 +433,8 @@ class CatalogRouteInstallerTest {
         CatalogRouteSummary requested = new CatalogRouteSummary(
                 "Abcdefghijklmnopqrstuv", "Route", "Description", "Tester",
                 "wp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", true,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1,
-                0, "", "", "/r/Abcdefghijklmnopqrstuv");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1,
+                0, "", "", "/r/Abcdefghijklmnopqrstuv", List.of(), "", "", false);
 
         for (CatalogRouteSummary changed : List.of(
                 copy(requested, "Other", requested.description(), requested.authorName(),
@@ -423,7 +448,7 @@ class CatalogRouteInstallerTest {
                         "wp_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
                         requested.visibility(), requested.sharePath()),
                 copy(requested, requested.title(), requested.description(),
-                        requested.authorName(), requested.publisherId(), "public",
+                        requested.authorName(), requested.publisherId(), CatalogPublishRequest.Visibility.PUBLIC,
                         requested.sharePath()),
                 copy(requested, requested.title(), requested.description(),
                         requested.authorName(), requested.publisherId(),
@@ -457,15 +482,15 @@ class CatalogRouteInstallerTest {
         CatalogRouteSummary requested = new CatalogRouteSummary(
                 "Abcdefghijklmnopqrstuv", "Route", "Description", "Tester",
                 "wp_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", false,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1,
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1,
                 0, "2026-08-01T00:00:00Z", "2026-08-01T00:00:00Z",
-                "/r/Abcdefghijklmnopqrstuv");
+                "/r/Abcdefghijklmnopqrstuv", List.of(), "", "", false);
         CatalogRouteSummary refreshed = new CatalogRouteSummary(
                 requested.id(), requested.title(), requested.description(),
                 requested.authorName(), requested.publisherId(), true,
                 requested.visibility(), requested.zoneId(), "Village", 1, 1, 9, 1,
                 12, "2026-08-02T00:00:00Z", "2026-08-03T00:00:00Z",
-                requested.sharePath());
+                requested.sharePath(), List.of(), "", "", false);
         CatalogRouteDetails details = new CatalogRouteDetails(refreshed, "WP:test");
 
         assertEquals(details, CatalogProtocol.validateDetails(requested, details));
@@ -491,13 +516,13 @@ class CatalogRouteInstallerTest {
 
     private static CatalogRouteSummary copy(
             CatalogRouteSummary source, String title, String description,
-            String authorName, String publisherId, String visibility, String sharePath) {
+            String authorName, String publisherId, CatalogPublishRequest.Visibility visibility, String sharePath) {
         return new CatalogRouteSummary(
                 source.id(), title, description, authorName, publisherId,
                 source.publisherVerified(), visibility, source.zoneId(), source.zoneLabel(),
                 source.waypointCount(), source.groupCount(), source.codecVersion(),
                 source.version(), source.downloads(), source.createdAt(),
-                source.updatedAt(), sharePath);
+                source.updatedAt(), sharePath, List.of(), "", "", false);
     }
 
     private static CatalogRouteSummary copyStructure(
@@ -508,7 +533,7 @@ class CatalogRouteInstallerTest {
                 source.publisherId(), source.publisherVerified(), source.visibility(),
                 zoneId, source.zoneLabel(), waypointCount, groupCount, codecVersion,
                 version, source.downloads(), source.createdAt(), source.updatedAt(),
-                source.sharePath());
+                source.sharePath(), List.of(), "", "", false);
     }
 
     private static CatalogRouteSummary summary(int waypointCount, int groupCount) {
@@ -524,7 +549,7 @@ class CatalogRouteInstallerTest {
             int waypointCount, int groupCount, String zoneId, int codecVersion, int version) {
         return new CatalogRouteSummary(
                 "Abcdefghijklmnopqrstuv", "Route", "", "Tester", "", false,
-                "unlisted", zoneId, "Hub", waypointCount, groupCount, codecVersion, version,
-                0, "", "", "/routes/Abcdefghijklmnopqrstuv");
+                CatalogPublishRequest.Visibility.UNLISTED, zoneId, "Hub", waypointCount, groupCount, codecVersion, version,
+                0, "", "", "/routes/Abcdefghijklmnopqrstuv", List.of(), "", "", false);
     }
 }

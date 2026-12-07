@@ -8,6 +8,7 @@ import net.minecraft.world.level.block.AbstractSkullBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
+/** The completion a hand-placed dungeon waypoint gets from the block it stands on. */
 public final class DungeonWaypointSkipRules {
 
     private DungeonWaypointSkipRules() {}
@@ -16,39 +17,10 @@ public final class DungeonWaypointSkipRules {
         return flagsForBlock(blockStateAt(x, y, z));
     }
 
-    public static int flagsForTrigger(DungeonWaypointTrigger trigger) {
-        if (trigger == null) return Waypoint.FLAG_SKIP_ON_STAND;
-        return switch (trigger) {
-            case DUNGEONBREAKER -> Waypoint.FLAG_SKIP_ON_MINE
-                    | Waypoint.FLAG_DUNGEON_DUNGEONBREAKER;
-            case BREAK_BLOCKS -> Waypoint.FLAG_SKIP_ON_MINE;
-            case USE_SUPERBOOM -> Waypoint.FLAG_SKIP_ON_INTERACT
-                    | Waypoint.FLAG_DUNGEON_SUPERBOOM;
-            case ETHERWARP -> Waypoint.FLAG_SKIP_ON_STAND
-                    | Waypoint.FLAG_DUNGEON_ETHERWARP;
-            case THROW_PEARL -> Waypoint.FLAG_SKIP_ON_STAND
-                    | Waypoint.FLAG_DUNGEON_PEARL;
-            case PICKUP_ITEM -> Waypoint.FLAG_SKIP_ON_STAND
-                    | Waypoint.FLAG_DUNGEON_ITEM;
-            case KILL_BAT -> Waypoint.FLAG_SKIP_ON_STAND
-                    | Waypoint.FLAG_DUNGEON_BAT;
-            default -> isInteractTrigger(trigger)
-                    ? Waypoint.FLAG_SKIP_ON_INTERACT
-                    : Waypoint.FLAG_SKIP_ON_STAND;
-        };
-    }
-
     static int flagsForBlock(BlockState state) {
         return isInteractBlock(state)
                 ? Waypoint.FLAG_SKIP_ON_INTERACT
                 : Waypoint.FLAG_SKIP_ON_STAND;
-    }
-
-    private static boolean isInteractTrigger(DungeonWaypointTrigger trigger) {
-        return trigger == DungeonWaypointTrigger.OPEN_CHEST
-                || trigger == DungeonWaypointTrigger.FLIP_LEVER
-                || trigger == DungeonWaypointTrigger.INTERACT_BLOCK
-                || trigger == DungeonWaypointTrigger.ANY_SECRET;
     }
 
     private static boolean isInteractBlock(BlockState state) {

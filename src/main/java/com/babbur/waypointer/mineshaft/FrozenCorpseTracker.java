@@ -9,9 +9,10 @@ import java.util.Objects;
 
 /**
  * Where a mineshaft's Frozen Corpses may be and which are known (issue #204). Every possible
- * spot starts faint; a corpse seen near a spot marks it found; a spot the player has been close
- * to without a corpse showing up is ruled out, and once every corpse the tab list reports has
- * been seen the rest are ruled out too. Plain Java so it can be tested without a game.
+ * spot starts faint; a corpse seen near a spot marks it found; a spot the player has looked at
+ * from close by without a corpse showing up is ruled out, and once every corpse the tab list
+ * reports has been seen the rest are ruled out too. Nothing is learned through walls: only
+ * corpses and spots in line of sight count. Plain Java so it can be tested without a game.
  */
 public final class FrozenCorpseTracker {
 
@@ -19,10 +20,14 @@ public final class FrozenCorpseTracker {
     static final double MATCH_RADIUS = 4.0;
     /** Two sightings this close are one corpse (armour stands don't move; this absorbs jitter). */
     static final double SAME_CORPSE_RADIUS = 0.75;
-    /** Standing this close to a spot loads anything there, so an empty spot is empty. */
-    static final double EXPLORE_RADIUS = 10.0;
-    /** How long in total (in ticks, over any number of visits) a spot must be near and empty to be ruled out. */
-    static final int EXPLORE_TICKS = 20;
+    /**
+     * A spot in view this close is checked: the server has sent any corpse standing there by
+     * now (servers send armour stands from about 32 blocks; this keeps a margin), so an empty
+     * spot is empty.
+     */
+    static final double EXPLORE_RADIUS = 28.0;
+    /** How long in total (in ticks, over any number of looks) a spot must be in view and empty to be ruled out. */
+    static final int EXPLORE_TICKS = 10;
 
     public enum Type {
         LAPIS("LAPIS_ARMOR_HELMET", "Lapis"),
@@ -54,9 +59,23 @@ public final class FrozenCorpseTracker {
         }
     }
 
-    public enum State { POSSIBLE, FOUND, RULED_OUT }
+    /** LOOTED is a corpse the player clicked: no longer drawn, and never found again. */
+    public enum State { POSSIBLE, FOUND, RULED_OUT, LOOTED }
 
+    /** A click this close to a corpse is a click on that corpse. */
+    static final double CLICK_RADIUS = 2.0;
+
+    /**
+     * A corpse the player can actually see. Callers only pass corpses in line of sight: a
+     * corpse known only because its entity was sent through a wall must not be revealed.
+     */
     public record Sighting(double x, double y, double z, Type type) {}
+
+    /** Whether the player can see a spot right now, so an empty spot may count as looked at. */
+    @FunctionalInterface
+    public interface SpotSight {
+        boolean canSee(int x, int y, int z);
+    }
 
     public record Marker(int x, int y, int z, State state, Type type) {}
 
@@ -102,11 +121,14 @@ public final class FrozenCorpseTracker {
     }
 
     /**
-     * One step of watching. {@code spawned} is how many corpses of each type the tab list says
-     * spawned, or null when it says nothing. Returns whether any marker changed.
+     * One step of watching. {@code sightings} are the corpses in view; {@code spawned} is how
+     * many corpses of each type the tab list says spawned, or null when it says nothing. A
+     * nearby spot only counts towards being ruled out while {@code sight} says it is in view,
+     * so an empty spot behind a wall stays possible. Returns whether any marker changed.
      */
     public boolean tick(double px, double py, double pz, int ticks, List<Sighting> sightings,
-                        Map<Type, Integer> spawned) {
+                        Map<Type, Integer> spawned, SpotSight sight) {
+        Objects.requireNonNull(sight, "sight");
         if (layout == null) return false;
         boolean changed = false;
         for (Sighting sighting : sightings == null ? List.<Sighting>of() : sightings) {
@@ -116,6 +138,7 @@ public final class FrozenCorpseTracker {
         for (Slot slot : slots) {
             if (slot.state != State.POSSIBLE) continue;
             if (slot.distanceSq(px, py, pz) > explore) continue;
+            if (!sight.canSee(slot.x, slot.y, slot.z)) continue;
             slot.exploredTicks += Math.max(1, ticks);
             if (slot.exploredTicks >= EXPLORE_TICKS) {
                 slot.state = State.RULED_OUT;
@@ -132,20 +155,42 @@ public final class FrozenCorpseTracker {
         return changed;
     }
 
+    /**
+     * The player clicked a corpse (to loot it): its marker goes away for good. The corpse is
+     * recorded first if it had not been seen yet. Returns whether any marker changed.
+     */
+    public boolean looted(Sighting corpse) {
+        if (layout == null || corpse == null || corpse.type() == null) return false;
+        Slot slot = owner(corpse.x(), corpse.y(), corpse.z(), CLICK_RADIUS);
+        if (slot == null) {
+            record(corpse);
+            slot = owner(corpse.x(), corpse.y(), corpse.z(), SAME_CORPSE_RADIUS);
+        }
+        if (slot == null || slot.state == State.LOOTED) return false;
+        slot.state = State.LOOTED;
+        return true;
+    }
+
+    /** The found or looted slot whose corpse stands within {@code radius} of a point, or null. */
+    private Slot owner(double x, double y, double z, double radius) {
+        for (Slot slot : slots) {
+            if (slot.state != State.FOUND && slot.state != State.LOOTED) continue;
+            double dx = slot.corpseX - x, dy = slot.corpseY - y, dz = slot.corpseZ - z;
+            if (dx * dx + dy * dy + dz * dz <= radius * radius) return slot;
+        }
+        return null;
+    }
+
     private boolean record(Sighting sighting) {
         if (sighting == null || sighting.type() == null) return false;
         double sx = sighting.x(), sy = sighting.y(), sz = sighting.z();
-        // The same corpse is seen again every scan: it already owns a slot.
-        for (Slot slot : slots) {
-            if (slot.state != State.FOUND) continue;
-            double dx = slot.corpseX - sx, dy = slot.corpseY - sy, dz = slot.corpseZ - sz;
-            if (dx * dx + dy * dy + dz * dz <= SAME_CORPSE_RADIUS * SAME_CORPSE_RADIUS) return false;
-        }
+        // The same corpse is seen again every scan: it already owns a slot (looted ones too).
+        if (owner(sx, sy, sz, SAME_CORPSE_RADIUS) != null) return false;
         // A new corpse takes the nearest listed spot no other corpse has taken yet...
         Slot nearest = null;
         double best = MATCH_RADIUS * MATCH_RADIUS;
         for (Slot slot : slots) {
-            if (slot.state == State.FOUND) continue;
+            if (slot.state == State.FOUND || slot.state == State.LOOTED) continue;
             double d = slot.distanceSq(sx, sy, sz);
             if (d <= best) {
                 best = d;
@@ -169,7 +214,7 @@ public final class FrozenCorpseTracker {
         if (spawned == null || spawned.isEmpty()) return false;
         Map<Type, Integer> found = new EnumMap<>(Type.class);
         for (Slot slot : slots) {
-            if (slot.state == State.FOUND) found.merge(slot.type, 1, Integer::sum);
+            if (slot.state == State.FOUND || slot.state == State.LOOTED) found.merge(slot.type, 1, Integer::sum);
         }
         for (Map.Entry<Type, Integer> entry : spawned.entrySet()) {
             if (found.getOrDefault(entry.getKey(), 0) < entry.getValue()) return false;
@@ -177,11 +222,11 @@ public final class FrozenCorpseTracker {
         return true;
     }
 
-    /** Markers still worth drawing: possible and found spots, ruled-out ones dropped. */
+    /** Markers still worth drawing: possible and found spots; ruled-out and looted ones dropped. */
     public List<Marker> markers() {
         List<Marker> out = new ArrayList<>();
         for (Slot slot : slots) {
-            if (slot.state == State.RULED_OUT) continue;
+            if (slot.state == State.RULED_OUT || slot.state == State.LOOTED) continue;
             out.add(new Marker(slot.x, slot.y, slot.z, slot.state, slot.type));
         }
         return List.copyOf(out);

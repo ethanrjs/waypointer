@@ -33,7 +33,7 @@ final class StructureEditorSmokeTest {
                         CrystalHollowsStructure.JUNGLE_TEMPLE));
                 if (CrystalHollowsStructureRoutes.pivotFor(group) != null)
                     throw new AssertionError("Fixture unexpectedly has a structure pivot");
-                var editor = new GroupEditScreen(null, manager, config, group);
+                var editor = new GroupEditScreen(null, GameTestServices.of(manager, config), group);
                 MinecraftCompat.setScreen(client, editor);
                 String addLabel = Component.translatable("waypointer.screen.group_edit.add").getString();
                 AbstractWidget add = editor.children().stream().filter(AbstractWidget.class::isInstance)
@@ -53,7 +53,7 @@ final class StructureEditorSmokeTest {
                 if (group.get(0).z() != 45) throw new AssertionError("Editor redo did not restore coordinate");
             });
             context.waitTicks(2);
-            context.takeScreenshot("structure-editor-before-discovery");
+            SmokeChecks.screenshot(context, "structure-editor-before-discovery");
             context.runOnClient(client -> {
                 var report = new DebugReportConsentScreen(null, ignored -> {});
                 MinecraftCompat.setScreen(client, report);
@@ -66,7 +66,7 @@ final class StructureEditorSmokeTest {
                 if (categories != 6) throw new AssertionError("Missing report categories");
             });
             context.waitTicks(2);
-            context.takeScreenshot("report-consent-category-labels");
+            SmokeChecks.screenshot(context, "report-consent-category-labels");
         } finally {
             context.runOnClient(client -> {
                 MinecraftCompat.setScreen(client, null);

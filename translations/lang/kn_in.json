@@ -48,7 +48,6 @@
   "waypointer.screen.appearance.inherit": "ಆನುವಂಶಿಕ",
   "waypointer.screen.appearance.inherit.tooltip": "ಇಲ್ಲಿ ಹೊಂದಿಸಲಾಗಿದೆ. %2$s ನಿಂದ %1$s ಬಳಸಲು ಕ್ಲಿಕ್ ಮಾಡಿ.",
   "waypointer.screen.appearance.reset": "ನೋಟವನ್ನು ಮರುಹೊಂದಿಸಿ",
-  "waypointer.screen.appearance.reset.confirm": "ಮರುಹೊಂದಿಸಲು ಮತ್ತೆ ಕ್ಲಿಕ್ ಮಾಡಿ",
   "waypointer.screen.appearance.editing": "ಸಂಪಾದನೆ: %s",
   "waypointer.screen.appearance.everywhere": "ಎಲ್ಲೆಡೆ",
   "waypointer.screen.appearance.set_count": "%s ಹೊಂದಿಸಲಾಗಿದೆ",

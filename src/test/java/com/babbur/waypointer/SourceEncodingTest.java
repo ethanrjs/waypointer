@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SourceEncodingTest {
 
-    private static final Path SOURCE_DIR = Path.of("src");
+    private static final Path SOURCE_DIR = Path.of(System.getProperty("waypointer.projectDir", "."), "src");
 
     private static final Pattern MOJIBAKE = Pattern.compile(
             "[ÂÃ�\u0080-\u009f]|â€");

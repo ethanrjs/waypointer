@@ -1,8 +1,12 @@
 package com.babbur.waypointer.chat;
 
+
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.text.CoordScanner;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.Waypoint;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
@@ -13,12 +17,14 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
 
 import java.nio.charset.StandardCharsets;
+
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,10 +34,14 @@ public final class ChatCoordDetector {
     private static final Pattern USERNAME_TOKEN = Pattern.compile("\\b[A-Za-z0-9_]{3,16}\\b");
     private static final char FORMAT_PREFIX = '\u00A7';
     private static final long AUTO_ADD_DEDUPE_MS = 15_000L;
+    /** Auto-added waypoints per {@link #AUTO_ADD_WINDOW_MS}: a flood of coordinates in chat adds a few, not hundreds. */
+    static final int AUTO_ADD_LIMIT = 5;
+    static final long AUTO_ADD_WINDOW_MS = 30_000L;
 
     private final WaypointerConfig config;
     private final ActiveGroupManager manager;
     private final Map<String, Long> recentAutoAddedChatTemps = new HashMap<>();
+    private final ArrayDeque<Long> autoAddTimes = new ArrayDeque<>();
 
     public ChatCoordDetector(WaypointerConfig config, ActiveGroupManager manager) {
         this.config = config;
@@ -42,9 +52,9 @@ public final class ChatCoordDetector {
         ClientReceiveMessageEvents.MODIFY_GAME.register(this::onMessage);
     }
 
-    private Component onMessage(Component msg, boolean overlay) {
+    Component onMessage(Component msg, boolean overlay) {
         if (overlay) return msg;
-        if (WaypointerChatFeedback.consumeIfSuppressed(msg)) return msg;
+        if (WaypointerChatFeedback.isSuppressed(msg)) return msg;
         if (!config.chatCoordDetection()) return msg;
 
         String flat = msg.getString();
@@ -66,38 +76,46 @@ public final class ChatCoordDetector {
         if (visibleMatches.isEmpty()) return msg;
 
         if (config.autoAddChatTempWaypoints()) {
-            long now = System.currentTimeMillis();
-            pruneRecentAutoAddedChatTemps(now);
-            for (int i = 0; i < visibleMatches.size(); i++) {
-                CoordScanner.Match match = visibleMatches.get(i);
-                String dedupeKey = autoAddDedupeKey(flat, match);
-                if (recentAutoAddedChatTemps.containsKey(dedupeKey)) {
-                    continue;
-                }
-                recentAutoAddedChatTemps.put(dedupeKey, now);
-                var group = manager.addTempWaypoint(match.x(), match.y(), match.z(),
-                        tempLabels.get(i),
-                        config.tempDefaultMode(),
-                        config.defaultTempExpiresAtMillis(now),
-                        config.defaultWaypointColor());
-                if (config.focusTempWaypoints()) {
-                    manager.focusTempWaypoint(group, group.size() - 1);
-                }
-            }
+            autoAdd(visibleMatches, tempLabels, senderNames, System.currentTimeMillis());
         }
 
         return rebuildWithHighlights(msg, visibleMatches, flat,
                 config.autoAddChatTempWaypoints(), tempLabels, senderNames, config.showChatCoordBlockButton());
     }
 
-    private void pruneRecentAutoAddedChatTemps(long now) {
+    /**
+     * Adds a temporary waypoint for each match, skipping a place the same sender posted in the
+     * last 15 seconds however the line was worded, and at most {@link #AUTO_ADD_LIMIT} in
+     * {@link #AUTO_ADD_WINDOW_MS}. A skipped match keeps its clickable chip.
+     */
+    private void autoAdd(List<CoordScanner.Match> matches, List<String> tempLabels,
+                         List<String> senderNames, long now) {
         recentAutoAddedChatTemps.entrySet().removeIf(entry -> entry.getValue() + AUTO_ADD_DEDUPE_MS < now);
+        while (!autoAddTimes.isEmpty() && autoAddTimes.peekFirst() + AUTO_ADD_WINDOW_MS <= now) {
+            autoAddTimes.removeFirst();
+        }
+        for (int i = 0; i < matches.size(); i++) {
+            CoordScanner.Match match = matches.get(i);
+            String dedupeKey = autoAddDedupeKey(senderNames.get(i), match);
+            if (recentAutoAddedChatTemps.containsKey(dedupeKey)) continue;
+            if (autoAddTimes.size() >= AUTO_ADD_LIMIT) return;
+            recentAutoAddedChatTemps.put(dedupeKey, now);
+            autoAddTimes.addLast(now);
+            var group = manager.addTempWaypoint(match.x(), match.y(), match.z(),
+                    tempLabels.get(i), senderNames.get(i),
+                    config.defaultTempMode(),
+                    config.defaultTempExpiresAtMillis(now),
+                    config.defaultWaypointColor());
+            if (config.focusTempWaypoints()) {
+                manager.focusTempWaypoint(group, group.size() - 1);
+            }
+        }
     }
 
-    static String autoAddDedupeKey(String flatText, CoordScanner.Match match) {
-        String line = flatText == null ? "" : flatText;
-        if (match == null) return line;
-        return line + "\n@" + match.x() + "," + match.y() + "," + match.z();
+    /** The same place from the same sender, whatever else the line said. */
+    static String autoAddDedupeKey(String senderName, CoordScanner.Match match) {
+        String sender = senderName == null ? "" : senderName.toLowerCase(Locale.ROOT);
+        return sender + "@" + match.x() + "," + match.y() + "," + match.z();
     }
 
     private static Component rebuildWithHighlights(Component msg, List<CoordScanner.Match> matches,
@@ -107,10 +125,7 @@ public final class ChatCoordDetector {
                                                    List<String> senderNames, boolean showBlockButton) {
         Builder builder = new Builder(matches, flatText, chatTempAlreadyAutoAdded, tempLabels, senderNames, showBlockButton);
 
-        msg.visit((style, content) -> {
-            builder.append(style, content);
-            return Optional.<Boolean>empty();
-        }, Style.EMPTY);
+        for (Component part : msg.toFlatList()) builder.append(part.getStyle(), part.getString());
         return builder.build();
     }
 
@@ -188,7 +203,7 @@ public final class ChatCoordDetector {
                 .withColor(ChatFormatting.AQUA)
                 .withUnderlined(true);
 
-        String cmd = "/waypointer chattemp " + m.x() + " " + m.y() + " " + m.z()
+        String cmd = CommandLinks.PREFIX + "chattemp " + m.x() + " " + m.y() + " " + m.z()
                 + " " + (senderName == null || senderName.isBlank() ? "-" : senderName)
                 + " " + encodeChatTempSource(tempLabel);
         return styled
@@ -199,26 +214,26 @@ public final class ChatCoordDetector {
 
     private static Component blockSenderAction(String senderName) {
         if (senderName == null || senderName.isBlank()) return Component.empty();
-        return Component.literal(" [Block]")
+        // The leading space is part of the button, so the line reads the same without it.
+        return Component.literal(" ").append(Component.translatable("waypointer.chat.block"))
                 .withStyle(Style.EMPTY
                         .withColor(ChatFormatting.RED)
-                        .withClickEvent(new ClickEvent.RunCommand("/waypointer blacklist add " + senderName))
-                        .withHoverEvent(new HoverEvent.ShowText(Component.translatableWithFallback(
-                                "waypointer.chat.block.hover", "Ignore chat coordinates from %s", senderName)
+                        .withClickEvent(new ClickEvent.RunCommand(
+                                CommandLinks.PREFIX + "blacklist add " + senderName))
+                        .withHoverEvent(new HoverEvent.ShowText(Component.translatable(
+                                "waypointer.chat.block.hover", senderName)
                                 .withStyle(ChatFormatting.RED))));
     }
+
     private static Component tempWaypointHover(CoordScanner.Match m, boolean alreadyAdded,
                                                String senderName) {
-        MutableComponent out = Component.translatableWithFallback("waypointer.chat.temp.hover",
-                "Temporary waypoint at %s",
-                Component.literal("(" + m.x() + ", " + m.y() + ", " + m.z() + ")")
+        MutableComponent out = Component.translatable("waypointer.chat.temp.hover",
+                Component.literal("(" + Waypoint.coordinatesText(m.x(), m.y(), m.z()) + ")")
                         .withStyle(ChatFormatting.YELLOW)).withStyle(ChatFormatting.GRAY);
 
         out.append(Component.literal("\n"));
-        out.append(Component.translatableWithFallback(alreadyAdded
-                        ? "waypointer.chat.temp.hover.use" : "waypointer.chat.temp.hover.add",
-                alreadyAdded ? "Click to use this temporary waypoint."
-                        : "Click to add a temporary waypoint.").withStyle(ChatFormatting.AQUA));
+        out.append(Component.translatable(alreadyAdded
+                ? "waypointer.chat.temp.hover.use" : "waypointer.chat.temp.hover.add").withStyle(ChatFormatting.AQUA));
 
         return out;
     }
@@ -233,15 +248,12 @@ public final class ChatCoordDetector {
         SenderSpan span = senderSpanForChatTemp(flatText, coordStart);
         if (span == null) return "";
 
-        String sender = legacyFormattedSlice(message, span.start(), span.end()).trim();
-        return sender.isEmpty()
-                ? ""
-                : ChatFormatting.YELLOW + "From " + sender;
+        return legacyFormattedSlice(message, span.start(), span.end()).trim();
     }
 
     static String senderNameForChatTemp(String flatText, int coordStart) {
         if (flatText == null || flatText.isBlank()) return "";
-        int end = Math.max(0, Math.min(coordStart, flatText.length()));
+        int end = MathUtil.clampLowWins(coordStart, 0, flatText.length());
         int colon = indexOfSenderColon(flatText, end);
         if (colon < 0) return "";
 
@@ -254,7 +266,7 @@ public final class ChatCoordDetector {
 
     private static SenderSpan senderSpanForChatTemp(String flatText, int coordStart) {
         if (flatText == null || flatText.isBlank()) return null;
-        int endLimit = Math.max(0, Math.min(coordStart, flatText.length()));
+        int endLimit = MathUtil.clampLowWins(coordStart, 0, flatText.length());
         int colon = indexOfSenderColon(flatText, endLimit);
         if (colon < 0) return null;
 
@@ -312,10 +324,7 @@ public final class ChatCoordDetector {
 
     private static String legacyFormattedSlice(Component message, int start, int end) {
         LegacySliceBuilder builder = new LegacySliceBuilder(start, end);
-        message.visit((style, content) -> {
-            builder.append(style, content);
-            return Optional.<Boolean>empty();
-        }, Style.EMPTY);
+        for (Component part : message.toFlatList()) builder.append(part.getStyle(), part.getString());
         return builder.out.toString();
     }
 
@@ -370,7 +379,7 @@ public final class ChatCoordDetector {
                 return;
             }
         }
-        String hex = String.format("%06X", color.getValue() & 0xFFFFFF);
+        String hex = String.format(Locale.ROOT, "%06X", color.getValue() & 0xFFFFFF);
         out.append('\u00A7').append('x');
         for (int i = 0; i < hex.length(); i++) {
             out.append('\u00A7').append(hex.charAt(i));

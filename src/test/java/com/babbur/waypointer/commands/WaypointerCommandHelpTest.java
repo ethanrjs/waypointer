@@ -57,7 +57,7 @@ class WaypointerCommandHelpTest {
     @Test
     void everyEnglishHelpDescriptionWrapsWithoutLosingWords() throws IOException {
         JsonObject english = JsonParser.parseString(Files.readString(
-                Path.of("src/main/resources/assets/waypointer/lang/en_us.json"), StandardCharsets.UTF_8))
+                Path.of(System.getProperty("waypointer.projectDir", "."), "src/main/resources/assets/waypointer/lang/en_us.json"), StandardCharsets.UTF_8))
                 .getAsJsonObject();
         int checked = 0;
         for (Map.Entry<String, com.google.gson.JsonElement> entry : english.entrySet()) {

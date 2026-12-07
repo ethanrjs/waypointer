@@ -30,6 +30,13 @@ class CrystalHollowsSidebarTest {
     }
 
     @Test
+    void aVoteBarDrawnFromTheSameGlyphsIsNotALocation() {
+        String voteBar = "ྟྟྟྟྟ༿  votes: 0/5 • 1";
+        assertNull(CrystalHollowsSidebar.areaName(voteBar));
+        assertEquals("Dwarven Mines", CrystalHollowsSidebar.areaName(voteBar + "\n Dwarven Mines"));
+    }
+
+    @Test
     void extractsAreaWithFormattingAndCoordinateSuffix() {
         String blob = "§7Early Autumn 1st\n §b⏣ §5Jungle Temple §7(343, 72, 424)\n§ePurse";
         assertEquals("Jungle Temple", CrystalHollowsSidebar.areaName(blob));

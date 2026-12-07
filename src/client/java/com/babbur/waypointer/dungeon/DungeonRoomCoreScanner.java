@@ -1,75 +1,30 @@
 package com.babbur.waypointer.dungeon;
 
-import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 import net.minecraft.core.BlockPos;
-import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 
-import java.util.ArrayList;
-import java.util.List;
+/** Reads the column signature Odin's room catalog keys its core hashes on. */
+final class DungeonRoomCoreScanner {
 
-final class DungeonRoomCoreScanner implements DungeonRoomData.CoreHashLookup {
-
-    private static final int ROOM_CENTER_OFFSET = 15;
     private static final int MIN_SCAN_Y = 11;
     private static final int LOWEST_BLOCK_Y = 12;
     private static final int MAX_SCAN_Y = 140;
     private static final int EARLY_AIR_BREAK_Y = 69;
+    private static final int ROOM_CENTER_CHUNK_OFFSET = 7;
 
-    private final ClientLevel level;
-
-    DungeonRoomCoreScanner(ClientLevel level) {
-        this.level = level;
-    }
-
-    @Override
-    public List<Integer> coreHashesFor(DungeonRoom room) {
-        if (room == null || room.segments().isEmpty()) return List.of();
-
-        List<DungeonCoreSignature> signatures = new ArrayList<>(room.segments().size());
-        for (long packedSegment : room.segments()) {
-            signatures.add(coreSignatureForSegment(packedSegment));
-        }
-        return coreHashesFromSignatures(signatures);
-    }
-
-    static List<Integer> coreHashesFromSignatures(List<DungeonCoreSignature> signatures) {
-        if (signatures == null || signatures.isEmpty()) return List.of();
-        List<Integer> hashes = new ArrayList<>(signatures.size());
-        for (DungeonCoreSignature signature : signatures) {
-            if (signature == null || signature.topY() == 0 || signature.sampleCount() == 0) {
-                return List.of();
-            }
-            hashes.add(signature.hash());
-        }
-        return List.copyOf(hashes);
-    }
-
-    int coreHashForSegment(long packedSegment) {
-        return coreSignatureForSegment(packedSegment).hash();
-    }
+    private DungeonRoomCoreScanner() {}
 
     static DungeonCoreSignature coreSignatureForChunk(LevelChunk chunk) {
         if (chunk == null) return DungeonCoreSignature.UNKNOWN;
-        int centerX = chunk.getPos().x() * 16 + 7;
-        int centerZ = chunk.getPos().z() * 16 + 7;
-        return new DungeonRoomCoreScanner(null).coreSignatureAt(centerX, centerZ, chunk);
+        int centerX = chunk.getPos().x() * 16 + ROOM_CENTER_CHUNK_OFFSET;
+        int centerZ = chunk.getPos().z() * 16 + ROOM_CENTER_CHUNK_OFFSET;
+        return coreSignatureAt(centerX, centerZ, chunk);
     }
 
-    DungeonCoreSignature coreSignatureForSegment(long packedSegment) {
-        if (level == null) return DungeonCoreSignature.UNKNOWN;
-        int centerX = DungeonRoom.segmentX(packedSegment) + ROOM_CENTER_OFFSET;
-        int centerZ = DungeonRoom.segmentZ(packedSegment) + ROOM_CENTER_OFFSET;
-        int chunkX = centerX >> 4;
-        int chunkZ = centerZ >> 4;
-        if (!level.hasChunk(chunkX, chunkZ)) return DungeonCoreSignature.UNKNOWN;
-        return coreSignatureAt(centerX, centerZ, level.getChunk(chunkX, chunkZ));
-    }
-
-    private DungeonCoreSignature coreSignatureAt(int centerX, int centerZ, LevelChunk chunk) {
+    private static DungeonCoreSignature coreSignatureAt(int centerX, int centerZ, LevelChunk chunk) {
         StringBuilder builder = new StringBuilder(150);
         BlockPos.MutableBlockPos mutableBlockPos = new BlockPos.MutableBlockPos();
         boolean foundHighest = false;

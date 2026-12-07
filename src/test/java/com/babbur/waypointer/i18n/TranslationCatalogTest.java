@@ -33,14 +33,14 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class TranslationCatalogTest {
 
-    private static final Path ENGLISH_FILE = Path.of(
+    private static final Path ENGLISH_FILE = Path.of(System.getProperty("waypointer.projectDir", "."),
             "src", "main", "resources", "assets", "waypointer", "lang");
-    private static final Path REMOTE_LANG_DIR = Path.of("translations", "lang");
-    private static final Path MOJANG_LOCALE_MANIFEST = Path.of(
+    private static final Path REMOTE_LANG_DIR = Path.of(System.getProperty("waypointer.projectDir", "."), "translations", "lang");
+    private static final Path MOJANG_LOCALE_MANIFEST = Path.of(System.getProperty("waypointer.projectDir", "."),
             "src", "test", "resources", "mojang_asset_locales.txt");
     private static final List<Path> JAVA_SOURCE_ROOTS = List.of(
-            Path.of("src", "main", "java"),
-            Path.of("src", "client", "java"));
+            Path.of(System.getProperty("waypointer.projectDir", "."), "src", "main", "java"),
+            Path.of(System.getProperty("waypointer.projectDir", "."), "src", "client", "java"));
 
     private static final Pattern TRANSLATABLE_LITERAL = Pattern.compile(
             "\\bComponent\\.translatable(?:WithFallback)?\\s*\\(\\s*"
@@ -68,13 +68,16 @@ class TranslationCatalogTest {
             for (Map.Entry<String, String> entry : locale.entrySet()) {
                 String key = entry.getKey();
                 String value = entry.getValue();
-                assertTrue(english.containsKey(key),
+                String englishKey = PluralRules.englishKeyFor(key, english.keySet());
+                assertTrue(english.containsKey(englishKey),
                         localeName + " contains an unknown translation key: " + key);
                 assertFalse(value.isBlank(), localeName + " has a blank value for " + key);
-                assertNotEquals(english.get(key), value,
-                        localeName + " must omit the unchanged English value for " + key);
+                if (englishKey.equals(key)) {
+                    assertNotEquals(english.get(key), value,
+                            localeName + " must omit the unchanged English value for " + key);
+                }
                 assertEquals(
-                        placeholderSignature(english.get(key), "en_us", key),
+                        placeholderSignature(english.get(englishKey), "en_us", key),
                         placeholderSignature(value, localeName, key),
                         localeName + " changes the placeholder arguments for " + key);
             }
@@ -138,17 +141,18 @@ class TranslationCatalogTest {
                 for (Setting setting : group.settings()) {
                     if (setting.kind() == Setting.Kind.HIDDEN) continue;
                     required.add(setting.labelTranslationKey());
-                    if (!setting.tooltip().isBlank()) {
+                    if (setting.hasTooltip()) {
                         required.add(setting.tooltipTranslationKey());
                     }
-                    if (!setting.colorPickerTitle().isBlank()) {
+                    if (setting.kind() == Setting.Kind.COLOR) {
                         required.add(setting.colorPickerTitleTranslationKey());
-                    }
-                    if (!setting.colorSwatchTooltip().isBlank()) {
-                        required.add(setting.colorSwatchTooltipTranslationKey());
                     }
                     for (int i = 0; i < setting.enumOptions().size(); i++) {
                         required.add(setting.enumOptionTranslationKey(i));
+                    }
+                    required.addAll(setting.buttonKeys());
+                    if (setting.numberDisplayValue() != null) {
+                        required.add(setting.numberDisplayTranslationKey());
                     }
                 }
             }

@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+/** The wire v1 text form (CJK base-16384), read only: nothing writes v1 any more. */
 public final class CjkBase16384 {
 
     static final char ALPHABET_BASE = 0x4E00;
@@ -11,46 +12,6 @@ public final class CjkBase16384 {
     private static final int MAX_PAD = GROUP_BYTES - 1;
 
     private CjkBase16384() {}
-
-    public static int encodedLength(int inputByteCount) {
-        if (inputByteCount < 0) {
-            throw new IllegalArgumentException("negative input byte count");
-        }
-        long groups = ((long) inputByteCount + GROUP_BYTES - 1) / GROUP_BYTES;
-        long length = groups * GROUP_CHARS + 1;
-        if (length > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("encoded length exceeds integer range");
-        }
-        return (int) length;
-    }
-
-    public static String encode(byte[] input) {
-        if (input == null) throw new IllegalArgumentException("null input");
-
-        int pad = (GROUP_BYTES - (input.length % GROUP_BYTES)) % GROUP_BYTES;
-        int totalLen = input.length + pad;
-
-        StringBuilder out = new StringBuilder(totalLen / GROUP_BYTES * GROUP_CHARS + 1);
-        for (int off = 0; off < totalLen; off += GROUP_BYTES) {
-            long value = 0L;
-            for (int i = 0; i < GROUP_BYTES; i++) {
-                int idx = off + i;
-                int b = idx < input.length ? (input[idx] & 0xFF) : 0;
-                value = (value << 8) | b;
-            }
-
-            int d0 = (int) ((value >>> (BITS_PER_DIGIT * 3)) & 0x3FFF);
-            int d1 = (int) ((value >>> (BITS_PER_DIGIT * 2)) & 0x3FFF);
-            int d2 = (int) ((value >>> BITS_PER_DIGIT) & 0x3FFF);
-            int d3 = (int) (value & 0x3FFF);
-            out.append((char) (ALPHABET_BASE + d0))
-                    .append((char) (ALPHABET_BASE + d1))
-                    .append((char) (ALPHABET_BASE + d2))
-                    .append((char) (ALPHABET_BASE + d3));
-        }
-        out.append((char) (ALPHABET_BASE + pad));
-        return out.toString();
-    }
 
     public static byte[] decode(String input) {
         if (input == null) throw new IllegalArgumentException("null input");
@@ -95,14 +56,6 @@ public final class CjkBase16384 {
         byte[] trimmed = new byte[out.length - pad];
         System.arraycopy(out, 0, trimmed, 0, trimmed.length);
         return trimmed;
-    }
-
-    public static boolean isValidBody(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (int i = 0; i < s.length(); i++) {
-            if (!isAlphabetChar(s.charAt(i))) return false;
-        }
-        return true;
     }
 
     public static boolean isAlphabetChar(char c) {

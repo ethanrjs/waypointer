@@ -1,5 +1,6 @@
 package com.babbur.waypointer.dungeon;
 
+import com.babbur.waypointer.util.MathUtil;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.world.item.ItemStack;
@@ -32,7 +33,20 @@ public final class DungeonItemIdentity {
     }
 
     public static Optional<EtherwarpAbility> etherwarpAbility(ItemStack stack) {
-        CompoundTag data = customData(stack);
+        return etherwarpAbility(customData(stack));
+    }
+
+    /** Reading an item's custom data copies its whole NBT, so pollers keep this and compare. */
+    public static CustomData customDataOf(ItemStack stack) {
+        if (stack == null || stack.isEmpty()) return null;
+        return stack.get(DataComponents.CUSTOM_DATA);
+    }
+
+    public static Optional<EtherwarpAbility> etherwarpAbility(CustomData customData) {
+        return etherwarpAbility(copy(customData));
+    }
+
+    private static Optional<EtherwarpAbility> etherwarpAbility(CompoundTag data) {
         if (data == null) return Optional.empty();
         CompoundTag attributes = attributes(data);
         String id = attributes.getStringOr("id", "");
@@ -42,8 +56,7 @@ public final class DungeonItemIdentity {
                 || attributes.getInt("ethermerge").orElse(0) == 1);
         if (!mergedAspect) return Optional.empty();
 
-        int tuners = Math.max(0, Math.min(EtherwarpAbility.MAX_TUNERS,
-                attributes.getInt("tuned_transmission").orElse(0)));
+        int tuners = MathUtil.clamp(attributes.getInt("tuned_transmission").orElse(0), 0, EtherwarpAbility.MAX_TUNERS);
         return Optional.of(new EtherwarpAbility(EtherwarpAbility.BASE_RANGE + tuners));
     }
 
@@ -56,7 +69,11 @@ public final class DungeonItemIdentity {
 
     /** The item's SkyBlock ID, or an empty string when it has none. */
     public static String skyBlockId(ItemStack stack) {
-        CompoundTag data = customData(stack);
+        return skyBlockId(customDataOf(stack));
+    }
+
+    public static String skyBlockId(CustomData customData) {
+        CompoundTag data = copy(customData);
         return data == null ? "" : attributes(data).getStringOr("id", "");
     }
 
@@ -76,8 +93,10 @@ public final class DungeonItemIdentity {
     }
 
     private static CompoundTag customData(ItemStack stack) {
-        if (stack == null || stack.isEmpty()) return null;
-        CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
+        return copy(customDataOf(stack));
+    }
+
+    private static CompoundTag copy(CustomData customData) {
         return customData == null || customData.isEmpty() ? null : customData.copyTag();
     }
 }

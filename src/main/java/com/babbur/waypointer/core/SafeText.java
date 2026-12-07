@@ -17,7 +17,13 @@ public final class SafeText {
         StringBuilder out = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            if (c == '\n' && keepNewlines) {
+            if (Character.isHighSurrogate(c) && i + 1 < raw.length()
+                    && Character.isLowSurrogate(raw.charAt(i + 1))) {
+                out.append(c).append(raw.charAt(++i));
+            } else if (Character.isSurrogate(c)) {
+                // Half an emoji (a name cut mid-character) cannot be written as UTF-8; drop it.
+                continue;
+            } else if (c == '\n' && keepNewlines) {
                 out.append(c);
             } else if (!isHidden(c)) {
                 out.append(c);
@@ -27,7 +33,7 @@ public final class SafeText {
     }
 
     public static boolean isHidden(char c) {
-        return c == '§'
+        return c == '\u00A7'
                 || c < 0x20 || (c >= 0x7F && c <= 0x9F)
                 || c == '\u061C' || c == '\u200B' || c == '\u200E' || c == '\u200F'
                 || (c >= '\u202A' && c <= '\u202E')

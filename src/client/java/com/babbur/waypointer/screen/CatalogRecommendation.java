@@ -14,8 +14,11 @@ import java.util.Locale;
 import java.util.function.Function;
 
 final class CatalogRecommendation {
-    private static final int UPDATE_FIRST = 0, NOT_INSTALLED = 1, INSTALLED_LAST = 2;
-    private static final int HERE = 0, AROUND = 1, NEARBY = 2, ELSEWHERE = 3;
+    /** Install-state tiers, in list order. */
+    enum InstallTier { UPDATE_FIRST, NOT_INSTALLED, INSTALLED_LAST }
+
+    /** How close a route's zone is to where the player is, nearest first. */
+    enum Place { HERE, AROUND, NEARBY, ELSEWHERE }
 
     private CatalogRecommendation() {}
 
@@ -38,25 +41,25 @@ final class CatalogRecommendation {
         return null;
     }
 
-    static int place(String routeZoneId, List<String> here) {
-        if (here.isEmpty() || routeZoneId == null) return ELSEWHERE;
+    static Place place(String routeZoneId, List<String> here) {
+        if (here.isEmpty() || routeZoneId == null) return Place.ELSEWHERE;
         String zone = Zone.canonicalId(routeZoneId);
-        if (zone.equals(here.getFirst())) return HERE;
-        if (here.contains(zone)) return AROUND;
+        if (zone.equals(here.getFirst())) return Place.HERE;
+        if (here.contains(zone)) return Place.AROUND;
         String parent = parent(zone);
-        if (parent != null && (here.contains(parent))) return NEARBY;
-        return ELSEWHERE;
+        if (parent != null && here.contains(parent)) return Place.NEARBY;
+        return Place.ELSEWHERE;
     }
 
-    static int installTier(CatalogInstallState.Action action, boolean recommended) {
+    static InstallTier installTier(CatalogInstallState.Action action, boolean recommended) {
         if (action == CatalogInstallState.Action.INSTALLED || action == CatalogInstallState.Action.LOCAL_NEWER) {
-            return INSTALLED_LAST;
+            return InstallTier.INSTALLED_LAST;
         }
         if (recommended && (action == CatalogInstallState.Action.UPDATE
                 || action == CatalogInstallState.Action.REPAIR)) {
-            return UPDATE_FIRST;
+            return InstallTier.UPDATE_FIRST;
         }
-        return NOT_INSTALLED;
+        return InstallTier.NOT_INSTALLED;
     }
 
     static double popularity(CatalogRouteSummary route, Instant now) {
@@ -74,10 +77,10 @@ final class CatalogRecommendation {
     static List<CatalogRouteSummary> recommended(List<CatalogRouteSummary> routes,
                                                  Function<CatalogRouteSummary, CatalogInstallState.Action> actions,
                                                  List<String> here, boolean byRelevance, Instant now) {
-        Comparator<CatalogRouteSummary> order = Comparator.comparingInt(
+        Comparator<CatalogRouteSummary> order = Comparator.comparing(
                 route -> installTier(actions.apply(route), true));
         if (!byRelevance) {
-            order = order.thenComparingInt(route -> place(route.zoneId(), here))
+            order = order.thenComparing(route -> place(route.zoneId(), here))
                     .thenComparing(Comparator.comparingDouble(
                             (CatalogRouteSummary route) -> popularity(route, now)).reversed())
                     .thenComparing(route -> route.title().toLowerCase(Locale.ROOT));
@@ -87,8 +90,8 @@ final class CatalogRecommendation {
 
     static List<CatalogRouteSummary> installedLast(List<CatalogRouteSummary> sorted,
                                                    Function<CatalogRouteSummary, CatalogInstallState.Action> actions) {
-        return sorted.stream().sorted(Comparator.comparingInt(
-                route -> installTier(actions.apply(route), false))).toList();
+        return sorted.stream().sorted(Comparator.comparing(
+                (CatalogRouteSummary route) -> installTier(actions.apply(route), false))).toList();
     }
 
     private static Instant parse(String timestamp) {

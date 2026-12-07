@@ -66,18 +66,6 @@ public final class ExportOptions {
         return label;
     }
 
-    WaypointCodec.Options toCodecOptions() {
-        return WaypointCodec.Options.builder()
-                .includeNames(includeNames)
-                .includeColors(includeColors)
-                .includeRadii(includeRadii)
-                .includeWaypointFlags(includeWaypointFlags)
-                .includeGroupMeta(includeGroupMeta)
-                .includeZone(includeZone)
-                .label(label)
-                .build();
-    }
-
     public static final class Builder {
         private ExportTarget target = ExportTarget.WAYPOINTER;
         private boolean includeNames = true;

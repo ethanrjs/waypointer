@@ -30,11 +30,22 @@ public final class HudCaching {
     private static boolean detected;
     private static boolean replacing;
     private static boolean abandoned;
+    /**
+     * Frames seen without each of the two optional mixin hooks (GameRendererMixin's frame start,
+     * GuiRendererMixin's GUI draw). They are optional so a renamed method cannot crash the game,
+     * but a hook that never runs is logged once, since detection is then off.
+     */
+    private static final int MISSING_HOOK_FRAMES = 600;
+    private static int framesWithoutBeginFrame;
+    private static int hudFramesWithoutGuiDrawn;
+    private static boolean guiHookSeen;
+    private static boolean missingHookLogged;
 
     private HudCaching() {}
 
     /** Before a frame is prepared. The answer only changes here, so a frame never draws both ways. */
     public static void beginFrame() {
+        framesWithoutBeginFrame = 0;
         long now = System.nanoTime();
         // Caches stop while a screen is open, which says nothing about the HUD without one.
         if (worldDrawn && MinecraftCompat.screen(Minecraft.getInstance()) == null) {
@@ -56,15 +67,29 @@ public final class HudCaching {
 
     static void worldDrawn() {
         worldDrawn = true;
+        if (++framesWithoutBeginFrame == MISSING_HOOK_FRAMES) {
+            logMissingHook("GameRenderer.extract (GameRendererMixin)");
+        }
     }
 
     static void hudExtracted() {
         hudExtracted = true;
         lastHudNanos = System.nanoTime();
+        if (!guiHookSeen && ++hudFramesWithoutGuiDrawn == MISSING_HOOK_FRAMES) {
+            logMissingHook("GuiRenderer.render (GuiRendererMixin)");
+        }
     }
 
     public static void guiDrawn() {
         guiDrawn = true;
+        guiHookSeen = true;
+    }
+
+    private static void logMissingHook(String target) {
+        if (missingHookLogged) return;
+        missingHookLogged = true;
+        Waypointer.LOGGER.warn("Waypointer's hook into {} never ran; HUD caching detection is off. "
+                + "This Minecraft version probably renamed the method.", target);
     }
 
     public static boolean detected() {
@@ -83,17 +108,24 @@ public final class HudCaching {
         Waypointer.LOGGER.error("Could not draw labels in the world; using the cached HUD instead", failure);
     }
 
-    public static List<String> debugLines() {
-        List<String> out = new ArrayList<>();
-        out.add("Detected: " + detected + (abandoned ? ", drawing on the HUD after an error" : ""));
-        out.add("HUD extraction: " + EXTRACTION.lastWindow());
-        out.add("GUI drawing: " + DRAWING.lastWindow());
-        out.add("Known clients and mods: " + knownSources());
-        return out;
+    /** Redraws counted in a window of frames; {@code frames} is negative before the first window ends. */
+    public record Window(int redraws, int frames) {
+        public boolean measured() {
+            return frames >= 0;
+        }
+    }
+
+    /** For the debug report: the detection, both measured windows, and clients known to cache the HUD. */
+    public record DebugSnapshot(boolean detected, boolean abandoned, Window extraction, Window drawing,
+                                List<String> knownSources) {}
+
+    public static DebugSnapshot debugSnapshot() {
+        return new DebugSnapshot(detected, abandoned, EXTRACTION.lastWindowCounts(),
+                DRAWING.lastWindowCounts(), knownSources());
     }
 
     /** Only reported. Which client this is never decides how anything draws. */
-    private static String knownSources() {
+    private static List<String> knownSources() {
         List<String> found = new ArrayList<>();
         for (var mod : FabricLoader.getInstance().getAllMods()) {
             String id = mod.getMetadata().getId().toLowerCase(Locale.ROOT);
@@ -101,6 +133,6 @@ public final class HudCaching {
                     || id.equals("gnetum")
                     || id.equals("immediatelyfast") || id.contains("feather")) found.add(id);
         }
-        return found.isEmpty() ? "none found" : String.join(", ", found);
+        return List.copyOf(found);
     }
 }

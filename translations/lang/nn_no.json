@@ -56,7 +56,6 @@
   "waypointer.screen.appearance.inherit": "Arv",
   "waypointer.screen.appearance.inherit.tooltip": "Sett her. Klikk for å bruke %1$s frå %2$s.",
   "waypointer.screen.appearance.reset": "Tilbakestill utsjånad",
-  "waypointer.screen.appearance.reset.confirm": "Klikk igjen for å tilbakestille",
   "waypointer.screen.appearance.editing": "Redigerer: %s",
   "waypointer.screen.appearance.everywhere": "Overalt",
   "waypointer.screen.appearance.set_count": "%s sette",

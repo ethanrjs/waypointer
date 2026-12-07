@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -8,10 +9,13 @@ import com.google.gson.JsonObject;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.IntBinaryOperator;
 
 final class V11CompactCodec {
 
@@ -95,6 +99,12 @@ final class V11CompactCodec {
     private static final int MAX_ROUTES = V11Codec.MAX_ROUTES;
     private static final int MAX_WAYPOINTS = V11Codec.MAX_TOTAL_WAYPOINTS;
     private static final int MAX_FOLDERS = RouteLibraryMetadata.MAX_FOLDERS;
+    /**
+     * JSON values across every waypoint's style. A kind's style is coded once however many
+     * waypoints use it, so without a cap a few bytes could unpack to gigabytes; this is as many
+     * values as a JSON body may hold in all.
+     */
+    static final int MAX_STYLE_VALUES = BoundedJson.MAX_SCALAR_VALUES;
 
     private static final Set<String> MODELED_ROUTE_KEYS = Set.of("name", "zone", "gradientMode",
             "loadMode", "routeKind", "defaultRadius", "skipAheadEnabled", "staticColor",
@@ -107,14 +117,8 @@ final class V11CompactCodec {
     private static final int SINT = 2 + UINT;
     private static int contexts;
 
-    private static int alloc(int size) {
-        int base = contexts;
-        contexts += size;
-        return base;
-    }
-
     private static final int C_HAS_LABEL = alloc(1);
-    private static final int C_ROUTE_COUNT = alloc(UINT);
+    static final int C_ROUTE_COUNT = alloc(UINT);
     private static final int C_DUNGEON = alloc(1);
     private static final int C_SAME_ROUTE_NAME = alloc(2);
     private static final int C_ROOM = alloc(UINT);
@@ -126,13 +130,13 @@ final class V11CompactCodec {
     private static final int C_SKIP = alloc(2);
     private static final int C_RADIUS_DEFAULT = alloc(2);
     private static final int C_RADIUS_SIXTEENTHS = alloc(1);
-    private static final int C_RADIUS = alloc(UINT);
+    static final int C_RADIUS = alloc(UINT);
     private static final int C_ROUTE_COLOR_DEFAULT = alloc(2 * 3);
     private static final int C_PAINT_ENABLED = alloc(2);
     private static final int C_HAS_ICON = alloc(2);
     private static final int C_HAS_PRESET = alloc(2);
     private static final int C_HAS_EXTRAS = alloc(2);
-    private static final int C_WAYPOINT_COUNT = alloc(2 * UINT);
+    static final int C_WAYPOINT_COUNT = alloc(2 * UINT);
     private static final int C_KIND_RANK = alloc(CLASSES * UINT);
     private static final int C_KIND_FLAG = alloc(32);
     private static final int C_KIND_DEFAULT_COLOR = alloc(1);
@@ -154,18 +158,30 @@ final class V11CompactCodec {
     private static final int C_STRING_LENGTH = alloc(UINT);
     private static final int C_STRING_BYTE = alloc(256 * 256);
     private static final int C_HAS_FOLDERS = alloc(1);
-    private static final int C_FOLDER_COUNT = alloc(UINT);
+    static final int C_FOLDER_COUNT = alloc(UINT);
     private static final int C_FOLDER_COLOR_DEFAULT = alloc(1);
     private static final int C_FOLDER_COLLAPSED = alloc(1);
-    private static final int C_FOLDER_MEMBERS = alloc(UINT);
+    static final int C_FOLDER_MEMBERS = alloc(UINT);
     private static final int C_FOLDER_MEMBER = alloc(SINT);
     private static final int C_DELTA_PREV = alloc(3 * 5 * 2 * SINT);
     private static final int C_KIND_RANK_PREV = alloc(17 * UINT);
     private static final int C_DELTA_OTHER = alloc(3 * 5 * SINT);
     private static final int C_DELTA_AXIS = alloc(3 * SINT);
     private static final int CONTEXTS = contexts;
-
     private static int mixers;
+    private static final int M_DELTA = allocMixers(3 * SINT);
+    private static final int M_KIND = allocMixers(UINT);
+    private static final int MIXERS = mixers;
+    private static final int CONFIDENCE = 6;
+
+    /** Part of the wire format: see {@link V11Model}. */
+    static final V11Model MODEL = V11Model.load(CONTEXTS, MIXERS);
+
+    private static int alloc(int size) {
+        int base = contexts;
+        contexts += size;
+        return base;
+    }
 
     private static int allocMixers(int size) {
         int base = mixers;
@@ -173,23 +189,42 @@ final class V11CompactCodec {
         return base;
     }
 
-    private static final int M_DELTA = allocMixers(3 * SINT);
-    private static final int M_KIND = allocMixers(UINT);
-    private static final int MIXERS = mixers;
-
     private V11CompactCodec() {}
 
     static byte[] encode(List<WaypointGroup> groups, String label,
                          List<RouteLibraryMetadata.FolderDefinition> folders) throws IOException {
-        JsonObject root = V11Codec.toJson(groups, label, folders);
-        JsonArray routes = root.getAsJsonArray("routes");
-        for (JsonElement route : routes) withManualColors(route.getAsJsonObject());
+        return encodeRoot(V11Codec.toJson(groups, label, folders));
+    }
+
+    /** Encodes the share JSON {@code root} (which this rewrites in place). */
+    static byte[] encodeRoot(JsonObject root) throws IOException {
+        for (JsonElement route : root.getAsJsonArray("routes")) withManualColors(route.getAsJsonObject());
         return encodeShare(root);
     }
 
     static byte[] encodeShare(JsonObject root) throws IOException {
         V11Coder coder = start(V11Coder.encoder(CONTEXTS, MIXERS));
-        new Grammar(coder).share(root);
+        new Grammar(coder, null, MAX_WAYPOINTS).share(root);
+        return body(coder);
+    }
+
+    /**
+     * The body of {@code root} with numbers swapped as they are written: {@code forge} gets a
+     * number's context and value and returns the value to write instead. Encoding stops where the
+     * grammar refuses the result, so the body ends right after the forged number. The encoder never
+     * writes such a body; tests use it to check that the decoder refuses one.
+     */
+    static byte[] encodeForged(JsonObject root, IntBinaryOperator forge) {
+        V11Coder coder = start(V11Coder.encoder(CONTEXTS, MIXERS));
+        try {
+            new Grammar(coder, forge, MAX_WAYPOINTS).share(root);
+        } catch (IOException | RuntimeException refused) {
+            // The forged number is written; what follows it is left out.
+        }
+        return body(coder);
+    }
+
+    private static byte[] body(V11Coder coder) {
         byte[] payload = coder.finish();
         byte[] body = new byte[payload.length + 1];
         body[0] = (byte) (V11Codec.WIRE_VERSION | V11Codec.KIND_COMPACT << 4);
@@ -198,10 +233,19 @@ final class V11CompactCodec {
     }
 
     static V11Codec.Decoded decode(byte[] semantic) throws IOException {
+        return decode(semantic, MAX_WAYPOINTS);
+    }
+
+    /**
+     * Decodes a body, giving up with {@link SharePreviewLimitException} once its routes claim more
+     * than {@code previewWaypoints} waypoints: a few bytes can stand for tens of thousands, and a
+     * caller that only wants to know what a code is need not unpack them.
+     */
+    static V11Codec.Decoded decode(byte[] semantic, int previewWaypoints) throws IOException {
         if (semantic.length < 1) throw new IOException("empty v11 compact body");
-        byte[] payload = java.util.Arrays.copyOfRange(semantic, 1, semantic.length);
+        byte[] payload = Arrays.copyOfRange(semantic, 1, semantic.length);
         V11Coder coder = start(V11Coder.decoder(CONTEXTS, MIXERS, payload));
-        JsonObject root = new Grammar(coder).share(null);
+        JsonObject root = new Grammar(coder, null, previewWaypoints).share(null);
         V11Codec.Decoded decoded;
         try {
             decoded = V11Codec.fromJson(root);
@@ -211,45 +255,16 @@ final class V11CompactCodec {
         // Style objects travel as JSON text in the encoder's map iteration order, which differs
         // between JVMs, so the body is checked against the share it decoded to rather than against
         // the routes rebuilt from it: the key order is taken from the body, every bit must match.
-        if (!java.util.Arrays.equals(encodeShare(root), semantic)) {
+        if (!Arrays.equals(encodeShare(root), semantic)) {
             throw new IOException("non-canonical v11 compact body");
         }
         return decoded;
     }
 
-    static final int CONFIDENCE = 6;
-
-    static V11Model model = V11Model.load(CONTEXTS, MIXERS);
-
-    static int contexts() {
-        return CONTEXTS;
-    }
-
-    static int mixers() {
-        return MIXERS;
-    }
-
     private static V11Coder start(V11Coder coder) {
         handPriors(coder);
-        V11Model current = model;
-        if (current != null) coder.start(current.probabilities(), current.seen(), current.weights(), CONFIDENCE);
+        coder.start(MODEL.probabilities(), MODEL.seen(), MODEL.weights(), CONFIDENCE);
         return coder;
-    }
-
-    static V11Model train(List<JsonObject> shares) throws IOException {
-        V11Model saved = model;
-        model = null;
-        try {
-            V11Coder coder = start(V11Coder.encoder(CONTEXTS, MIXERS));
-            for (JsonObject share : shares) {
-                JsonObject copy = share.deepCopy();
-                for (JsonElement route : copy.getAsJsonArray("routes")) withManualColors(route.getAsJsonObject());
-                new Grammar(coder).share(copy);
-            }
-            return new V11Model(coder.probabilities().clone(), coder.seen().clone(), coder.weights().clone());
-        } finally {
-            model = saved;
-        }
     }
 
     private static void handPriors(V11Coder c) {
@@ -284,40 +299,63 @@ final class V11CompactCodec {
     private static final class Grammar {
         private final V11Coder c;
         private final boolean enc;
-        private final List<String> pool = new ArrayList<>();
-        private final List<Integer> kindOrder = new ArrayList<>();
+        private final MoveToFrontList<String> pool = new MoveToFrontList<>(List.of(COMMON_STRINGS));
+        private final MoveToFrontList<Integer> kindOrder;
         private final List<Kind> kinds = new ArrayList<>();
         private final List<Integer> kindClass = new ArrayList<>();
+        /** Each kind's style object, parsed once and shared by every waypoint of the kind. */
+        private final List<JsonElement> kindStyles = new ArrayList<>();
+        /** The JSON values in each kind's style, 0 without one. */
+        private final List<Integer> kindStyleValues = new ArrayList<>();
         private final Map<Kind, Integer> kindIds = new HashMap<>();
         private final Map<Integer, String> lastNameByKind = new HashMap<>();
+        /** The text of each style object met while encoding: a decoded share repeats few objects. */
+        private final Map<JsonElement, String> styleTexts = new IdentityHashMap<>();
+        /** Swaps numbers as they are written, for {@code encodeForged}; null otherwise. */
+        private final IntBinaryOperator forge;
+        /** Decoding stops once the routes claim more waypoints than this. */
+        private final int previewWaypoints;
+        private String shareLabel = "";
         private int totalWaypoints;
+        private int totalStyleValues;
 
-        Grammar(V11Coder coder) {
+        private final int[] bases = new int[V11Coder.MAX_INPUTS];
+        private final int[] ids = new int[V11Coder.MAX_INPUTS];
+
+        Grammar(V11Coder coder, IntBinaryOperator forge, int previewWaypoints) {
             this.c = coder;
             this.enc = coder.encoding();
+            this.forge = forge;
+            this.previewWaypoints = previewWaypoints;
+            List<Integer> builtinOrder = new ArrayList<>(BUILTIN_KINDS.length);
             for (Object[] builtin : BUILTIN_KINDS) {
-                addKind(new Kind((Long) builtin[0], (Integer) builtin[1], "", "", false), (Integer) builtin[2]);
+                builtinOrder.add(addKind(new Kind((Long) builtin[0], (Integer) builtin[1], "", "", false),
+                        (Integer) builtin[2], null));
                 if (!((String) builtin[3]).isEmpty()) lastNameByKind.put(kinds.size() - 1, (String) builtin[3]);
             }
-            for (int i = COMMON_STRINGS.length - 1; i >= 0; i--) pool.addFirst(COMMON_STRINGS[i]);
+            kindOrder = new MoveToFrontList<>(builtinOrder);
         }
 
-        private void addKind(Kind kind, int cls) {
+        private int addKind(Kind kind, int cls, JsonElement style) {
             int id = kinds.size();
             kinds.add(kind);
             kindClass.add(cls);
+            kindStyles.add(style);
+            kindStyleValues.add(style == null ? 0 : valueCount(style));
             kindIds.put(kind, id);
-            kindOrder.add(id);
+            return id;
         }
 
         JsonObject share(JsonObject in) throws IOException {
             JsonObject out = new JsonObject();
             String label = in != null && in.has("label") ? in.get("label").getAsString() : "";
-            if (c.flag(C_HAS_LABEL, !label.isEmpty())) out.addProperty("label", string(label));
-            c.part = "share";
+            if (c.flag(C_HAS_LABEL, !label.isEmpty())) {
+                shareLabel = string(label);
+                out.addProperty("label", shareLabel);
+            }
             JsonArray routesIn = in == null ? null : in.getAsJsonArray("routes");
-            int count = uint(C_ROUTE_COUNT, routesIn == null ? 0 : routesIn.size() - 1) + 1;
-            if (count > MAX_ROUTES) throw new IOException("too many routes");
+            int count = oneMore(uint(C_ROUTE_COUNT, routesIn == null ? 0 : routesIn.size() - 1),
+                    MAX_ROUTES, "too many routes");
             JsonArray routes = new JsonArray();
             String previousName = null;
             int[] previousFirst = null;
@@ -336,7 +374,6 @@ final class V11CompactCodec {
 
         private int[] route(JsonObject in, JsonObject out, String previousName, int[] previousFirst)
                 throws IOException {
-            c.part = "route";
             boolean dungeon = c.flag(C_DUNGEON, in != null
                     && "DUNGEON".equals(in.get("routeKind").getAsString()));
             int k = dungeon ? 1 : 0;
@@ -362,7 +399,8 @@ final class V11CompactCodec {
             boolean defaultRadius = c.flag(C_RADIUS_DEFAULT + k, radius == DEFAULT_RADIUS);
             out.addProperty("defaultRadius", defaultRadius ? DEFAULT_RADIUS : radius(radius));
             String[] colorKeys = {"staticColor", "gradientStartColor", "gradientEndColor"};
-            int[] colorDefaults = {DEFAULT_COLOR, 0x00BFFF, 0xFF3040};
+            int[] colorDefaults = {DEFAULT_COLOR, WaypointCodec.DEFAULT_GRADIENT_START_COLOR,
+                    WaypointCodec.DEFAULT_GRADIENT_END_COLOR};
             for (int i = 0; i < 3; i++) {
                 int color = in == null ? 0 : in.get(colorKeys[i]).getAsInt();
                 boolean isDefault = c.flag(C_ROUTE_COLOR_DEFAULT + k * 3 + i, color == colorDefaults[i]);
@@ -376,12 +414,12 @@ final class V11CompactCodec {
             if (c.flag(C_HAS_PRESET + k, !preset.isEmpty())) out.addProperty("stylePresetId", string(preset));
             String extras = in == null ? "" : extras(in, MODELED_ROUTE_KEYS);
             if (c.flag(C_HAS_EXTRAS + k, !extras.isEmpty())) mergeExtras(out, string(extras));
-
-            c.part = "route";
             JsonArray waypointsIn = in == null ? null : in.getAsJsonArray("waypoints");
             int count = uint(C_WAYPOINT_COUNT + k * UINT, waypointsIn == null ? 0 : waypointsIn.size());
+            // Compared before adding: a count near Integer.MAX_VALUE would wrap the total negative.
+            if (count > MAX_WAYPOINTS - totalWaypoints) throw new IOException("too many waypoints");
             totalWaypoints += count;
-            if (totalWaypoints > MAX_WAYPOINTS) throw new IOException("too many waypoints");
+            if (!enc && totalWaypoints > previewWaypoints) throw new SharePreviewLimitException(shareLabel);
             JsonArray waypoints = new JsonArray();
             int[] previous = null;
             int[] first = null;
@@ -391,13 +429,11 @@ final class V11CompactCodec {
             for (int i = 0; i < count; i++) {
                 JsonObject w = waypointsIn == null ? null : waypointsIn.get(i).getAsJsonObject();
                 JsonObject wOut = new JsonObject();
-                c.part = "kind";
                 int kind = kind(w, previousClass, previousKind);
                 int cls = kindClass.get(kind);
                 Kind spec = kinds.get(kind);
                 int[] position = new int[3];
                 for (int axis = 0; axis < 3; axis++) {
-                    c.part = (previous == null ? "first-" : "delta-") + "xyz".charAt(axis);
                     int value = w == null ? 0 : w.get(axis == 0 ? "x" : axis == 1 ? "y" : "z").getAsInt();
                     if (previous == null) {
                         int origin = previousFirst == null ? 0 : previousFirst[axis];
@@ -423,9 +459,17 @@ final class V11CompactCodec {
                 wOut.addProperty("y", position[1]);
                 wOut.addProperty("z", position[2]);
                 if (spec.precise) precise(w, wOut, position);
-                c.part = "name";
                 String waypointName = waypointName(w, wOut, kind, cls, i, previousWaypointName);
-                if (!spec.style.isEmpty()) wOut.add("styleOverride", BoundedJson.parse(spec.style));
+                JsonElement style = kindStyles.get(kind);
+                if (style != null) {
+                    if (kindStyleValues.get(kind) > MAX_STYLE_VALUES - totalStyleValues) {
+                        throw new IOException("too many waypoint style values");
+                    }
+                    totalStyleValues += kindStyleValues.get(kind);
+                    // Not copied: the decoded share is only read, and a copy per waypoint is what
+                    // lets one coded style fill the heap.
+                    wOut.add("styleOverride", style);
+                }
                 wOut.addProperty("color", spec.color);
                 if (spec.flags != 0) wOut.addProperty("flags", (int) spec.flags);
                 if (!spec.radius.isEmpty()) wOut.addProperty("radius", Double.parseDouble(spec.radius));
@@ -458,20 +502,17 @@ final class V11CompactCodec {
             }
             int rank = muint(bases, 2, M_KIND, 0, id < 0 ? kindOrder.size() : kindOrder.indexOf(id));
             if (rank > kindOrder.size()) throw new IOException("invalid waypoint kind");
-            if (rank == kindOrder.size()) {
-                spec = newKind(spec);
-                if (kindIds.containsKey(spec)) throw new IOException("repeated waypoint kind");
-                addKind(spec, spec.flags == 0 || spec.flags == 0x10 ? 6 : NEW_KIND_CLASS);
-                id = kinds.size() - 1;
-                kindOrder.remove(kindOrder.size() - 1);
-            } else {
-                id = kindOrder.remove(rank);
-            }
-            kindOrder.addFirst(id);
+            if (rank < kindOrder.size()) return kindOrder.moveToFront(rank);
+            JsonElement[] style = new JsonElement[1];
+            spec = newKind(spec, style);
+            if (kindIds.containsKey(spec)) throw new IOException("repeated waypoint kind");
+            id = addKind(spec, spec.flags == 0 || spec.flags == 0x10 ? 6 : NEW_KIND_CLASS, style[0]);
+            kindOrder.pushFront(id);
             return id;
         }
 
-        private Kind newKind(Kind in) throws IOException {
+        /** Codes a new waypoint kind; its parsed style, if any, is left in {@code parsedStyle[0]}. */
+        private Kind newKind(Kind in, JsonElement[] parsedStyle) throws IOException {
             long flags = 0;
             for (int bit = 0; bit < 32; bit++) {
                 flags |= (long) c.bit(C_KIND_FLAG + bit, in == null ? 0 : (int) (in.flags >>> bit) & 1) << bit;
@@ -495,20 +536,41 @@ final class V11CompactCodec {
             if (c.flag(C_KIND_HAS_STYLE, in != null && !in.style.isEmpty())) {
                 style = string(in == null ? "" : in.style);
                 try {
-                    if (!BoundedJson.parse(style).isJsonObject()) throw new IOException("invalid style");
+                    parsedStyle[0] = BoundedJson.parse(style);
                 } catch (RuntimeException invalid) {
                     throw new IOException("invalid waypoint style", invalid);
                 }
+                if (!parsedStyle[0].isJsonObject()) throw new IOException("invalid waypoint style");
             }
             boolean precise = c.flag(C_KIND_PRECISE, in != null && in.precise);
             return new Kind(flags, color, radius, style, precise);
         }
 
-        private static Kind kindOf(JsonObject w) {
+        private Kind kindOf(JsonObject w) {
             long flags = w.has("flags") ? Integer.toUnsignedLong(w.get("flags").getAsInt()) : 0;
             String radius = w.has("radius") ? Double.toString(w.get("radius").getAsDouble()) : "";
-            String style = w.has("styleOverride") ? w.get("styleOverride").toString() : "";
+            String style = w.has("styleOverride")
+                    ? styleTexts.computeIfAbsent(w.get("styleOverride"), JsonElement::toString) : "";
             return new Kind(flags, w.get("color").getAsInt(), radius, style, w.has("preciseX"));
+        }
+
+        /** The JSON values in {@code element}, itself included. */
+        private static int valueCount(JsonElement element) {
+            int count = 1;
+            if (element.isJsonObject()) {
+                for (Map.Entry<String, JsonElement> entry : element.getAsJsonObject().entrySet()) {
+                    count += valueCount(entry.getValue());
+                }
+            } else if (element.isJsonArray()) {
+                for (JsonElement item : element.getAsJsonArray()) count += valueCount(item);
+            }
+            return count;
+        }
+
+        /** A count coded as one less than itself, refused before the addition can overflow. */
+        private static int oneMore(int coded, int max, String tooMany) throws IOException {
+            if (coded >= max) throw new IOException(tooMany);
+            return coded + 1;
         }
 
         private void precise(JsonObject w, JsonObject out, int[] position) throws IOException {
@@ -520,7 +582,7 @@ final class V11CompactCodec {
                 int value = 0;
                 for (int b = 3; b >= 0; b--) {
                     int node = (1 << (3 - b)) + (value & ((1 << (3 - b)) - 1)) - 1;
-                    int bit = c.bit(C_PRECISE + axis * 16 + Math.min(node, 15), ((offset + 8) >>> b) & 1);
+                    int bit = c.bit(C_PRECISE + axis * 16 + node, ((offset + 8) >>> b) & 1);
                     value = value << 1 | bit;
                 }
                 out.addProperty(keys[axis], center + value - 8);
@@ -615,21 +677,20 @@ final class V11CompactCodec {
         }
 
         private JsonArray folders(JsonArray in, int routeCount) throws IOException {
-            int count = uint(C_FOLDER_COUNT, in == null ? 0 : in.size() - 1) + 1;
-            if (count > MAX_FOLDERS) throw new IOException("too many folders");
+            int count = oneMore(uint(C_FOLDER_COUNT, in == null ? 0 : in.size() - 1),
+                    MAX_FOLDERS, "too many folders");
             JsonArray out = new JsonArray();
             for (int f = 0; f < count; f++) {
                 JsonObject folder = in == null ? null : in.get(f).getAsJsonObject();
                 JsonObject o = new JsonObject();
                 o.addProperty("name", string(folder == null ? "" : folder.get("name").getAsString()));
                 int color = folder == null ? 0 : folder.get("color").getAsInt();
-                boolean defaultColor = c.flag(C_FOLDER_COLOR_DEFAULT,
-                        color == com.babbur.waypointer.core.RouteFolder.DEFAULT_COLOR);
-                o.addProperty("color", defaultColor ? com.babbur.waypointer.core.RouteFolder.DEFAULT_COLOR : rgb(color));
+                boolean defaultColor = c.flag(C_FOLDER_COLOR_DEFAULT, color == RouteFolder.DEFAULT_COLOR);
+                o.addProperty("color", defaultColor ? RouteFolder.DEFAULT_COLOR : rgb(color));
                 if (c.flag(C_FOLDER_COLLAPSED, folder != null && folder.has("collapsed"))) o.addProperty("collapsed", true);
                 JsonArray members = folder == null ? null : folder.getAsJsonArray("routes");
-                int memberCount = uint(C_FOLDER_MEMBERS, members == null ? 0 : members.size() - 1) + 1;
-                if (memberCount > routeCount) throw new IOException("folder has too many routes");
+                int memberCount = oneMore(uint(C_FOLDER_MEMBERS, members == null ? 0 : members.size() - 1),
+                        routeCount, "folder has too many routes");
                 JsonArray m = new JsonArray();
                 int previous = -1;
                 for (int i = 0; i < memberCount; i++) {
@@ -650,9 +711,7 @@ final class V11CompactCodec {
             if (c.flag(C_POOLED, rank >= 0)) {
                 int coded = uint(C_POOL_RANK, rank);
                 if (coded >= pool.size()) throw new IOException("invalid string reference");
-                String found = pool.remove(coded);
-                pool.addFirst(found);
-                return found;
+                return pool.moveToFront(coded);
             }
             byte[] bytes = enc ? value.getBytes(StandardCharsets.UTF_8) : null;
             int length = uint(C_STRING_LENGTH, bytes == null ? 0 : bytes.length);
@@ -669,17 +728,9 @@ final class V11CompactCodec {
                 decoded[i] = (byte) (node & 0xFF);
                 previous = node & 0xFF;
             }
-            String result;
-            try {
-                result = StandardCharsets.UTF_8.newDecoder()
-                        .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
-                        .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
-                        .decode(java.nio.ByteBuffer.wrap(decoded)).toString();
-            } catch (java.nio.charset.CharacterCodingException malformed) {
-                throw new IOException("invalid UTF-8 in v11 share", malformed);
-            }
+            String result = WireIO.decodeUtf8Strict(decoded);
             if (pool.contains(result)) throw new IOException("non-canonical repeated string");
-            pool.addFirst(result);
+            pool.pushFront(result);
             return result;
         }
 
@@ -691,8 +742,8 @@ final class V11CompactCodec {
             boolean sixteenths = c.flag(C_RADIUS_SIXTEENTHS,
                     enc && value * 16 == Math.rint(value * 16) && value > 0 && value <= 100);
             if (sixteenths) {
-                int coded = uint(C_RADIUS, enc ? (int) Math.rint(value * 16) - 1 : 0) + 1;
-                if (coded > 1600) throw new IOException("radius out of range");
+                int coded = oneMore(uint(C_RADIUS, enc ? (int) Math.rint(value * 16) - 1 : 0),
+                        1600, "radius out of range");
                 return coded / 16.0;
             }
             long bits = c.rawBits(64, Double.doubleToRawLongBits(value));
@@ -709,6 +760,7 @@ final class V11CompactCodec {
         }
 
         private int uint(int base, int value) throws IOException {
+            if (enc && forge != null) value = forge.applyAsInt(base, value);
             if (enc && value < 0) throw new IllegalArgumentException("negative value");
             long m = (long) value + 1;
             int length = enc ? 63 - Long.numberOfLeadingZeros(m) : 0;
@@ -734,9 +786,6 @@ final class V11CompactCodec {
             if (result - 1 > Integer.MAX_VALUE) throw new IOException("number too large");
             return (int) (result - 1);
         }
-
-        private final int[] bases = new int[V11Coder.MAX_INPUTS];
-        private final int[] ids = new int[V11Coder.MAX_INPUTS];
 
         private static int bucket(int magnitude) {
             return magnitude == 0 ? 0 : magnitude == 1 ? 1 : magnitude < 4 ? 2 : magnitude < 8 ? 3 : 4;

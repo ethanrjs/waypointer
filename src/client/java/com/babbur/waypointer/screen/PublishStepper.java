@@ -2,14 +2,13 @@ package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.MinecraftLinkException;
+import com.babbur.waypointer.catalog.CatalogErrors;
 
 import java.net.http.HttpTimeoutException;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeoutException;
 
 /**
@@ -188,7 +187,7 @@ final class PublishStepper {
      * pinned to where the request was: after the body left, that is the review wait.
      */
     static Target failure(Throwable failure, boolean bodySent) {
-        Throwable cause = unwrap(failure);
+        Throwable cause = CatalogErrors.unwrap(failure);
         Step step;
         Label label;
         if (cause instanceof MinecraftLinkException) {
@@ -221,14 +220,5 @@ final class PublishStepper {
 
     private static boolean timeout(Throwable cause) {
         return cause instanceof TimeoutException || cause instanceof HttpTimeoutException;
-    }
-
-    private static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
     }
 }

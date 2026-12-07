@@ -30,9 +30,11 @@ final class WaypointerCommandHelp {
                             new HelpRow(" list", "waypointer.command.help.list_routes", "list"),
                             new HelpRow(" target [route|auto]", "waypointer.command.help.target",
                                     "target", "target 2", "target Ruby route", "target auto"),
-                            new HelpRow(" waypoints", "waypointer.command.help.waypoints", "waypoints"),
+                            new HelpRow(" waypoints [route]", "waypointer.command.help.waypoints", "waypoints", "waypoints 2"),
+                            new HelpRow(" gui [id|dungeon]", "waypointer.command.help.gui",
+                                    "gui", "gui @mod1", "gui dungeon"),
                             new HelpRow(" settings", "waypointer.command.help.settings", "settings"),
-                            new HelpRow(" community", "waypointer.command.help.community", "community"))),
+                            new HelpRow(" community", "waypointer.command.help.community", "community", "routes"))),
             new HelpSection("routes", "waypointer.command.help.section.routes_target",
                     List.of(
                             new HelpRow(" route <id> <command>", "waypointer.command.help.route_id",
@@ -70,12 +72,12 @@ final class WaypointerCommandHelp {
                                     "hide", "hide 2", "hide all"),
                             new HelpRow(" folder <new|rename|color|delete> ...", "waypointer.command.help.folder",
                                     "folder new Gemstones", "folder rename Gemstones Gems",
-                                    "folder color Gems 4FB3C4", "folder delete Gems"),
-                            new HelpRow(" edit", "waypointer.command.help.edit", "edit"),
+                                    "folder color Gems 4FB3C4", "folder delete Gems confirm"),
+                            new HelpRow(" edit [route]", "waypointer.command.help.edit", "edit", "edit 2"),
                             new HelpRow(" appearance [route|waypoint|zone|everywhere]", "waypointer.command.help.appearance",
                                     "appearance", "appearance waypoint 3", "appearance zone mineshaft",
                                     "appearance everywhere"),
-                            new HelpRow(" publish", "waypointer.command.help.publish", "publish"),
+                            new HelpRow(" publish [route]", "waypointer.command.help.publish", "publish", "publish @mod1"),
                             new HelpRow(" clear [confirm]", "waypointer.command.help.clear",
                                     "clear", "clear confirm"))),
             new HelpSection("waypoints", "waypointer.command.help.section.waypoints",
@@ -137,6 +139,8 @@ final class WaypointerCommandHelp {
                                     "export", "export routes", "export bare"),
                             new HelpRow(" export <ids>", "waypointer.command.help.export_ids",
                                     "export @mod1", "export @mod1 @mod2#15"),
+                            new HelpRow(" export config", "waypointer.command.help.export_config", "export config"),
+                            new HelpRow(" export dungeon", "waypointer.command.help.export_dungeon", "export dungeon"),
                             new HelpRow(" import [payload]", "waypointer.command.help.import",
                                     "import", "import WP:..."),
                             new HelpRow(" import relative [payload]", "waypointer.command.help.import_relative",
@@ -144,15 +148,16 @@ final class WaypointerCommandHelp {
                             new HelpRow(" importfile <path>", "waypointer.command.help.importfile",
                                     "importfile C:\\routes\\waypoints.json"),
                             new HelpRow(" importchat <handle>", "waypointer.command.help.importchat",
-                                    "importchat A1b2"))),
+                                    "importchat A1b2"),
+                            new HelpRow("/wpd", "waypointer.command.help.dungeon_gui", "/wpd"),
+                            new HelpRow("/wpd import <file>", "waypointer.command.help.dungeon_import",
+                                    "/wpd import C:\\routes\\rooms.json"))),
             new HelpSection("chat", "waypointer.command.help.section.chat",
                     List.of(
                             new HelpRow(" addtemp [at <x> <y> <z> [source]]", "waypointer.command.help.addtemp_here",
-                                    "addtemp", "addtemp at 12 70 -4 Party"),
+                                    "addtemp", "addtemp at 12 70 -4 Party", "addtemp at ~ ~10 ~"),
                             new HelpRow(" coords [label]", "waypointer.command.help.coords",
                                     "coords", "coords boss"),
-                            new HelpRow(" chattemp <x> <y> <z> <sender> <source>", "waypointer.command.help.chattemp",
-                                    "chattemp 12 70 -4 Babbur party"),
                             new HelpRow(" blacklist", "waypointer.command.help.blacklist", "blacklist"),
                             new HelpRow(" blacklist add <name>", "waypointer.command.help.blacklist_add",
                                     "blacklist add Babbur"),
@@ -165,7 +170,12 @@ final class WaypointerCommandHelp {
                             new HelpRow(" minimap", "waypointer.settings.setting.action.minimapEditor.label", "minimap"),
                             new HelpRow("/wpch add <structure> <x> <y> <z>",
                                     "waypointer.command.help.crystal.add",
-                                    "/wpch add odawa 349 110 390")))
+                                    "/wpch add odawa 349 110 390"),
+                            new HelpRow("/wpch sendcoords <structure> <x> <y> <z>",
+                                    "waypointer.command.help.crystal.sendcoords",
+                                    "/wpch sendcoords odawa 349 110 390"),
+                            new HelpRow("/wpch defocus", "waypointer.command.help.crystal.defocus",
+                                    "/wpch defocus")))
     );
 
     private WaypointerCommandHelp() {}
@@ -209,8 +219,6 @@ final class WaypointerCommandHelp {
     static int resolvePage(String target) {
         if (target == null || target.isBlank()) return 0;
         String normalized = target.trim().toLowerCase(Locale.ROOT);
-        if ("wpch".equals(normalized)) return SECTIONS.size() - 1;
-
         if (normalized.chars().allMatch(Character::isDigit)) {
             int page;
             try {
@@ -383,6 +391,7 @@ final class WaypointerCommandHelp {
 
     private static String commandWord(String usage) {
         String trimmed = usage == null ? "" : usage.trim().toLowerCase(Locale.ROOT);
+        if (trimmed.startsWith("/")) trimmed = trimmed.substring(1);
         if (trimmed.isEmpty()) return "";
         int firstSpace = trimmed.indexOf(' ');
         return firstSpace < 0 ? trimmed : trimmed.substring(0, firstSpace);

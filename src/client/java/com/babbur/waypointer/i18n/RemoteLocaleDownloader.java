@@ -1,5 +1,6 @@
 package com.babbur.waypointer.i18n;
 
+import com.babbur.waypointer.update.WaypointerUserAgent;
 import com.babbur.waypointer.util.BoundedBody;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -7,12 +8,14 @@ import java.net.http.HttpRequest;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 final class RemoteLocaleDownloader {
     static final int MAX_BYTES = 256 * 1024;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
+    /** The request timeout plus slack for a body that is still arriving. */
+    private static final Duration RESPONSE_TIMEOUT = REQUEST_TIMEOUT.plusSeconds(2);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Pattern TRUSTED_PATH = Pattern.compile(
             "/ethanrjs/waypointer/[0-9a-f]{40}/translations/lang/[a-z0-9]+(?:_[a-z0-9]+)*\\.json");
 
@@ -26,18 +29,25 @@ final class RemoteLocaleDownloader {
 
     RemoteLocaleDownloader() {
         HttpClient client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         transport = uri -> {
             HttpRequest request = HttpRequest.newBuilder(uri)
                     .timeout(REQUEST_TIMEOUT)
                     .header("Accept", "application/json")
+                    .header("User-Agent", WaypointerUserAgent.value())
                     .GET()
                     .build();
-            return client.sendAsync(request, BoundedBody.handler(MAX_BYTES,
-                            () -> new IllegalStateException("Locale download exceeds the size limit")))
-                    .thenApply(response -> new Response(response.statusCode(), response.body()));
+            var exchange = client.sendAsync(request, BoundedBody.handler(MAX_BYTES,
+                    () -> new IllegalStateException("Locale download exceeds the size limit")));
+            CompletableFuture<Response> response = exchange.thenApply(
+                    answer -> new Response(answer.statusCode(), answer.body()));
+            // Cancelling the answer (on a timeout) also stops the exchange itself.
+            response.whenComplete((ignored, failure) -> {
+                if (response.isCancelled()) exchange.cancel(true);
+            });
+            return response;
         };
     }
 
@@ -54,9 +64,9 @@ final class RemoteLocaleDownloader {
                 throw new IllegalStateException("Locale download has an invalid size");
             }
             return response.body();
-        }).orTimeout(10, TimeUnit.SECONDS);
+        }).orTimeout(RESPONSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
         result.whenComplete((ignored, failure) -> {
-            if (failure instanceof TimeoutException) request.cancel(true);
+            if (failure != null) request.cancel(true);
         });
         return result;
     }

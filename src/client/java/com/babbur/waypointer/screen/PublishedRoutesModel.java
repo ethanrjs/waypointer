@@ -6,30 +6,32 @@ import com.babbur.waypointer.core.Zone;
 import java.util.List;
 import java.util.Locale;
 
+/** The player's publications, the search over them and the selected one. The list scrolls; it has no pages. */
 final class PublishedRoutesModel {
     private List<CatalogPublication> allPublications = List.of();
     private List<CatalogPublication> publications = List.of();
     private String query = "";
     private String selectedRouteId;
-    private int page;
-    private int rowsPerPage = 1;
 
+    /** Replaces the records, keeping the selection when it is still listed, else selecting the first. */
     void replace(List<CatalogPublication> replacement) {
         allPublications = List.copyOf(replacement);
         filter();
-        clampPage();
-        clearSelectionUnlessVisible();
+        keepSelectionOrFirst();
     }
 
     String query() {
         return query;
     }
 
-    void setQuery(String value) {
-        query = value == null ? "" : value;
+    /** Returns whether the query changed. */
+    boolean setQuery(String value) {
+        String replacement = value == null ? "" : value;
+        if (replacement.equals(query)) return false;
+        query = replacement;
         filter();
-        page = 0;
-        clearSelectionUnlessVisible();
+        if (selected() == null) selectedRouteId = null;
+        return true;
     }
 
     private void filter() {
@@ -42,68 +44,45 @@ final class PublishedRoutesModel {
                 .toList();
     }
 
-    void setRowsPerPage(int value) {
-        if (value < 1) throw new IllegalArgumentException("rowsPerPage must be positive");
-        if (rowsPerPage == value) return;
-        rowsPerPage = value;
-        clampPage();
-        clearSelectionUnlessVisible();
-    }
-
+    /** Every record that matches the search, in order. */
     List<CatalogPublication> publications() {
         return publications;
     }
 
-    List<CatalogPublication> visiblePublications() {
-        int start = page * rowsPerPage;
-        int end = Math.min(publications.size(), start + rowsPerPage);
-        return publications.subList(start, end);
+    /** All records, whatever the search. */
+    List<CatalogPublication> allPublications() {
+        return allPublications;
     }
 
+    /**
+     * Selects a listed record. Returns whether the selection changed; an id that the search hides
+     * clears the selection.
+     */
     boolean select(String routeId) {
-        boolean visible = visiblePublications().stream()
-                .anyMatch(publication -> publication.routeId().equals(routeId));
-        selectedRouteId = visible ? routeId : null;
-        return visible;
+        String replacement = find(routeId) == null ? null : routeId;
+        boolean changed = replacement == null ? selectedRouteId != null : !replacement.equals(selectedRouteId);
+        selectedRouteId = replacement;
+        return changed;
     }
 
     CatalogPublication selected() {
-        if (selectedRouteId == null) return null;
-        return visiblePublications().stream()
-                .filter(publication -> publication.routeId().equals(selectedRouteId))
-                .findFirst()
-                .orElse(null);
-    }
-
-    boolean changePage(int delta) {
-        int replacement = Math.max(0, Math.min(maximumPage(), page + delta));
-        if (replacement == page) return false;
-        page = replacement;
-        selectedRouteId = null;
-        return true;
-    }
-
-    int page() {
-        return page;
-    }
-
-    int rowsPerPage() {
-        return rowsPerPage;
-    }
-
-    int maximumPage() {
-        return publications.isEmpty() ? 0 : (publications.size() - 1) / rowsPerPage;
+        return find(selectedRouteId);
     }
 
     String selectedRouteId() {
         return selectedRouteId;
     }
 
-    private void clampPage() {
-        page = Math.max(0, Math.min(page, maximumPage()));
+    private CatalogPublication find(String routeId) {
+        if (routeId == null) return null;
+        for (CatalogPublication publication : publications) {
+            if (publication.routeId().equals(routeId)) return publication;
+        }
+        return null;
     }
 
-    private void clearSelectionUnlessVisible() {
-        if (selected() == null) selectedRouteId = null;
+    private void keepSelectionOrFirst() {
+        if (selected() != null) return;
+        selectedRouteId = publications.isEmpty() ? null : publications.getFirst().routeId();
     }
 }

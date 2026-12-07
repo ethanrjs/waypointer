@@ -121,7 +121,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void delegates_to_native_codec_for_wptr1_payload() {
+    void delegatesToNativeCodecForWptr1Payload() {
         WaypointGroup g = WaypointGroup.create("Gold", "dungeon_f7");
         g.add(Waypoint.at(1, 2, 3));
         String native_ = WaypointCodec.encode(List.of(g));
@@ -133,7 +133,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void surfaces_label_from_native_codec_payload() {
+    void surfacesLabelFromNativeCodecPayload() {
         WaypointGroup g = WaypointGroup.create("Gold", "dungeon_f7");
         g.add(Waypoint.at(1, 2, 3));
         String labelled = WaypointCodec.encode(List.of(g),
@@ -160,7 +160,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void unwraps_markdown_code_block_around_native_payload() {
+    void unwrapsMarkdownCodeBlockAroundNativePayload() {
         WaypointGroup g = WaypointGroup.create("Gold", "dungeon_f7");
         g.add(Waypoint.at(1, 2, 3));
         String native_ = WaypointCodec.encode(List.of(g));
@@ -173,7 +173,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void unwraps_language_tagged_markdown_code_block_around_native_payload() {
+    void unwrapsLanguageTaggedMarkdownCodeBlockAroundNativePayload() {
         WaypointGroup g = WaypointGroup.create("Gold", "dungeon_f7");
         g.add(Waypoint.at(1, 2, 3));
         String native_ = WaypointCodec.encode(List.of(g));
@@ -185,7 +185,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void non_waypointer_sources_default_label_to_empty_string() {
+    void nonWaypointerSourcesDefaultLabelToEmptyString() {
 
         String json = "{\"name\":\"x\",\"island\":\"hub\",\"waypoints\":[{\"x\":0,\"y\":0,\"z\":0}]}";
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
@@ -194,7 +194,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void sanitizes_group_and_waypoint_names_from_json_imports() {
+    void sanitizesGroupAndWaypointNamesFromJsonImports() {
         String groupName = "\u00A7cBad\nGroup";
         String waypointName = "\u00A7aBad\tPoint";
         String json = "{\"name\":\"\\u00A7cBad\\nGroup\",\"island\":\"hub\",\"waypoints\":["
@@ -211,7 +211,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void sanitizes_route_names_taken_from_json_keys_and_island_strings() {
+    void sanitizesRouteNamesTakenFromJsonKeysAndIslandStrings() {
         String rawKey = "\u00A7cBad\nKey";
         String keyedArray = "{\"\\u00A7cBad\\nKey\":[{\"x\":1,\"y\":2,\"z\":3}]}";
         String keyedRoute = "{\"\\u00A7cBad\\nKey\":{\"island\":\"\",\"waypoints\":[{\"x\":1,\"y\":2,\"z\":3}]}}";
@@ -227,7 +227,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void sanitizes_coleweight_option_names() {
+    void sanitizesColeweightOptionNames() {
         String rawName = "\u00A7aBad\tPoint";
         String json = "[{\"x\":1,\"y\":2,\"z\":3,\"r\":0,\"g\":1,\"b\":0,"
                 + "\"options\":{\"name\":\"\\u00A7aBad\\tPoint\"}}]";
@@ -239,7 +239,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_skytils_style_object() {
+    void parsesSkytilsStyleObject() {
         String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
                 + "{\"name\":\"stop1\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"0.5:ff:10:20:30\"},"
                 + "{\"x\":5,\"y\":70,\"z\":10}"
@@ -274,7 +274,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void malformed_skytils_colon_color_falls_back_to_default_color() {
+    void malformedSkytilsColonColorFallsBackToDefaultColor() {
         String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
                 + "{\"name\":\"bad\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"0.5:ff:zz:20:30\"},"
                 + "{\"name\":\"short\",\"x\":5,\"y\":70,\"z\":10,\"color\":\"0.5:ff:10\"}"
@@ -289,7 +289,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void malformed_hex_color_falls_back_to_default_color() {
+    void malformedHexColorFallsBackToDefaultColor() {
         String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
                 + "{\"name\":\"bad\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"#nothex\"}"
                 + "]}";
@@ -300,7 +300,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void eight_digit_hex_color_keeps_its_rgb_whatever_the_alpha() {
+    void eightDigitHexColorKeepsItsRgbWhateverTheAlpha() {
         String json = "{\"name\":\"Fetchur\",\"island\":\"mining-hub\",\"waypoints\":["
                 + "{\"name\":\"opaque\",\"x\":1,\"y\":70,\"z\":2,\"color\":\"#FF102030\"},"
                 + "{\"name\":\"half\",\"x\":2,\"y\":70,\"z\":2,\"color\":\"80102030\"},"
@@ -315,7 +315,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_skytils_base64_categories_numeric_route_as_sequence() {
+    void parsesSkytilsBase64CategoriesNumericRouteAsSequence() {
         WaypointImporter.ImportResult result = WaypointImporter.importAny(SKYTILS_TP_POINTS_SAMPLE);
 
         assertEquals(WaypointImporter.Source.SKYTILS, result.source());
@@ -330,7 +330,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_skytils_base64_categories_named_points_as_sequence() {
+    void parsesSkytilsBase64CategoriesNamedPointsAsSequence() {
         WaypointImporter.ImportResult result = WaypointImporter.importAny(SKYTILS_POLE_POINTS_SAMPLE);
 
         assertEquals(WaypointImporter.Source.SKYTILS, result.source());
@@ -346,7 +346,25 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_skyblocker_legacy_map_of_islands() {
+    void eightDigitHexColoursWithAHighAlphaKeepTheirRgb() {
+        WaypointGroup g = WaypointImporter.importAny(
+                "[{\"x\":1,\"y\":2,\"z\":3,\"color\":\"#FF123456\"},"
+                        + "{\"x\":4,\"y\":5,\"z\":6,\"color\":\"+12345\"}]").groups().get(0);
+
+        assertEquals(0x123456, g.get(0).color());
+        assertEquals(Waypoint.DEFAULT_COLOR, g.get(1).color(), "a signed number is not a hex colour");
+    }
+
+    @Test
+    void base64JsonReportsItsOwnImportErrorNotUnrecognized() {
+        String wrapped = java.util.Base64.getEncoder().encodeToString(
+                "[{\"name\":\"no coordinates\"}]".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThrows(EmptyShareException.class, () -> WaypointImporter.importAny(wrapped));
+    }
+
+    @Test
+    void parsesSkyblockerLegacyMapOfIslands() {
         String json = "{"
                 + "\"dwarven_mines\":[{\"x\":1,\"y\":2,\"z\":3,\"name\":\"a\",\"r\":255,\"g\":128,\"b\":64}],"
                 + "\"the_end\":[{\"x\":10,\"y\":20,\"z\":30}]"
@@ -360,7 +378,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_soopy_style_top_level_waypoint_array() {
+    void parsesSoopyStyleTopLevelWaypointArray() {
         String json = "[{\"x\":0,\"y\":1,\"z\":2,\"name\":\"p\"},{\"x\":3,\"y\":4,\"z\":5}]";
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
         assertEquals(1, result.groups().size());
@@ -369,7 +387,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_array_of_groups() {
+    void parsesArrayOfGroups() {
         String json = "[{\"name\":\"A\",\"island\":\"hub\",\"waypoints\":[{\"x\":0,\"y\":0,\"z\":0}]},"
                 + "{\"name\":\"B\",\"zone\":\"hub\",\"points\":[{\"x\":1,\"y\":1,\"z\":1}]}]";
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
@@ -379,7 +397,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void unprefixed_base64_gzipped_json_preserves_inner_json_source() throws Exception {
+    void unprefixedBase64GzippedJsonPreservesInnerJsonSource() throws Exception {
         String json = "[{\"name\":\"Glacite\",\"island\":\"glacite\",\"waypoints\":[{\"x\":1,\"y\":2,\"z\":3}]}]";
         String packed = Base64.getEncoder().encodeToString(gzip(json));
         WaypointImporter.ImportResult result = WaypointImporter.importAny(packed);
@@ -389,7 +407,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void base64_wrapped_json_fails_with_the_error_of_the_json_inside() throws Exception {
+    void base64WrappedJsonFailsWithTheErrorOfTheJsonInside() throws Exception {
         String json = "{}";
         String expected = assertThrows(IllegalArgumentException.class,
                 () -> WaypointImporter.importAny(json)).getMessage();
@@ -403,7 +421,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void explicit_skyblocker_prefix_forces_skyblocker_source() throws Exception {
+    void explicitSkyblockerPrefixForcesSkyblockerSource() throws Exception {
         String json = "[{\"name\":\"Glacite\",\"island\":\"glacite\",\"waypoints\":[{\"x\":1,\"y\":2,\"z\":3}]}]";
         String packed = WaypointImporter.SKYBLOCKER_V1_PREFIX
                 + Base64.getEncoder().encodeToString(gzip(json));
@@ -447,13 +465,13 @@ class WaypointImporterTest {
     }
 
     @Test
-    void rejects_garbage() {
+    void rejectsGarbage() {
         assertThrows(IllegalArgumentException.class,
                 () -> WaypointImporter.importAny("not-json-and-not-base64-gzip"));
     }
 
     @Test
-    void parses_skyhanni_flat_array_with_options_name() {
+    void parsesSkyhanniFlatArrayWithOptionsName() {
 
         String json = "["
                 + "{\"x\":100,\"y\":64,\"z\":200,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":1}},"
@@ -501,7 +519,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_current_skyhanni_wrapper_and_string_step_numbers() {
+    void parsesCurrentSkyhanniWrapperAndStringStepNumbers() {
         String json = "{\"waypoints\":["
                 + "{\"x\":30,\"y\":70,\"z\":40,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":\"2\"}},"
                 + "{\"x\":10,\"y\":68,\"z\":20,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":\"1\"}}"
@@ -519,7 +537,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_soopy_options_array_and_skips_null_coordinate_placeholders() {
+    void parsesSoopyOptionsArrayAndSkipsNullCoordinatePlaceholders() {
         String json = "["
                 + "{\"x\":null,\"y\":null,\"z\":null,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":1}},"
                 + "{\"x\":20,\"y\":70,\"z\":40,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":2}}"
@@ -538,7 +556,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void rejects_soopy_options_array_with_only_null_coordinates_cleanly() {
+    void rejectsSoopyOptionsArrayWithOnlyNullCoordinatesCleanly() {
         String json = "[{\"x\":null,\"y\":null,\"z\":null,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":1}}]";
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
@@ -548,7 +566,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void retargeting_unknown_groups_to_current_zone_preserves_zoned_groups() {
+    void retargetingUnknownGroupsToCurrentZonePreservesZonedGroups() {
 
         WaypointGroup fromColeweight = WaypointGroup.create("cw",
                 Zone.UNKNOWN.id());
@@ -572,7 +590,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void sorts_coleweight_by_numeric_option_name_regardless_of_array_order() {
+    void sortsColeweightByNumericOptionNameRegardlessOfArrayOrder() {
 
         String json = "["
                 + "{\"x\":30,\"y\":64,\"z\":0,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":3}},"
@@ -587,7 +605,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void keeps_coleweight_array_order_when_names_are_non_numeric() {
+    void keepsColeweightArrayOrderWhenNamesAreNonNumeric() {
         String json = "["
                 + "{\"x\":1,\"y\":0,\"z\":0,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":\"start\"}},"
                 + "{\"x\":2,\"y\":0,\"z\":0,\"r\":0,\"g\":1,\"b\":0,\"options\":{\"name\":\"mid\"}},"
@@ -601,7 +619,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void converts_coleweight_float_rgb_to_byte_channels() {
+    void convertsColeweightFloatRgbToByteChannels() {
 
         assertEquals(0xFF8000, WaypointImporter.coleweightRgb(1.0, 0.5, 0.0));
         assertEquals(0x00FF00, WaypointImporter.coleweightRgb(0.0, 1.0, 0.0));
@@ -612,7 +630,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void does_not_misclassify_skyblocker_byte_rgb_as_coleweight() {
+    void doesNotMisclassifySkyblockerByteRgbAsColeweight() {
 
         String json = "[{\"x\":1,\"y\":2,\"z\":3,\"r\":255,\"g\":128,\"b\":64,\"name\":\"a\"}]";
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
@@ -627,7 +645,7 @@ class WaypointImporterTest {
             "E+3nW18u0jsI/vz6z48PJ+rAmTr9LXnQ2MJFkBAAA";
 
     @Test
-    void parses_skyblocker_v1_prefixed_real_payload() {
+    void parsesSkyblockerV1PrefixedRealPayload() {
         WaypointImporter.ImportResult result = WaypointImporter.importAny(SKYBLOCKER_V1_SAMPLE);
 
         assertEquals(WaypointImporter.Source.SKYBLOCKER, result.source());
@@ -647,7 +665,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void parses_skyblocker_v1_synthetic_payload_with_pos_and_colorComponents() throws Exception {
+    void parsesSkyblockerV1SyntheticPayloadWithPosAndColorComponents() throws Exception {
 
         String json = "[{"
                 + "\"name\":\"Route\","
@@ -689,7 +707,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void skyblocker_ordered_groups_preserve_explicit_colors() throws Exception {
+    void skyblockerOrderedGroupsPreserveExplicitColors() throws Exception {
 
         String json = "[{"
                 + "\"name\":\"Path\","
@@ -712,7 +730,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void skyblocker_foragingThree_importsIntoTorrhusCanyon() throws Exception {
+    void skyblockerForagingThreeImportsIntoTorrhusCanyon() throws Exception {
         String json = "[{"
                 + "\"name\":\"Torrhus Route\","
                 + "\"island\":\"foraging_3\","
@@ -727,7 +745,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void skyblocker_island_aliases_map_hypixel_ids_to_waypointer_zones() {
+    void skyblockerIslandAliasesMapHypixelIdsToWaypointerZones() {
         assertEquals("private_island",    WaypointImporter.normalizeZone("dynamic"));
         assertEquals("the_farming_isles", WaypointImporter.normalizeZone("farming_1"));
         assertEquals("the_park",          WaypointImporter.normalizeZone("foraging_1"));
@@ -746,7 +764,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void skyblocker_v1_body_without_base64_errors_usefully() {
+    void skyblockerV1BodyWithoutBase64ErrorsUsefully() {
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> WaypointImporter.importAny("[Skyblocker-Waypoint-Data-V1]!!!not-base64!!!"));
@@ -755,7 +773,7 @@ class WaypointImporterTest {
     }
 
     @Test
-    void skyblocker_legacy_ordered_map_parses_as_per_route_groups() {
+    void skyblockerLegacyOrderedMapParsesAsPerRouteGroups() {
 
         String json = "{"
                 + "\"Dragon Path\":{"

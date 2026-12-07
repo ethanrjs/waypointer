@@ -54,7 +54,6 @@
   "waypointer.screen.appearance.waypoint_number": "Waymark #%s",
   "waypointer.screen.appearance.changed_here": "Alter'd Here (%s)",
   "waypointer.screen.appearance.reset": "Restore the Semblance",
-  "waypointer.screen.appearance.reset.confirm": "Click once more to restore",
   "waypointer.screen.appearance.editing": "Amending: %s",
   "waypointer.screen.appearance.zone_overrides": "%s altereth this",
   "waypointer.screen.appearance.zones_override": "%s realms alter this",

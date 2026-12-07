@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import org.junit.jupiter.api.Test;
@@ -39,7 +40,7 @@ class V10CompactRouteCodecTest {
         assertTrue(V10CompactRouteCodec.canEncode(
                 route, WaypointCodec.Options.FULL_FIDELITY));
         V10Transport.CheckedFrame frame = V10Transport.probe(
-                V10CompactRouteCodec.encode(route, WaypointCodec.Options.FULL_FIDELITY));
+                V10CompactRouteCodec.encodeCandidate(route, WaypointCodec.Options.FULL_FIDELITY).transport());
         WaypointGroup decoded = V10CompactRouteCodec.decode(frame);
 
         assertEquals(V10CompactRouteCodec.CONTENT_KIND, frame.contentKind());
@@ -75,7 +76,7 @@ class V10CompactRouteCodecTest {
 
         assertTrue(V10CompactRouteCodec.canEncode(route, WaypointCodec.Options.NO_NAMES));
         V10Transport.CheckedFrame frame = V10Transport.probe(
-                V10CompactRouteCodec.encode(route, WaypointCodec.Options.NO_NAMES));
+                V10CompactRouteCodec.encodeCandidate(route, WaypointCodec.Options.NO_NAMES).transport());
         WaypointGroup decoded = V10CompactRouteCodec.decode(frame);
 
         assertEquals(V10CompactRouteCodec.SUBTYPE_NO_NAMES, frame.semantic()[1] & 1);
@@ -88,7 +89,7 @@ class V10CompactRouteCodecTest {
         assertEquals(route.skipAheadEnabled(), decoded.skipAheadEnabled());
         assertEquals("", decoded.get(0).name());
         assertEquals(Waypoint.DEFAULT_COLOR, decoded.get(0).color());
-        assertEquals(WaypointCodec.exportedWaypointFlags(
+        assertEquals(GeneralBody.exportedWaypointFlags(
                 route.get(1), WaypointCodec.Options.NO_NAMES), decoded.get(1).flags());
         assertEquals(point.preciseX(), decoded.get(1).preciseX());
         assertEquals(point.preciseY(), decoded.get(1).preciseY());
@@ -152,7 +153,7 @@ class V10CompactRouteCodecTest {
         String general = V10GeneralRouteCodec.encodeCandidate(List.of(route), COMMON).transport();
         WaypointGroup expected = V10GeneralRouteCodec.decode(V10Transport.probe(general)).groups().getFirst();
         WaypointGroup decoded = V10CompactRouteCodec.decode(V10Transport.probe(
-                V10CompactRouteCodec.encode(route, COMMON)));
+                V10CompactRouteCodec.encodeCandidate(route, COMMON).transport()));
         assertGroupMetadata(expected, decoded);
         assertEquals(expected.waypoints(), decoded.waypoints());
         assertTrue(V10RouteCodec.encode(List.of(route), COMMON).length() <= general.length());
@@ -208,14 +209,14 @@ class V10CompactRouteCodecTest {
     void fullProjectionDropsAlphaAndTemporaryWaypointState() throws Exception {
         WaypointGroup route = fullRoute();
         route.set(0, route.get(0).withColor(0xAA112233)
-                .withTemp(Waypoint.TEMP_UNTIL_LEAVE, 42L));
+                .withTemp(TempMode.UNTIL_LEAVE, 42L));
 
         String general = V10GeneralRouteCodec.encodeCandidate(
                 List.of(route), WaypointCodec.Options.FULL_FIDELITY).transport();
         WaypointGroup expected = V10GeneralRouteCodec.decode(
                 V10Transport.probe(general)).groups().getFirst();
         V10Transport.CheckedFrame frame = V10Transport.probe(
-                V10CompactRouteCodec.encode(route, WaypointCodec.Options.FULL_FIDELITY));
+                V10CompactRouteCodec.encodeCandidate(route, WaypointCodec.Options.FULL_FIDELITY).transport());
         WaypointGroup actual = V10CompactRouteCodec.decode(frame);
 
         assertEquals(V10CompactRouteCodec.SUBTYPE_FULL, frame.semantic()[1] & 1);
@@ -234,7 +235,7 @@ class V10CompactRouteCodecTest {
             WaypointGroup expected = V10GeneralRouteCodec.decode(
                     V10Transport.probe(general)).groups().getFirst();
             V10Transport.CheckedFrame frame = V10Transport.probe(
-                    V10CompactRouteCodec.encode(route, options));
+                    V10CompactRouteCodec.encodeCandidate(route, options).transport());
             assertEquals(V10CompactRouteCodec.CONTENT_KIND, frame.contentKind());
             assertEquals(V10CompactRouteCodec.SUBTYPE_FULL, frame.semantic()[1] & 1);
             WaypointGroup actual = V10CompactRouteCodec.decode(frame);
@@ -324,7 +325,7 @@ class V10CompactRouteCodecTest {
         WaypointGroup expected = V10GeneralRouteCodec.decode(
                 V10Transport.probe(general)).groups().getFirst();
         WaypointGroup actual = V10CompactRouteCodec.decode(V10Transport.probe(
-                V10CompactRouteCodec.encode(route, options)));
+                V10CompactRouteCodec.encodeCandidate(route, options).transport()));
         assertGroupMetadata(expected, actual);
         assertEquals(expected.waypoints(), actual.waypoints());
     }
@@ -332,7 +333,7 @@ class V10CompactRouteCodecTest {
     @Test
     void decoderRejectsNonCanonicalGroupNameSpelling() throws Exception {
         V10Transport.CheckedFrame frame = V10Transport.probe(
-                V10CompactRouteCodec.encode(fullRoute(), WaypointCodec.Options.FULL_FIDELITY));
+                V10CompactRouteCodec.encodeCandidate(fullRoute(), WaypointCodec.Options.FULL_FIDELITY).transport());
         byte[] semantic = frame.semantic();
         assertEquals(2, semantic[3] & 0xFF);
         byte[] name = "Secret Route".getBytes(StandardCharsets.UTF_8);
@@ -350,7 +351,7 @@ class V10CompactRouteCodecTest {
     @Test
     void decoderRejectsReservedGradientAndRedundantTrailingPrecision() throws Exception {
         V10Transport.CheckedFrame frame = V10Transport.probe(
-                V10CompactRouteCodec.encode(fullRoute(), WaypointCodec.Options.FULL_FIDELITY));
+                V10CompactRouteCodec.encodeCandidate(fullRoute(), WaypointCodec.Options.FULL_FIDELITY).transport());
         byte[] reserved = frame.semantic().clone();
         reserved[1] |= 3 << 5;
         assertThrows(IOException.class,
@@ -368,6 +369,36 @@ class V10CompactRouteCodecTest {
         assertThrows(IOException.class, () -> V10CompactRouteCodec.decode(direct(
                 new byte[]{(byte) V10CompactRouteCodec.SEMANTIC_HEADER, 0x41,
                         1, (byte) 0xFF, (byte) 0xFF, 0x7F})));
+    }
+
+    @Test
+    void aDictionaryZoneThatIsAnAliasStillDecodesToItsCanonicalZone() throws Exception {
+        int alias = -1;
+        for (int index = 0; CodecZoneDictionary.isKnownIndex(index) && index < 0xFE; index++) {
+            String id = CodecZoneDictionary.idAt(index);
+            if (!com.babbur.waypointer.core.Zone.canonicalId(id).equals(id)) {
+                alias = index;
+                break;
+            }
+        }
+        assertTrue(alias >= 0, "the zone dictionary holds ids that Zone rewrites");
+        String aliasId = CodecZoneDictionary.idAt(alias);
+
+        for (WaypointCodec.Options options : List.of(WaypointCodec.Options.FULL_FIDELITY,
+                WaypointCodec.Options.NO_NAMES)) {
+            WaypointGroup route = WaypointGroup.create("", "hub");
+            route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+            route.add(Waypoint.at(1, 70, 2));
+            route.add(Waypoint.at(4, 71, -3));
+            byte[] semantic = V10Transport.probe(
+                    V10CompactRouteCodec.encodeCandidate(route, options).transport()).semantic();
+            assertEquals(CodecZoneDictionary.indexOf("hub") + 1, semantic[2] & 0xFF);
+            semantic[2] = (byte) (alias + 1);
+
+            WaypointGroup decoded = V10CompactRouteCodec.decode(direct(semantic));
+            assertEquals(com.babbur.waypointer.core.Zone.canonicalId(aliasId), decoded.zoneId());
+            assertEquals(2, decoded.size());
+        }
     }
 
     private static V10Transport.CheckedFrame direct(byte[] semantic) {
@@ -408,7 +439,7 @@ class V10CompactRouteCodecTest {
                     Integer.toString(index + 1), 0x336699, 0, 0.0));
         }
         route.set(0, route.get(0).withColor(0xAA336699)
-                .withTemp(Waypoint.TEMP_UNTIL_LEAVE, 42L));
+                .withTemp(TempMode.UNTIL_LEAVE, 42L));
         if ((mask & 1) == 0) route.set(0, route.get(0).withRadius(2.5));
         if ((mask & 2) != 0) {
             Waypoint point = route.get(0).withFlags(Waypoint.FLAG_DISABLED);

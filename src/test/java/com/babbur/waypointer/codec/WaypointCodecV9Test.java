@@ -1,5 +1,7 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import org.junit.jupiter.api.Test;
@@ -25,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointCodecV9Test {
 
     @Test
-    void shipped_dictionary_matches_the_train_only_asset() throws Exception {
+    void shippedDictionaryMatchesTheTrainOnlyAsset() throws Exception {
         assertEquals(V9CodecDictionary.EXPECTED_BYTES, V9CodecDictionary.BYTES.length);
         assertEquals(V9CodecDictionary.EXPECTED_SHA256,
                 HexFormat.of().formatHex(
@@ -33,16 +35,16 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void compact_full_route_round_trips_names_colors_and_order() {
+    void compactFullRouteRoundTripsNamesColorsAndOrder() {
         WaypointGroup route = compactRoute(64);
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route));
+        String encoded = WaypointCodec.encodeCatalog(List.of(route));
         DecodeDebug debug = WaypointCodec.debugDecode(encoded);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
         assertEquals(9, debug.version());
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COMPACT_ROUTE,
-                WaypointCodec.v9ContentKind(debug.headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COMPACT_ROUTE,
+                V9Wire.contentKind(debug.headerByte()));
         assertEquals(-1, debug.groups().get(0).groupFlagsByte());
         assertEquals("COMPACT_V9_RANGE", debug.groups().get(0).coordMode());
         assertEquals(-1, debug.groups().get(0).coordModeOrdinal());
@@ -61,14 +63,14 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void default_api_preserves_supported_rich_metadata() {
+    void defaultApiPreservesSupportedRichMetadata() {
         WaypointGroup route = WaypointGroup.create("rich", "dungeon_f7");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.setDefaultRadius(7.5);
         route.add(new Waypoint(4, 70, -8, "named", 0x123456,
                 Waypoint.FLAG_DEPTH_CHECKED | Waypoint.FLAG_DISABLED, 4.5));
 
-        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeV9ForTest(List.of(route))).get(0);
+        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeCatalog(List.of(route))).get(0);
 
         assertEquals("named", decoded.get(0).name());
         assertEquals(0x123456, decoded.get(0).color());
@@ -79,7 +81,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void label_only_options_builder_remains_full_fidelity() {
+    void labelOnlyOptionsBuilderRemainsFullFidelity() {
         WaypointGroup route = WaypointGroup.create("builder", "dungeon_f7");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.setDefaultRadius(7.25);
@@ -90,7 +92,7 @@ class WaypointCodecV9Test {
                 .build();
 
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(
-                WaypointCodec.encodeV9ForTest(List.of(route), options));
+                WaypointCodec.encodeV9(List.of(route), options));
         WaypointGroup result = decoded.groups().get(0);
 
         assertTrue(options.includeNames);
@@ -107,7 +109,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void default_api_preserves_exact_radii_full_flags_and_persistent_group_metadata() {
+    void defaultApiPreservesExactRadiiFullFlagsAndPersistentGroupMetadata() {
         WaypointGroup route = WaypointGroup.create("persistent", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.setDefaultRadius(3.0005);
@@ -119,12 +121,12 @@ class WaypointCodecV9Test {
                 Integer.MIN_VALUE | Waypoint.FLAG_DEPTH_CHECKED, 4.54));
         route.setGradientMode(WaypointGroup.GradientMode.STATIC);
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route));
+        String encoded = WaypointCodec.encodeCatalog(List.of(route));
         DecodeDebug debug = WaypointCodec.debugDecode(encoded);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_GENERAL_ROUTE,
-                WaypointCodec.v9ContentKind(debug.headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_GENERAL_ROUTE,
+                V9Wire.contentKind(debug.headerByte()));
         assertEquals(route.defaultRadius(), debug.groups().get(0).defaultRadius());
         assertEquals(route.get(0).customRadius(),
                 debug.groups().get(0).waypoints().get(0).customRadius());
@@ -140,48 +142,48 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void encode_rejects_routes_above_the_decode_waypoint_limit() {
+    void encodeRejectsRoutesAboveTheDecodeWaypointLimit() {
         WaypointGroup route = WaypointGroup.create("too many", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
-        for (int index = 0; index <= WaypointImporter.MAX_WAYPOINTS_PER_GROUP; index++) {
+        for (int index = 0; index <= ShareLimits.MAX_WAYPOINTS_PER_ROUTE; index++) {
             route.add(Waypoint.at(0, 64, 0));
         }
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
-                () -> WaypointCodec.encodeV9ForTest(List.of(route)));
+                () -> WaypointCodec.encodeCatalog(List.of(route)));
 
         assertTrue(error.getMessage().contains("exceeds waypoint limit"));
     }
 
     @Test
-    void encode_rejects_malformed_unicode_in_names_and_zone_ids() {
+    void encodeRejectsMalformedUnicodeInNamesAndZoneIds() {
         WaypointGroup malformedName = WaypointGroup.create("safe", "mining_3");
         malformedName.add(new Waypoint(0, 64, 0, "bad\uD800", Waypoint.DEFAULT_COLOR, 0, 0));
         assertThrows(IllegalArgumentException.class,
-                () -> WaypointCodec.encodeV9ForTest(List.of(malformedName)));
+                () -> WaypointCodec.encodeCatalog(List.of(malformedName)));
 
         WaypointGroup malformedZone = WaypointGroup.create("safe", "bad\uD800");
         malformedZone.add(Waypoint.at(0, 64, 0));
         assertThrows(IllegalArgumentException.class,
-                () -> WaypointCodec.encodeV9ForTest(List.of(malformedZone)));
+                () -> WaypointCodec.encodeCatalog(List.of(malformedZone)));
     }
 
     @Test
-    void coordinate_only_with_nondefault_skip_metadata_forces_general_fallback() {
+    void coordinateOnlyWithNondefaultSkipMetadataForcesGeneralFallback() {
         WaypointGroup route = compactRoute(64);
         route.setSkipAheadEnabled(false);
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_GENERAL_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_GENERAL_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertFalse(decoded.skipAheadEnabled());
         assertEquals(WaypointGroup.GradientMode.MANUAL, decoded.gradientMode());
     }
 
     @Test
-    void omitted_group_metadata_does_not_recolor_explicit_waypoint_colors() {
+    void omittedGroupMetadataDoesNotRecolorExplicitWaypointColors() {
         WaypointGroup route = WaypointGroup.create("colors", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.add(new Waypoint(0, 64, 0, "red", 0xFF0000, 0, 0.0));
@@ -190,7 +192,7 @@ class WaypointCodecV9Test {
                 .includeGroupMeta(false)
                 .build();
 
-        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeV9ForTest(List.of(route), options)).get(0);
+        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeV9(List.of(route), options)).get(0);
 
         assertEquals(WaypointGroup.GradientMode.MANUAL, decoded.gradientMode());
         assertEquals(0xFF0000, decoded.get(0).color());
@@ -198,7 +200,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void color_export_preserves_the_lock_needed_by_auto_gradient_semantics() {
+    void colorExportPreservesTheLockNeededByAutoGradientSemantics() {
         WaypointGroup route = WaypointGroup.create("locked color", "mining_3");
         route.add(new Waypoint(0, 64, 0, "locked", 0xFF0000,
                 Waypoint.FLAG_LOCKED_COLOR | Waypoint.FLAG_DEPTH_CHECKED, 0.0));
@@ -207,7 +209,7 @@ class WaypointCodecV9Test {
                 .includeWaypointFlags(false)
                 .build();
 
-        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeV9ForTest(List.of(route), options)).get(0);
+        WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encodeV9(List.of(route), options)).get(0);
 
         assertEquals(WaypointGroup.GradientMode.AUTO, decoded.gradientMode());
         assertEquals(0xFF0000, decoded.get(0).color());
@@ -216,7 +218,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void noncanonical_and_extreme_numeric_names_fall_back_to_palette_losslessly() {
+    void noncanonicalAndExtremeNumericNamesFallBackToPaletteLosslessly() {
         WaypointGroup route = WaypointGroup.create("numeric edge names", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         List<String> names = List.of(
@@ -225,9 +227,9 @@ class WaypointCodecV9Test {
             route.add(new Waypoint(index, 64, -index, names.get(index), 0x44AA66, 0, 0.0));
         }
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route));
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COMPACT_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        String encoded = WaypointCodec.encodeCatalog(List.of(route));
+        assertEquals(V9Wire.CONTENT_KIND_COMPACT_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
         for (int index = 0; index < names.size(); index++) {
             assertEquals(names.get(index), decoded.get(index).name());
@@ -235,7 +237,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void empty_and_single_point_routes_round_trip() {
+    void emptyAndSinglePointRoutesRoundTrip() {
         WaypointGroup empty = WaypointGroup.create("empty", "unknown");
         empty.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         WaypointGroup one = WaypointGroup.create("one", "mining_3");
@@ -244,9 +246,9 @@ class WaypointCodecV9Test {
                 "solo", 0xFEDCBA, 0, 0.0));
 
         WaypointGroup emptyDecoded = WaypointCodec.decode(
-                WaypointCodec.encodeV9ForTest(List.of(empty))).get(0);
+                WaypointCodec.encodeCatalog(List.of(empty))).get(0);
         WaypointGroup oneDecoded = WaypointCodec.decode(
-                WaypointCodec.encodeV9ForTest(List.of(one))).get(0);
+                WaypointCodec.encodeCatalog(List.of(one))).get(0);
 
         assertTrue(emptyDecoded.isEmpty());
         assertEquals("empty", emptyDecoded.name());
@@ -258,15 +260,15 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void explicit_coordinate_only_uses_trained_kind_two() {
+    void explicitCoordinateOnlyUsesTrainedKindTwo() {
         WaypointGroup route = kindTwoRoute();
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
         DecodeDebug debug = WaypointCodec.debugDecode(encoded);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE,
-                WaypointCodec.v9ContentKind(debug.headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COORDINATE_ROUTE,
+                V9Wire.contentKind(debug.headerByte()));
         assertEquals("", decoded.name());
         assertEquals(route.zoneId(), decoded.zoneId());
         for (int index = 0; index < route.size(); index++) {
@@ -279,7 +281,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void extreme_coordinates_with_unrepresented_precision_use_distinct_anonymous_fallback() {
+    void extremeCoordinatesWithUnrepresentedPrecisionUseDistinctAnonymousFallback() {
         WaypointGroup route = WaypointGroup.create("extreme", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.add(Waypoint.at(-134_000_000, 64, 0));
@@ -287,57 +289,57 @@ class WaypointCodecV9Test {
                 .withPreciseSixteenths(134_000_000 * Waypoint.PRECISE_SCALE + 1,
                         64 * Waypoint.PRECISE_SCALE + 8, 8));
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
         DecodeDebug debug = WaypointCodec.debugDecode(encoded);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
-                WaypointCodec.v9ContentKind(debug.headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
+                V9Wire.contentKind(debug.headerByte()));
         assertEquals(-134_000_000, decoded.get(0).x());
         assertEquals(134_000_000, decoded.get(1).x());
     }
 
     @Test
-    void auto_gradient_coordinate_export_uses_metadata_fallback() {
+    void autoGradientCoordinateExportUsesMetadataFallback() {
         WaypointGroup route = WaypointGroup.create("auto", "mining_3");
         route.add(Waypoint.at(0, 64, 0));
         route.add(Waypoint.at(1, 64, 1));
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
     }
 
     @Test
-    void custom_group_radius_coordinate_export_uses_kind_five_and_preserves_radius() {
+    void customGroupRadiusCoordinateExportUsesKindFiveAndPreservesRadius() {
         WaypointGroup route = WaypointGroup.create("radius", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.setDefaultRadius(6.5);
         route.add(Waypoint.at(0, 64, 0));
         route.add(Waypoint.at(2, 65, 3));
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertEquals(6.5, decoded.defaultRadius());
         assertEquals("", decoded.name());
     }
 
     @Test
-    void anonymous_kind_five_rejects_the_reserved_persistent_metadata_bit() throws Exception {
+    void anonymousKindFiveRejectsTheReservedPersistentMetadataBit() throws Exception {
         WaypointGroup route = WaypointGroup.create("radius", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.setDefaultRadius(6.5);
         route.add(Waypoint.at(0, 64, 0));
         route.add(Waypoint.at(2, 65, 3));
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), WaypointCodec.Options.NO_NAMES);
+        String encoded = WaypointCodec.encodeV9(List.of(route), WaypointCodec.Options.NO_NAMES);
         byte[] body = currentBody(encoded);
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
-                WaypointCodec.v9ContentKind(body[0] & 0xFF));
+        assertEquals(V9Wire.CONTENT_KIND_COORDINATE_ROUTE_WITH_META,
+                V9Wire.contentKind(body[0] & 0xFF));
 
         int groupFlagsOffset = 1;
         while ((body[groupFlagsOffset++] & 0x80) != 0) {
@@ -351,7 +353,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void multi_group_maximum_model_delta_uses_general_kind_zero_losslessly() {
+    void multiGroupMaximumModelDeltaUsesGeneralKindZeroLosslessly() {
         WaypointGroup extreme = WaypointGroup.create("extreme", "mining_3");
         extreme.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         extreme.add(Waypoint.at(-134_217_728, 64, 0));
@@ -360,37 +362,37 @@ class WaypointCodecV9Test {
         second.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         second.add(Waypoint.at(1, 2, 3));
 
-        String encoded = WaypointCodec.encodeV9ForTest(
+        String encoded = WaypointCodec.encodeV9(
                 List.of(extreme, second), WaypointCodec.Options.NO_NAMES);
         List<WaypointGroup> decoded = WaypointCodec.decode(encoded);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_GENERAL_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_GENERAL_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertEquals(-134_217_728, decoded.get(0).get(0).x());
         assertEquals(134_217_727, decoded.get(0).get(1).x());
         assertEquals(2, decoded.size());
     }
 
     @Test
-    void single_group_maximum_model_delta_with_full_flags_uses_kind_zero_losslessly() {
+    void singleGroupMaximumModelDeltaWithFullFlagsUsesKindZeroLosslessly() {
         WaypointGroup route = WaypointGroup.create("full extreme", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.add(Waypoint.at(-134_217_728, 64, 0)
                 .withFlags(Waypoint.FLAG_DEPTH_CHECKED));
         route.add(Waypoint.at(134_217_727, 64, 0));
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route));
+        String encoded = WaypointCodec.encodeCatalog(List.of(route));
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_GENERAL_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_GENERAL_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertEquals(-134_217_728, decoded.get(0).x());
         assertEquals(134_217_727, decoded.get(1).x());
         assertTrue(decoded.get(0).hasFlag(Waypoint.FLAG_DEPTH_CHECKED));
     }
 
     @Test
-    void compact_route_preserves_duplicate_coordinates_and_emoji_metadata() {
+    void compactRoutePreservesDuplicateCoordinatesAndEmojiMetadata() {
         WaypointGroup route = WaypointGroup.create("Route 🚇", "mining_3");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         for (int index = 0; index < 32; index++) {
@@ -404,11 +406,11 @@ class WaypointCodecV9Test {
                 .label("Emoji 🚇 route")
                 .build();
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route), options);
+        String encoded = WaypointCodec.encodeV9(List.of(route), options);
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(encoded);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COMPACT_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_COMPACT_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertEquals("Emoji 🚇 route", decoded.label());
         assertEquals("Emoji 🚇 route", WaypointCodec.peekLabel(encoded).orElseThrow());
         assertEquals(route.name(), decoded.groups().get(0).name());
@@ -420,7 +422,26 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void subwaypoint_style_and_precision_force_general_full_fidelity_kind() {
+    void peekLabelReadsACodeLongerThanThePrefixItLooksAt() {
+        WaypointGroup route = WaypointGroup.create("Long", "hub");
+        route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+        Random random = new Random(9);
+        for (int index = 0; index < 800; index++) {
+            route.add(Waypoint.at(random.nextInt(4000) - 2000, random.nextInt(250), random.nextInt(4000) - 2000));
+        }
+        WaypointCodec.Options options = WaypointCodec.Options.FULL_FIDELITY.toBuilder()
+                .label("Long route")
+                .build();
+
+        String encoded = WaypointCodec.encodeV9(List.of(route), options);
+
+        assertTrue(encoded.length() > 2_000, "the peek reads only the first part of this code");
+        assertEquals("Long route", WaypointCodec.decodeFull(encoded).label());
+        assertEquals("Long route", WaypointCodec.peekLabel(encoded).orElseThrow());
+    }
+
+    @Test
+    void subwaypointStyleAndPrecisionForceGeneralFullFidelityKind() {
         WaypointGroup route = WaypointGroup.create("subway", "dungeon_f7");
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         route.add(Waypoint.at(0, 70, 0));
@@ -431,11 +452,11 @@ class WaypointCodecV9Test {
                 .withPreciseSixteenths(19, 1132, 11);
         route.add(child);
 
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(route));
+        String encoded = WaypointCodec.encodeCatalog(List.of(route));
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_GENERAL_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+        assertEquals(V9Wire.CONTENT_KIND_GENERAL_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         assertEquals(child.flags(), decoded.get(1).flags());
         assertEquals(child.preciseX(), decoded.get(1).preciseX());
         assertEquals(child.preciseY(), decoded.get(1).preciseY());
@@ -443,8 +464,8 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void unknown_v9_content_kind_is_rejected_before_body_parse() throws Exception {
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(compactRoute(32)));
+    void unknownV9ContentKindIsRejectedBeforeBodyParse() throws Exception {
+        String encoded = WaypointCodec.encodeCatalog(List.of(compactRoute(32)));
         byte[] body = currentBody(encoded);
         body[0] = (byte) ((body[0] & 0x8F) | (7 << 4));
 
@@ -456,9 +477,9 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void compact_decoder_rejects_coordinates_the_waypoint_model_cannot_represent() throws Exception {
+    void compactDecoderRejectsCoordinatesTheWaypointModelCannotRepresent() throws Exception {
         byte[] body = {
-                (byte) ((WaypointCodec.V9_CONTENT_KIND_COORDINATE_ROUTE << 4) | 9),
+                (byte) ((V9Wire.CONTENT_KIND_COORDINATE_ROUTE << 4) | 9),
                 2,
                 1,
                 (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01,
@@ -474,23 +495,23 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void general_decoder_rejects_coordinate_delta_overflow_before_waypoint_construction() throws Exception {
+    void generalDecoderRejectsCoordinateDeltaOverflowBeforeWaypointConstruction() throws Exception {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(raw);
-        output.writeByte(WaypointCodec.WIRE_VERSION);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 0);
+        output.writeByte(V9Wire.V9);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 0);
         output.writeByte(0b0000_0101);
-        WaypointCodec.writeVarint(output, 2);
-        WaypointCodec.writeZigzag(output, 134_217_727);
-        WaypointCodec.writeZigzag(output, 0);
-        WaypointCodec.writeZigzag(output, 0);
-        WaypointCodec.writeZigzag(output, 1);
-        WaypointCodec.writeZigzag(output, 0);
-        WaypointCodec.writeZigzag(output, 0);
+        WireIO.writeVarint(output, 2);
+        WireIO.writeZigzag(output, 134_217_727);
+        WireIO.writeZigzag(output, 0);
+        WireIO.writeZigzag(output, 0);
+        WireIO.writeZigzag(output, 1);
+        WireIO.writeZigzag(output, 0);
+        WireIO.writeZigzag(output, 0);
         output.flush();
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
@@ -500,17 +521,17 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void general_decoder_rejects_nonzero_fixed_coordinate_padding() throws Exception {
+    void generalDecoderRejectsNonzeroFixedCoordinatePadding() throws Exception {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(raw);
-        output.writeByte(WaypointCodec.WIRE_VERSION);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 0);
+        output.writeByte(V9Wire.V9);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 0);
         output.writeByte(0b0010_0101);
-        WaypointCodec.writeVarint(output, 1);
+        WireIO.writeVarint(output, 1);
         output.write(new byte[] { 0, 2, 0, 0, 1 });
         output.flush();
 
@@ -521,20 +542,20 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void general_decoder_rejects_reserved_coordinate_width_bit() throws Exception {
+    void generalDecoderRejectsReservedCoordinateWidthBit() throws Exception {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(raw);
-        output.writeByte(WaypointCodec.WIRE_VERSION);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 0);
+        output.writeByte(V9Wire.V9);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 0);
         output.writeByte(0b0011_0101);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeZigzag(output, 0);
-        WaypointCodec.writeZigzag(output, 0);
-        WaypointCodec.writeZigzag(output, 0);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeZigzag(output, 0);
+        WireIO.writeZigzag(output, 0);
+        WireIO.writeZigzag(output, 0);
         output.writeShort(0x8000);
         output.flush();
 
@@ -545,7 +566,7 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void fixed_general_vector_with_unrepresentable_absolute_coordinate_is_rejected() {
+    void fixedGeneralVectorWithUnrepresentableAbsoluteCoordinateIsRejected() {
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.decode("WP:h0o)Yj+#j4r[uzR&6RgApr#!!"));
 
@@ -553,17 +574,17 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void bounded_label_preview_sanitizes_untrusted_v9_label_bytes() throws Exception {
+    void boundedLabelPreviewSanitizesUntrustedV9LabelBytes() throws Exception {
         String hostile = "\u00A7c\n Bad ";
         byte[] label = hostile.getBytes(StandardCharsets.UTF_8);
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream output = new DataOutputStream(raw);
-        output.writeByte(0x80 | WaypointCodec.WIRE_VERSION);
-        WaypointCodec.writeVarint(output, label.length);
+        output.writeByte(0x80 | V9Wire.V9);
+        WireIO.writeVarint(output, label.length);
         output.write(label);
-        WaypointCodec.writeVarint(output, 1);
-        WaypointCodec.writeVarint(output, 0);
-        WaypointCodec.writeVarint(output, 0);
+        WireIO.writeVarint(output, 1);
+        WireIO.writeVarint(output, 0);
+        WireIO.writeVarint(output, 0);
         output.flush();
         String encoded = encodeBody(raw.toByteArray());
 
@@ -572,10 +593,10 @@ class WaypointCodecV9Test {
     }
 
     @Test
-    void compact_body_rejects_trailing_and_truncated_range_bytes() throws Exception {
-        String encoded = WaypointCodec.encodeV9ForTest(List.of(compactRoute(64)));
-        assertEquals(WaypointCodec.V9_CONTENT_KIND_COMPACT_ROUTE,
-                WaypointCodec.v9ContentKind(WaypointCodec.debugDecode(encoded).headerByte()));
+    void compactBodyRejectsTrailingAndTruncatedRangeBytes() throws Exception {
+        String encoded = WaypointCodec.encodeCatalog(List.of(compactRoute(64)));
+        assertEquals(V9Wire.CONTENT_KIND_COMPACT_ROUTE,
+                V9Wire.contentKind(WaypointCodec.debugDecode(encoded).headerByte()));
         byte[] body = currentBody(encoded);
 
         byte[] withTail = Arrays.copyOf(body, body.length + 1);
@@ -648,7 +669,7 @@ class WaypointCodecV9Test {
 
     private static byte[] currentBody(String encoded) throws Exception {
         String text = encoded.substring(WaypointCodec.MAGIC.length());
-        byte[] compressed = AsciiStreamCodec.decode(WaypointCodec.unescapeHypixelEmotes(text));
+        byte[] compressed = AsciiStreamCodec.decode(HypixelEmoteEscape.unescapeLegacy(text));
         byte[] framed = inflate(compressed);
         return Arrays.copyOf(framed, framed.length - Integer.BYTES);
     }
@@ -665,7 +686,7 @@ class WaypointCodecV9Test {
 
         byte[] compressed = deflate(framed);
         return WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(compressed));
+                + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(compressed));
     }
 
     private static byte[] deflate(byte[] raw) throws Exception {

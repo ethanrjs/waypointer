@@ -3,6 +3,9 @@ package com.babbur.waypointer.i18n;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,6 +27,18 @@ class RemoteLocalesLifecycleTest {
         assertFalse(snapshot.reloadApplied());
         assertFalse(snapshot.downloading());
         assertEquals(0, snapshot.retryInMillis());
+    }
+
+    @Test
+    void onlyCountKeysALanguageFileActuallyHasCountAsItsOwn() {
+        byte[] parent = "{\"waypointer.count.route.one\":\"a\",\"waypointer.screen.title\":\"b\"}"
+                .getBytes(StandardCharsets.UTF_8);
+        byte[] regional = "{\"waypointer.count.route.few\":\"c\"}".getBytes(StandardCharsets.UTF_8);
+        byte[] damaged = "[".getBytes(StandardCharsets.UTF_8);
+
+        assertEquals(Set.of("waypointer.count.route.one", "waypointer.count.route.few"),
+                RemoteLocales.countKeys(List.of(parent, regional, damaged)));
+        assertTrue(RemoteLocales.countKeys(List.of()).isEmpty());
     }
 
     @Test
@@ -110,113 +125,152 @@ class RemoteLocalesLifecycleTest {
 
     @Test
     void successfulDownloadReplacesRetryStateAndClearsItsOperation() {
-        ConcurrentHashMap<String, CompletableFuture<byte[]>> inFlight =
-                new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, byte[]> overlays = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         CompletableFuture<byte[]> operation = new CompletableFuture<>();
-        inFlight.put("fr_fr", operation);
-        retries.put("fr_fr", 99L);
+        state.inFlight.put("fr_fr", operation);
+        state.retries.schedule("fr_fr", 0L);
         byte[] downloaded = {4, 5, 6};
 
-        RemoteLocales.DownloadCompletion completion = RemoteLocales.finishDownloadState(
-                inFlight, retries, overlays, "fr_fr", operation, downloaded,
-                null, 10L, 60L);
+        RemoteLocaleState.DownloadCompletion completion =
+                state.finishDownload("fr_fr", operation, downloaded, null, 10L);
 
-        assertEquals(RemoteLocales.DownloadCompletion.STORED, completion);
-        assertSame(downloaded, overlays.get("fr_fr"));
-        assertFalse(retries.containsKey("fr_fr"));
-        assertFalse(inFlight.containsKey("fr_fr"));
+        assertEquals(RemoteLocaleState.DownloadCompletion.STORED, completion);
+        assertSame(downloaded, state.overlays.get("fr_fr"));
+        assertFalse(state.retries.scheduled("fr_fr"));
+        assertFalse(state.inFlight.containsKey("fr_fr"));
     }
 
     @Test
     void failedDownloadSchedulesRetryAndClearsItsOperation() {
-        ConcurrentHashMap<String, CompletableFuture<byte[]>> inFlight =
-                new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, byte[]> overlays = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         CompletableFuture<byte[]> operation = new CompletableFuture<>();
-        inFlight.put("fr_fr", operation);
+        state.inFlight.put("fr_fr", operation);
 
-        RemoteLocales.DownloadCompletion completion = RemoteLocales.finishDownloadState(
-                inFlight, retries, overlays, "fr_fr", operation, null,
-                new IOException("offline"), 10L, 60L);
+        RemoteLocaleState.DownloadCompletion completion = state.finishDownload(
+                "fr_fr", operation, null, new IOException("offline"), 10L);
 
-        assertEquals(RemoteLocales.DownloadCompletion.FAILED, completion);
-        assertEquals(70L, retries.get("fr_fr"));
-        assertFalse(overlays.containsKey("fr_fr"));
-        assertFalse(inFlight.containsKey("fr_fr"));
+        assertEquals(RemoteLocaleState.DownloadCompletion.FAILED, completion);
+        assertTrue(state.retries.waiting("fr_fr", 10L + RemoteLocaleRetries.BASE_DELAY_NANOS - 1));
+        assertFalse(state.retries.waiting("fr_fr", 10L + RemoteLocaleRetries.BASE_DELAY_NANOS));
+        assertFalse(state.overlays.containsKey("fr_fr"));
+        assertFalse(state.inFlight.containsKey("fr_fr"));
+    }
+
+    @Test
+    void repeatedFailuresWaitLongerEachTimeUpToAnHour() {
+        RemoteLocaleRetries retries = new RemoteLocaleRetries();
+        long first = retries.schedule("fr_fr", 0L);
+        long second = retries.schedule("fr_fr", first) - first;
+        long third = retries.schedule("fr_fr", first + second) - first - second;
+
+        assertEquals(RemoteLocaleRetries.BASE_DELAY_NANOS, first);
+        assertEquals(2 * first, second);
+        assertEquals(4 * first, third);
+        for (int failure = 0; failure < 40; failure++) retries.schedule("fr_fr", 0L);
+        assertEquals(RemoteLocaleRetries.MAX_DELAY_NANOS, retries.remainingNanos("fr_fr", 0L));
+        retries.clear("fr_fr");
+        assertFalse(retries.waiting("fr_fr", 0L));
+    }
+
+    @Test
+    void aRejectedFileIsNeverRetried() {
+        RemoteLocaleState state = new RemoteLocaleState();
+        state.retries.schedule("fr_fr", 0L);
+
+        state.reject("fr_fr");
+
+        assertTrue(state.rejected.contains("fr_fr"));
+        assertFalse(state.retries.scheduled("fr_fr"));
     }
 
     @Test
     void staleDownloadCompletionCannotReplaceANewerOperation() {
-        ConcurrentHashMap<String, CompletableFuture<byte[]>> inFlight =
-                new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
-        ConcurrentHashMap<String, byte[]> overlays = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         CompletableFuture<byte[]> stale = new CompletableFuture<>();
         CompletableFuture<byte[]> current = new CompletableFuture<>();
-        inFlight.put("fr_fr", current);
+        state.inFlight.put("fr_fr", current);
 
-        RemoteLocales.DownloadCompletion completion = RemoteLocales.finishDownloadState(
-                inFlight, retries, overlays, "fr_fr", stale, new byte[] {1},
-                null, 10L, 60L);
+        RemoteLocaleState.DownloadCompletion completion =
+                state.finishDownload("fr_fr", stale, new byte[] {1}, null, 10L);
 
-        assertEquals(RemoteLocales.DownloadCompletion.STALE, completion);
-        assertSame(current, inFlight.get("fr_fr"));
-        assertTrue(retries.isEmpty());
-        assertTrue(overlays.isEmpty());
+        assertEquals(RemoteLocaleState.DownloadCompletion.STALE, completion);
+        assertSame(current, state.inFlight.get("fr_fr"));
+        assertFalse(state.retries.scheduled("fr_fr"));
+        assertTrue(state.overlays.isEmpty());
+    }
+
+    @Test
+    void anOverlayServedToTheLanguageLoadNeedsNoReloadOfItsOwn() {
+        RemoteLocaleReloadState reloads = new RemoteLocaleReloadState();
+
+        reloads.served("fr_fr:abc");
+
+        assertTrue(reloads.applied("fr_fr:abc"));
+        assertFalse(reloads.begin("fr_fr:abc"), "the tick handler does not reload again");
     }
 
     @Test
     void successfulReloadAppliesAndClearsAPreviousRetry() {
-        RemoteLocaleReloadState reloads = new RemoteLocaleReloadState();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         String token = "fr_fr:abc";
-        assertTrue(reloads.begin(token));
-        retries.put("fr_fr", 99L);
+        assertTrue(state.reloads.begin(token));
+        state.retries.schedule("fr_fr", 0L);
 
-        RemoteLocales.ReloadCompletion completion = RemoteLocales.finishReloadState(
-                reloads, retries, "fr_fr", token, "fr_fr", null, 10L, 60L);
+        RemoteLocaleState.ReloadCompletion completion =
+                state.finishReload("fr_fr", token, "fr_fr", null, 10L);
 
         assertTrue(completion.applied());
         assertFalse(completion.retryScheduled());
-        assertTrue(reloads.applied(token));
-        assertFalse(retries.containsKey("fr_fr"));
+        assertTrue(state.reloads.applied(token));
+        assertFalse(state.retries.scheduled("fr_fr"));
     }
 
     @Test
     void reloadFailureForSelectedLocaleSchedulesRetryAndReopensState() {
-        RemoteLocaleReloadState reloads = new RemoteLocaleReloadState();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         String token = "fr_fr:abc";
-        assertTrue(reloads.begin(token));
+        assertTrue(state.reloads.begin(token));
 
-        RemoteLocales.ReloadCompletion completion = RemoteLocales.finishReloadState(
-                reloads, retries, "fr_fr", token, "fr_fr",
-                new IOException("reload failed"), 10L, 60L);
+        RemoteLocaleState.ReloadCompletion completion = state.finishReload(
+                "fr_fr", token, "fr_fr", new IOException("reload failed"), 10L);
 
         assertFalse(completion.applied());
         assertTrue(completion.retryScheduled());
-        assertEquals(70L, retries.get("fr_fr"));
-        assertTrue(reloads.begin(token));
+        assertTrue(state.retries.waiting("fr_fr", 10L));
+        assertTrue(state.reloads.begin(token));
     }
 
     @Test
     void localeChangeDuringReloadClearsPendingStateWithoutAStaleRetry() {
-        RemoteLocaleReloadState reloads = new RemoteLocaleReloadState();
-        ConcurrentHashMap<String, Long> retries = new ConcurrentHashMap<>();
+        RemoteLocaleState state = new RemoteLocaleState();
         String token = "fr_fr:abc";
-        assertTrue(reloads.begin(token));
-        retries.put("fr_fr", 99L);
+        assertTrue(state.reloads.begin(token));
+        state.retries.schedule("fr_fr", 0L);
 
-        RemoteLocales.ReloadCompletion completion = RemoteLocales.finishReloadState(
-                reloads, retries, "fr_fr", token, "de_de",
-                new IOException("stale reload failure"), 10L, 60L);
+        RemoteLocaleState.ReloadCompletion completion = state.finishReload(
+                "fr_fr", token, "de_de", new IOException("stale reload failure"), 10L);
 
         assertFalse(completion.applied());
         assertFalse(completion.retryScheduled());
-        assertFalse(retries.containsKey("fr_fr"));
-        assertTrue(reloads.begin(token));
+        assertFalse(state.retries.scheduled("fr_fr"));
+        assertTrue(state.reloads.begin(token));
+    }
+
+    @Test
+    void parentFileReloadAppliesWhileTheRegionalLanguageIsSelected() {
+        RemoteLocaleState state = new RemoteLocaleState();
+        String token = "es_es:abc";
+        assertTrue(state.reloads.begin(token));
+
+        RemoteLocaleState.ReloadCompletion completion =
+                state.finishReload("es_es", "es_mx", token, "es_mx", new IOException("reload failed"), 10L);
+
+        assertFalse(completion.applied());
+        assertTrue(completion.retryScheduled());
+        assertTrue(state.retries.waiting("es_es", 10L));
+
+        assertTrue(state.reloads.begin(token));
+        assertTrue(state.finishReload("es_es", "es_mx", token, "es_mx", null, 20L).applied());
+        assertFalse(state.retries.scheduled("es_es"));
     }
 }

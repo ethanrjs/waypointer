@@ -59,7 +59,6 @@
   "waypointer.screen.appearance.inherit": "Heredatu",
   "waypointer.screen.appearance.inherit.tooltip": "Hemen ezarria. Egin klik %2$s-ko %1$s erabiltzeko.",
   "waypointer.screen.appearance.reset": "Berrezarri itxura",
-  "waypointer.screen.appearance.reset.confirm": "Egin klik berriro berrezartzeko",
   "waypointer.screen.appearance.editing": "Editatzen: %s",
   "waypointer.screen.appearance.everywhere": "Edonon",
   "waypointer.screen.appearance.set_count": "%s ezarrita",

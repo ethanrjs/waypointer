@@ -4,6 +4,9 @@ import com.babbur.waypointer.catalog.CatalogRoutePreviewData;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.render.RenderHelpers;
+import com.babbur.waypointer.screen.ui.Rect;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -13,14 +16,15 @@ import net.minecraft.network.chat.Component;
 import java.util.ArrayList;
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 final class CatalogRoutePreview {
 
     private static final double LINE_WIDTH = 1.25;
+    private static final int MAP_PAD = 8;
 
     record Point(int x, int y, int z, int color, boolean subwaypoint, String label, String name) {}
 
@@ -29,6 +33,8 @@ final class CatalogRoutePreview {
     private final int roomCount;
     private final int waypointCount;
     private final int minX, maxX, minY, maxY, minZ, maxZ;
+
+    private Projection projection;
 
     private CatalogRoutePreview(List<List<Point>> paths, boolean roomPack, int roomCount) {
         this.paths = paths;
@@ -105,6 +111,70 @@ final class CatalogRoutePreview {
 
     int spanZ() { return isEmpty() ? 0 : maxZ - minZ + 1; }
 
+    /** Screen-space geometry for one map size and GUI scale, so a frame only draws. */
+    private record Projection(int x1, int y1, int x2, int y2, double guiScale,
+                              double[][] xs, double[][] ys, int[][] segmentEnds, int[][] dots, String extent) {
+        boolean matches(int x1, int y1, int x2, int y2, double guiScale) {
+            return this.x1 == x1 && this.y1 == y1 && this.x2 == x2 && this.y2 == y2 && this.guiScale == guiScale;
+        }
+    }
+
+    private Projection project(int x1, int y1, int x2, int y2, double guiScale) {
+        Projection cached = projection;
+        if (cached != null && cached.matches(x1, y1, x2, y2, guiScale)) return cached;
+        double spanX = Math.max(1, maxX - minX);
+        double spanZ = Math.max(1, maxZ - minZ);
+        double scale = Math.min((x2 - x1 - MAP_PAD * 2) / spanX, (y2 - y1 - MAP_PAD * 2 - 10) / spanZ);
+        scale = Math.min(scale, 6.0);
+        double centerX = (x1 + x2) / 2.0;
+        double centerY = (y1 + y2 - 10) / 2.0;
+        double midX = (minX + maxX) / 2.0;
+        double midZ = (minZ + maxZ) / 2.0;
+        int count = paths.size();
+        double[][] xs = new double[count][];
+        double[][] ys = new double[count][];
+        int[][] segmentEnds = new int[count][];
+        int[][] dots = new int[count][];
+        for (int p = 0; p < count; p++) {
+            List<Point> path = paths.get(p);
+            double[] px = new double[path.size()];
+            double[] py = new double[path.size()];
+            for (int i = 0; i < path.size(); i++) {
+                px[i] = centerX + (path.get(i).x() - midX) * scale;
+                py[i] = centerY + (path.get(i).z() - midZ) * scale;
+            }
+            // A segment is drawn from the last drawn point; sub-pixel moves are skipped except the last.
+            IntArrayList ends = new IntArrayList();
+            int from = 0;
+            for (int i = 1; i < path.size(); i++) {
+                boolean last = i == path.size() - 1;
+                double moved = Math.max(Math.abs(px[i] - px[from]), Math.abs(py[i] - py[from])) * guiScale;
+                if (moved < 1.0 && !last) continue;
+                ends.add(i);
+                from = i;
+            }
+            // One dot per device pixel; drawn back to front so the first point stays on top.
+            LongOpenHashSet seen = new LongOpenHashSet();
+            IntArrayList shown = new IntArrayList();
+            for (int i = 0; i < path.size(); i++) {
+                long pixel = (Math.round(px[i] * guiScale) << 32) ^ (Math.round(py[i] * guiScale) & 0xFFFFFFFFL);
+                if (seen.add(pixel)) shown.add(i);
+            }
+            xs[p] = px;
+            ys[p] = py;
+            segmentEnds[p] = ends.toIntArray();
+            dots[p] = shown.toIntArray();
+        }
+        String extent = Component.translatable("waypointer.screen.route_catalog.preview.extent",
+                spanX(), spanZ()).getString();
+        if (maxY > minY) {
+            extent += "  ·  " + Component.translatable("waypointer.screen.route_catalog.preview.height",
+                    minY, maxY).getString();
+        }
+        projection = new Projection(x1, y1, x2, y2, guiScale, xs, ys, segmentEnds, dots, extent);
+        return projection;
+    }
+
     Point render(GuiGraphicsExtractor g, Font font, int x1, int y1, int x2, int y2, int mouseX, int mouseY) {
         g.nextStratum();
         int[] elements = {0};
@@ -121,63 +191,39 @@ final class CatalogRoutePreview {
         }
         drawGrid(g, x1, y1, x2, y2);
 
-        int pad = 8;
-        double spanX = Math.max(1, maxX - minX);
-        double spanZ = Math.max(1, maxZ - minZ);
-        double scale = Math.min((x2 - x1 - pad * 2) / spanX, (y2 - y1 - pad * 2 - 10) / spanZ);
-        scale = Math.min(scale, 6.0);
-        double centerX = (x1 + x2) / 2.0;
-        double centerY = (y1 + y2 - 10) / 2.0;
-        double midX = (minX + maxX) / 2.0;
-        double midZ = (minZ + maxZ) / 2.0;
-
         double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
+        Projection geometry = project(x1, y1, x2, y2, guiScale);
         Point hovered = null;
         double hoveredDistance = 26;
         double hoveredX = 0, hoveredY = 0;
+        // Points are clipped to the map, so only a pointer on the map can be near one.
+        boolean pointerOnMap = Rect.containsEdges(x1 + 1, y1 + 1, x2 - 1, y2 - 1, mouseX, mouseY);
         g.enableScissor(x1 + 1, y1 + 1, x2 - 1, y2 - 1);
-        for (List<Point> path : paths) {
-            double px = 0, py = 0;
-            int previousColor = 0;
-            for (int i = 0; i < path.size(); i++) {
-                Point point = path.get(i);
-                double sx = centerX + (point.x() - midX) * scale;
-                double sy = centerY + (point.z() - midZ) * scale;
-                if (i > 0) {
-                    boolean last = i == path.size() - 1;
-                    double moved = Math.max(Math.abs(sx - px), Math.abs(sy - py)) * guiScale;
-                    if (moved < 1.0 && !last) continue;
-                    RenderHelpers.drawScreenLine(g, px, py, sx, sy, (previousColor & 0xFFFFFF) | 0xB0000000,
-                            LINE_WIDTH * guiScale, true);
-                    countElement(g, elements);
-                }
-                px = sx;
-                py = sy;
-                previousColor = point.color();
+        for (int p = 0; p < paths.size(); p++) {
+            List<Point> path = paths.get(p);
+            double[] xs = geometry.xs()[p];
+            double[] ys = geometry.ys()[p];
+            int from = 0;
+            for (int end : geometry.segmentEnds()[p]) {
+                RenderHelpers.drawScreenLine(g, xs[from], ys[from], xs[end], ys[end],
+                        (path.get(from).color() & 0xFFFFFF) | 0xB0000000, LINE_WIDTH * guiScale, true);
+                countElement(g, elements);
+                from = end;
             }
-            it.unimi.dsi.fastutil.longs.LongOpenHashSet seen = new it.unimi.dsi.fastutil.longs.LongOpenHashSet();
-            it.unimi.dsi.fastutil.ints.IntArrayList shown = new it.unimi.dsi.fastutil.ints.IntArrayList();
-            for (int i = 0; i < path.size(); i++) {
-                Point point = path.get(i);
-                double sx = centerX + (point.x() - midX) * scale;
-                double sy = centerY + (point.z() - midZ) * scale;
-                double dx = mouseX - sx;
-                double dy = mouseY - sy;
+            for (int i = 0; pointerOnMap && i < xs.length; i++) {
+                double dx = mouseX - xs[i];
+                double dy = mouseY - ys[i];
                 if (dx * dx + dy * dy < hoveredDistance) {
                     hoveredDistance = dx * dx + dy * dy;
-                    hovered = point;
-                    hoveredX = sx;
-                    hoveredY = sy;
+                    hovered = path.get(i);
+                    hoveredX = xs[i];
+                    hoveredY = ys[i];
                 }
-                long pixel = (Math.round(sx * guiScale) << 32) ^ (Math.round(sy * guiScale) & 0xFFFFFFFFL);
-                if (seen.add(pixel)) shown.add(i);
             }
-            for (int k = shown.size() - 1; k >= 0; k--) {
-                int i = shown.getInt(k);
-                Point point = path.get(i);
-                double sx = centerX + (point.x() - midX) * scale;
-                double sy = centerY + (point.z() - midZ) * scale;
-                dot(g, sx, sy, point, i == 0, guiScale);
+            int[] dots = geometry.dots()[p];
+            for (int k = dots.length - 1; k >= 0; k--) {
+                int i = dots[k];
+                dot(g, xs[i], ys[i], path.get(i), i == 0, guiScale);
                 countElement(g, elements);
             }
         }
@@ -187,13 +233,7 @@ final class CatalogRoutePreview {
         }
         g.disableScissor();
 
-        String extent = Component.translatable("waypointer.screen.route_catalog.preview.extent",
-                spanX(), spanZ()).getString();
-        if (maxY > minY) {
-            extent += "  ·  " + Component.translatable("waypointer.screen.route_catalog.preview.height",
-                    minY, maxY).getString();
-        }
-        g.text(font, font.plainSubstrByWidth(extent, x2 - x1 - pad), x1 + 4, y2 - 11, TEXT_MUTED, false);
+        g.text(font, font.plainSubstrByWidth(geometry.extent(), x2 - x1 - MAP_PAD), x1 + 4, y2 - 11, TEXT_MUTED, false);
         String north = "N";
         g.text(font, north, x2 - 4 - font.width(north), y1 + 4, TEXT_MUTED, false);
         return hovered;
@@ -254,7 +294,7 @@ final class CatalogRoutePreview {
         List<Component> lines = new ArrayList<>();
         String heading = (point.label() + "  " + (point.name() == null ? "" : point.name())).trim();
         if (!heading.isEmpty()) lines.add(Component.literal(heading));
-        lines.add(Component.literal(point.x() + ", " + point.y() + ", " + point.z()).withStyle(
+        lines.add(Component.literal(Waypoint.coordinatesText(point.x(), point.y(), point.z())).withStyle(
                 heading.isEmpty() ? ChatFormatting.WHITE : ChatFormatting.GRAY));
         return lines;
     }

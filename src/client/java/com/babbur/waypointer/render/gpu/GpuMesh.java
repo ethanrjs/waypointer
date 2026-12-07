@@ -10,11 +10,17 @@ import java.util.Objects;
 
 public final class GpuMesh implements AutoCloseable {
 
-    private static final double RESORT_DISTANCE_SQUARED = 0.25 * 0.25;
+    /**
+     * How far the camera may move before the quads are sorted again: a quarter block near the
+     * camera, more when the nearest quad is far away, where the same move cannot visibly change
+     * which of two quads is in front.
+     */
+    private static final double MIN_RESORT_DISTANCE = 0.25;
+    private static final double MAX_RESORT_DISTANCE = 2.0;
+    private static final double RESORT_DISTANCE_PER_BLOCK = 1.0 / 16.0;
 
     private final String label;
     private final MeshTopology topology;
-    private final boolean sorted;
     private GpuBuffer vertexBuffer;
     private GpuBuffer indexBuffer;
     private int capacityBytes;
@@ -24,18 +30,19 @@ public final class GpuMesh implements AutoCloseable {
     private int[] quadOrder = new int[0];
     private long[] sortKeys = new long[0];
     private float[] quadDistances = new float[0];
-    private ByteBuffer indexBytes = allocate(24);
+    private ByteBuffer indexBytes;
     private boolean sortDirty;
+    private double resortDistanceSquared = MIN_RESORT_DISTANCE * MIN_RESORT_DISTANCE;
 
     private int sortedQuads = -1;
     private double sortedCameraX = Double.NaN;
     private double sortedCameraY = Double.NaN;
     private double sortedCameraZ = Double.NaN;
 
-    public GpuMesh(String label, MeshTopology topology, boolean sorted) {
+    /** Every overlay mesh is translucent, so its quads are always drawn back to front. */
+    public GpuMesh(String label, MeshTopology topology) {
         this.label = Objects.requireNonNull(label, "label");
         this.topology = Objects.requireNonNull(topology, "topology");
-        this.sorted = sorted;
     }
 
     public boolean isEmpty() {
@@ -54,23 +61,20 @@ public final class GpuMesh implements AutoCloseable {
         if (bytes == 0) return 0;
         if (vertexBuffer == null || capacityBytes < bytes) {
             int previousCapacity = capacityBytes;
-            release();
+            // The index buffer is sized by quad count and grows on its own when the sort needs it.
+            vertexBuffer = closeBuffer(vertexBuffer, null);
             capacityBytes = Math.max(bytes, Math.max(4096, previousCapacity * 2));
-            vertexBuffer = GpuMeshCompat.createVertexBuffer(() -> "Waypointer " + label, capacityBytes);
+            vertexBuffer = OverlayGpu.createVertexBuffer(() -> "Waypointer " + label, capacityBytes);
         }
         ByteBuffer payload = builder.bytes();
-        if (sorted) captureQuadCenters(builder, payload);
-        GpuMeshCompat.upload(encoder, vertexBuffer, payload);
+        captureQuadCenters(builder, payload);
+        OverlayGpu.upload(encoder, vertexBuffer, payload);
         return bytes;
     }
 
     public int prepareIndices(CommandEncoder encoder,
                               double cameraX, double cameraY, double cameraZ) {
         Objects.requireNonNull(encoder, "encoder");
-        if (!sorted) {
-            if (!isEmpty()) GpuMeshCompat.prepareSequentialIndexBuffer(topology, indexCount());
-            return 0;
-        }
         if (isEmpty()) return 0;
         if (!sortDirty && cameraWithinResortDistance(cameraX, cameraY, cameraZ)) return 0;
 
@@ -83,6 +87,9 @@ public final class GpuMesh implements AutoCloseable {
         sortedCameraY = cameraY;
         sortedCameraZ = cameraZ;
         sortedQuads = quads;
+        double resort = Math.clamp(Math.sqrt(quadDistances[quadOrder[quads - 1]]) * RESORT_DISTANCE_PER_BLOCK,
+                MIN_RESORT_DISTANCE, MAX_RESORT_DISTANCE);
+        resortDistanceSquared = resort * resort;
         if (!changed) {
             sortDirty = false;
             return 0;
@@ -96,7 +103,7 @@ public final class GpuMesh implements AutoCloseable {
             writePrimitiveIndices(indexBytes, topology, base);
         }
         indexBytes.flip();
-        GpuMeshCompat.upload(encoder, indexBuffer, indexBytes);
+        OverlayGpu.upload(encoder, indexBuffer, indexBytes);
         sortDirty = false;
         return bytes;
     }
@@ -105,7 +112,7 @@ public final class GpuMesh implements AutoCloseable {
         double dx = cameraX - sortedCameraX;
         double dy = cameraY - sortedCameraY;
         double dz = cameraZ - sortedCameraZ;
-        return dx * dx + dy * dy + dz * dz < RESORT_DISTANCE_SQUARED;
+        return dx * dx + dy * dy + dz * dz < resortDistanceSquared;
     }
 
     public void draw(RenderPass pass) {
@@ -113,15 +120,10 @@ public final class GpuMesh implements AutoCloseable {
     }
 
     void draw(RenderPass pass, int firstIndex, int indexCount) {
-        if (isEmpty() || vertexBuffer == null) return;
-        if (indexCount == 0) return;
-        GpuMeshCompat.bindVertexBuffer(pass, vertexBuffer);
-        if (sorted && indexBuffer != null) {
-            GpuMeshCompat.bindIndexBuffer(pass, indexBuffer);
-        } else {
-            GpuMeshCompat.bindSequentialIndexBuffer(pass, topology, indexCount());
-        }
-        GpuMeshCompat.drawIndexed(pass, firstIndex, indexCount);
+        if (isEmpty() || vertexBuffer == null || indexBuffer == null || indexCount == 0) return;
+        OverlayGpu.bindVertexBuffer(pass, vertexBuffer);
+        OverlayGpu.bindIndexBuffer(pass, indexBuffer);
+        OverlayGpu.drawIndexed(pass, firstIndex, indexCount);
     }
 
     double primitiveDistance(int index) {
@@ -175,50 +177,45 @@ public final class GpuMesh implements AutoCloseable {
 
     private void ensureIndexCapacity(int bytes) {
         if (indexBuffer != null && indexCapacityBytes >= bytes) return;
-        if (indexBuffer != null) indexBuffer.close();
+        indexBuffer = closeBuffer(indexBuffer, null);
         int previous = indexCapacityBytes;
         indexCapacityBytes = Math.max(bytes, Math.max(4096, previous * 2));
-        indexBuffer = GpuMeshCompat.createIndexBuffer(
+        indexBuffer = OverlayGpu.createIndexBuffer(
                 () -> "Waypointer " + label + " indices", indexCapacityBytes);
         indexBytes = allocate(indexCapacityBytes);
     }
 
-    private void release() {
-        Throwable failure = null;
-        if (vertexBuffer != null) {
-            try {
-                vertexBuffer.close();
-            } catch (RuntimeException | LinkageError closeFailure) {
-                failure = closeFailure;
-            }
-            vertexBuffer = null;
+    /** Closes {@code buffer}, adding a close failure to {@code failure}; returns null. */
+    private static GpuBuffer closeBuffer(GpuBuffer buffer, Throwable[] failure) {
+        if (buffer == null) return null;
+        try {
+            buffer.close();
+        } catch (RuntimeException | LinkageError closeFailure) {
+            if (failure == null) throw closeFailure;
+            if (failure[0] == null) failure[0] = closeFailure;
+            else failure[0].addSuppressed(closeFailure);
         }
-        if (indexBuffer != null) {
-            try {
-                indexBuffer.close();
-            } catch (RuntimeException | LinkageError closeFailure) {
-                if (failure == null) failure = closeFailure;
-                else failure.addSuppressed(closeFailure);
-            }
-            indexBuffer = null;
-        }
-        capacityBytes = 0;
-        indexCapacityBytes = 0;
-        if (failure instanceof RuntimeException runtimeFailure) throw runtimeFailure;
-        if (failure instanceof LinkageError linkageFailure) throw linkageFailure;
+        return null;
     }
 
     @Override
     public void close() {
-        release();
+        Throwable[] failure = {null};
+        vertexBuffer = closeBuffer(vertexBuffer, failure);
+        indexBuffer = closeBuffer(indexBuffer, failure);
+        capacityBytes = 0;
+        indexCapacityBytes = 0;
         storedVertices = 0;
         quadCenters = new float[0];
         quadOrder = new int[0];
         sortKeys = new long[0];
         quadDistances = new float[0];
-        indexBytes = allocate(24);
+        indexBytes = null;
         sortDirty = false;
         sortedQuads = -1;
+        sortedCameraX = Double.NaN;
+        if (failure[0] instanceof RuntimeException runtimeFailure) throw runtimeFailure;
+        if (failure[0] instanceof LinkageError linkageFailure) throw linkageFailure;
     }
 
     private static ByteBuffer allocate(int bytes) {

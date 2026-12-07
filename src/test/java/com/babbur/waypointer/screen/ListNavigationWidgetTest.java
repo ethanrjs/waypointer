@@ -23,9 +23,7 @@ class ListNavigationWidgetTest {
     @Test
     void keyboardLayerIsPointerTransparentForThePaintedRowsBelowIt() {
         ListNavigationWidget widget = new ListNavigationWidget(
-                10, 20, 100, 80, 0, 22, 20,
-                () -> 3, () -> 0, ignored -> Component.empty(),
-                ignored -> {}, () -> 0, ignored -> {});
+                10, 20, 100, 80, METRICS, rows(0, null));
 
         assertFalse(widget.isMouseOver(50, 50));
     }
@@ -35,9 +33,7 @@ class ListNavigationWidgetTest {
         AtomicInteger toggled =
                 new AtomicInteger(-1);
         ListNavigationWidget widget = new ListNavigationWidget(
-                10, 20, 100, 80, 0, 22, 20,
-                () -> 3, () -> 1, ignored -> Component.empty(),
-                ignored -> {}, () -> 0, ignored -> {}, toggled::set);
+                10, 20, 100, 80, METRICS, rows(1, toggled::set));
         widget.active = true;
         widget.visible = true;
 
@@ -45,5 +41,50 @@ class ListNavigationWidgetTest {
                 InputCompat.KEY_SPACE, 0, 0)));
         assertEquals(1, toggled.get(),
                 "space must act on the cursor row without pressing the widget");
+    }
+
+    private static final ListNavigationWidget.Metrics METRICS = new ListNavigationWidget.Metrics(0, 22, 20);
+
+    /** Three rows starting on {@code initial}; {@code secondary} handles Space, or null for none. */
+    private static ListNavigationWidget.Rows rows(int initial, java.util.function.IntConsumer secondary) {
+        return new ListNavigationWidget.Rows() {
+            @Override
+            public int count() {
+                return 3;
+            }
+
+            @Override
+            public int initialIndex() {
+                return initial;
+            }
+
+            @Override
+            public Component narration(int index) {
+                return Component.empty();
+            }
+
+            @Override
+            public void activate(int index) {
+            }
+
+            @Override
+            public int scrollOffset() {
+                return 0;
+            }
+
+            @Override
+            public void reveal(int index) {
+            }
+
+            @Override
+            public boolean hasSecondaryAction() {
+                return secondary != null;
+            }
+
+            @Override
+            public void secondaryAction(int index) {
+                if (secondary != null) secondary.accept(index);
+            }
+        };
     }
 }

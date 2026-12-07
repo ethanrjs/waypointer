@@ -1,5 +1,7 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import org.junit.jupiter.api.Test;
@@ -9,12 +11,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Random;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
@@ -24,6 +23,18 @@ import java.util.zip.Inflater;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WaypointCodecTest {
+
+    /** Wire v1 (CJK base-16384): sampleGroup("legacy-v1", "dungeon_f7"), label "Codec V1". */
+    private static final String LEGACY_V1_SAMPLE = "WP:\u5af9\u550c\u873d\u574d\u6382\u5136\u5f97\u6ecc\u4e66\u77d5\u80a5\u6966\u8001\u5ef4\u63cf\u6462\u7206\u60c4\u7300\u7119\u5466\u6d83\u6061\u537a\u5435\u6999\u6f63\u7258\u8b66\u5791\u75db\u8de7\u8cc7\u83a6\u8913\u4fcd\u8ab7\u8a08\u5244\u4e00\u4e01";
+    /** Wire v3 (base-93): twelve waypoints of "legacy v3", vector packing. */
+    private static final String LEGACY_V3_SAMPLE = "WP:X3M)vV)YA<xZSg@h2:L_aq>)FeC$iO!O)$!!";
+    /** Wire v4 (base-92, comma in the alphabet): twelve waypoints of "legacy v4", vector packing. */
+    private static final String LEGACY_V4_COMMA_SAMPLE = "WP:r$U)NWbY[<T[<iZfJ:,aTsF),gF$ZE+}?y3!!";
+    /** Wire v5-v8 (base-91), sampleGroup("legacy-vN", "dungeon_f7"), vector packing. */
+    private static final String LEGACY_V5_VECTOR_SAMPLE = "WP:<1^)'Y>[w=3]Tk2kd;?y2Q8/JE[7dX7/@AO$rcR-Ug0}/mx}p28'h\\[V?[I}7\"{3#!!";
+    private static final String LEGACY_V6_VECTOR_SAMPLE = "WP:^)^)'Y>[w=3]Tkiid;?y2Q8/JE[7dX7/@AO$rcR-Ug0}/mx}p28'h\\[V?[I}7\"{3#!!";
+    private static final String LEGACY_V7_VECTOR_SAMPLE = "WP:v6^)'Y>[w=3]TkWld;?y2Q8/JE[7dX7/@AO$rcR-Ug0}/mx}p28'h\\[V?[I}7\"{3#!!";
+    private static final String LEGACY_V8_VECTOR_SAMPLE = "WP:[\"^)'Y>[w=3]Tk!hd;?y2Q8/JE[7dX7/@AO$rcR-Ug0}/mx}p28'h\\[V?[I}7\"{38oP1=$!!";
 
     private static final WaypointCodec.Options FULL_FIDELITY =
             WaypointCodec.Options.builder()
@@ -64,13 +75,13 @@ class WaypointCodecTest {
             "WP:v6!*VBQK)(T5\\tX_LD2P28aWe3iMK_+[l@^4|Q7*M'E&yn5i+#{bF6~~X{'VVSwJYTT\"u@ia[$5}g{4\"!";
 
     @Test
-    void magic_prefix_is_emitted() {
+    void magicPrefixIsEmitted() {
         String s = WaypointCodec.encode(List.of(sampleGroup("A", "hub")));
         assertTrue(s.startsWith(WaypointCodec.MAGIC), "missing " + WaypointCodec.MAGIC + " prefix: " + s);
     }
 
     @Test
-    void round_trip_single_group() {
+    void roundTripSingleGroup() {
         WaypointGroup before = sampleGroup("Gold Run", "dungeon_f7");
         List<WaypointGroup> decoded = WaypointCodec.decode(
                 WaypointCodec.encode(List.of(before), FULL_FIDELITY));
@@ -79,7 +90,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void subwaypoint_structure_roundTripsEvenWhenVisualFlagsAreExcluded() {
+    void subwaypointStructureRoundTripsEvenWhenVisualFlagsAreExcluded() {
         WaypointGroup before = WaypointGroup.create("Subway", "dungeon_f7");
         before.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         before.add(Waypoint.at(0, 70, 0));
@@ -200,7 +211,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void round_trip_multiple_groups_preserves_order() {
+    void roundTripMultipleGroupsPreservesOrder() {
         WaypointGroup a = sampleGroup("A", "dwarven_mines");
         WaypointGroup b = sampleGroup("B", "crystal_hollows");
         b.setDefaultRadius(7.5);
@@ -214,12 +225,13 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decodes_legacy_v1_cjk_exports() throws Exception {
+    void decodesLegacyV1CjkExports() throws Exception {
         WaypointGroup group = sampleGroup("legacy-v1", "dungeon_f7");
-        String legacy = legacyV1Export(List.of(group), FULL_FIDELITY, "Codec V1");
+        String legacy = LEGACY_V1_SAMPLE;
 
         String body = legacy.substring(WaypointCodec.MAGIC.length());
-        assertTrue(CjkBase16384.isValidBody(body), "legacy fixture must use the v1 CJK body alphabet");
+        assertTrue(body.chars().allMatch(c -> CjkBase16384.isAlphabetChar((char) c)),
+                "legacy fixture must use the v1 CJK body alphabet");
         assertEquals("Codec V1", WaypointCodec.peekLabel(legacy).orElseThrow());
 
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(legacy);
@@ -233,14 +245,14 @@ class WaypointCodecTest {
     }
 
     @Test
-    void legacy_cjk_decoder_rejects_bodyless_nonzero_padding() {
+    void legacyCjkDecoderRejectsBodylessNonzeroPadding() {
         String invalid = String.valueOf((char) (CjkBase16384.ALPHABET_BASE + 1));
 
         assertThrows(IllegalArgumentException.class, () -> CjkBase16384.decode(invalid));
     }
 
     @Test
-    void decodes_legacy_v2_base85_exports() {
+    void decodesLegacyV2Base85Exports() {
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(LEGACY_V2_SAMPLE);
         assertEquals("Codec V2", decoded.label());
         assertEquals(4, decoded.groups().size());
@@ -259,7 +271,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decodes_legacy_v3_base93_export_from_1_4_1_release() {
+    void decodesLegacyV3Base93ExportFrom141Release() {
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(LEGACY_V3_RELEASE_SAMPLE);
         assertEquals("Codec V3", decoded.label());
         assertEquals(4, decoded.groups().size());
@@ -273,7 +285,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decodes_fixed_legacy_v8_crc_payload_with_legacy_dictionary() {
+    void decodesFixedLegacyV8CrcPayloadWithLegacyDictionary() {
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(LEGACY_V8_SAMPLE);
         DecodeDebug debug = WaypointCodec.debugDecode(LEGACY_V8_SAMPLE);
 
@@ -291,11 +303,11 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decodes_fixed_legacy_v7_subwaypoint_payload() {
+    void decodesFixedLegacyV7SubwaypointPayload() {
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(LEGACY_V7_SUBWAYPOINT_SAMPLE);
         DecodeDebug debug = WaypointCodec.debugDecode(LEGACY_V7_SUBWAYPOINT_SAMPLE);
 
-        assertEquals(WaypointCodec.LEGACY_V7_WIRE_VERSION, debug.version());
+        assertEquals(V9Wire.V7, debug.version());
         assertEquals(1, decoded.groups().size());
         WaypointGroup group = decoded.groups().get(0);
         assertEquals("v7 subway", group.name());
@@ -322,18 +334,18 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_unbounded_group_count_payloads() throws Exception {
+    void rejectsUnboundedGroupCountPayloads() throws Exception {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(raw);
-        out.writeByte(WaypointCodec.LEGACY_V7_WIRE_VERSION);
-        WaypointCodec.writeVarint(out, 0);
-        WaypointCodec.writeVarint(out, WaypointImporter.MAX_GROUPS_PER_IMPORT + 1);
+        out.writeByte(V9Wire.V7);
+        WireIO.writeVarint(out, 0);
+        WireIO.writeVarint(out, ShareLimits.MAX_ROUTES + 1);
         out.flush();
 
         String encoded = WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(deflateForTest(raw.toByteArray())));
+                + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(deflateForTest(raw.toByteArray())));
 
-        assertFalse(WaypointCodec.isValidCodec(encoded));
+        assertFalse(ShareCodes.decodesToWaypoints(encoded));
         try {
             WaypointCodec.decodeFull(encoded);
             fail("decodeFull should reject oversized group counts");
@@ -346,17 +358,17 @@ class WaypointCodecTest {
     void boundsUntrustedWireRadiusBeforeItReachesTheModel() throws Exception {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(raw);
-        out.writeByte(WaypointCodec.LEGACY_V7_WIRE_VERSION | 0x40);
-        WaypointCodec.writeVarint(out, 0);
-        WaypointCodec.writeVarint(out, 3);
+        out.writeByte(V9Wire.V7 | 0x40);
+        WireIO.writeVarint(out, 0);
+        WireIO.writeVarint(out, 3);
         out.writeBytes("hub");
         out.writeByte(0x01 | 0x08);
-        WaypointCodec.writeVarint(out, Integer.MAX_VALUE);
-        WaypointCodec.writeVarint(out, 0);
+        WireIO.writeVarint(out, Integer.MAX_VALUE);
+        WireIO.writeVarint(out, 0);
         out.flush();
 
         String encoded = WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(deflateForTest(raw.toByteArray())));
+                + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(deflateForTest(raw.toByteArray())));
         WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(encoded);
 
         assertEquals(Waypoint.MAX_REACH_RADIUS, decoded.groups().get(0).defaultRadius());
@@ -365,7 +377,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_varints_that_overflow_signed_ints() {
+    void rejectsVarintsThatOverflowSignedInts() {
         byte[] overflowing = {
                 (byte) 0xFF,
                 (byte) 0xFF,
@@ -375,7 +387,7 @@ class WaypointCodecTest {
         };
 
         try {
-            WaypointCodec.readVarint(new DataInputStream(new ByteArrayInputStream(overflowing)));
+            WireIO.readVarint(new DataInputStream(new ByteArrayInputStream(overflowing)));
             fail("readVarint should reject overflowing five-byte values");
         } catch (IOException expected) {
 
@@ -383,7 +395,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_unsafe_group_and_waypoint_names_in_current_exports() {
+    void rejectsUnsafeGroupAndWaypointNamesInCurrentExports() {
         String groupName = "\u00A7cBad\nGroup";
         String waypointName = "\u00A7aBad\tPoint";
         WaypointGroup group = WaypointGroup.create(groupName, "hub");
@@ -396,7 +408,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_exports_preserve_safe_names_longer_than_the_label_limit() {
+    void currentExportsPreserveSafeNamesLongerThanTheLabelLimit() {
         String groupName = "group-" + "g".repeat(80);
         String waypointName = "waypoint-" + "w".repeat(80) + "-\uD83D\uDE80";
         WaypointGroup group = WaypointGroup.create(groupName, "hub");
@@ -410,20 +422,20 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_missing_magic() {
+    void rejectsMissingMagic() {
         assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.decode("not-a-waypointer-export"));
     }
 
     @Test
-    void rejects_garbled_payload() {
+    void rejectsGarbledPayload() {
         assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.decode(WaypointCodec.MAGIC + "ZZZZZZZ"));
     }
 
     @Test
-    void current_payload_rejects_binary_mutation_without_a_matching_checksum() throws Exception {
-        String encoded = WaypointCodec.encodeV9ForTest(
+    void currentPayloadRejectsBinaryMutationWithoutAMatchingChecksum() throws Exception {
+        String encoded = WaypointCodec.encodeV9(
                 List.of(sampleGroup("checksum", "hub")), FULL_FIDELITY);
         byte[] framed = currentFramedBody(encoded);
         framed[1] ^= 1;
@@ -435,19 +447,19 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_payload_rejects_a_single_character_mutation() {
+    void currentPayloadRejectsASingleCharacterMutation() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup("character-mutation", "hub")), FULL_FIDELITY);
         int index = encoded.length() / 2;
         char replacement = encoded.charAt(index) == '!' ? '"' : '!';
         String mutated = encoded.substring(0, index) + replacement + encoded.substring(index + 1);
 
         assertThrows(IllegalArgumentException.class, () -> WaypointCodec.decode(mutated));
-        assertFalse(WaypointCodec.isValidCodec(mutated));
+        assertFalse(ShareCodes.decodesToWaypoints(mutated));
     }
 
     @Test
-    void current_payload_rejects_trailing_compressed_bytes() throws Exception {
-        String encoded = WaypointCodec.encodeV9ForTest(
+    void currentPayloadRejectsTrailingCompressedBytes() throws Exception {
+        String encoded = WaypointCodec.encodeV9(
                 List.of(sampleGroup("compressed-tail", "hub")), FULL_FIDELITY);
         byte[] compressed = currentCompressedBody(encoded);
         byte[] withTail = Arrays.copyOf(compressed, compressed.length + 1);
@@ -459,8 +471,8 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_payload_rejects_trailing_binary_body_bytes_even_with_a_valid_checksum() throws Exception {
-        String encoded = WaypointCodec.encodeV9ForTest(
+    void currentPayloadRejectsTrailingBinaryBodyBytesEvenWithAValidChecksum() throws Exception {
+        String encoded = WaypointCodec.encodeV9(
                 List.of(sampleGroup("binary-tail", "hub")), FULL_FIDELITY);
         byte[] body = stripCurrentChecksum(currentFramedBody(encoded));
         byte[] withTail = Arrays.copyOf(body, body.length + 1);
@@ -474,9 +486,9 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_deflate_payloads_over_the_inflated_size_limit() throws Exception {
-        byte[] bomb = new byte[WaypointCodec.MAX_INFLATED_BYTES + 1];
-        bomb[0] = (byte) WaypointCodec.WIRE_VERSION;
+    void rejectsDeflatePayloadsOverTheInflatedSizeLimit() throws Exception {
+        byte[] bomb = new byte[V9Wire.MAX_INFLATED_BYTES + 1];
+        bomb[0] = (byte) V9Wire.V9;
         String encoded = encodeCompressedForTest(deflateV9ForTest(bomb));
 
         IllegalArgumentException error = assertThrows(IllegalArgumentException.class,
@@ -486,7 +498,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void peek_label_only_reads_a_bounded_payload_prefix() {
+    void peekLabelOnlyReadsABoundedPayloadPrefix() {
         String encoded = WaypointCodec.encode(List.of(sampleGroup("peek", "hub")),
                 WaypointCodec.Options.builder().label("Trusted label").build());
         String hostileSuffix = "!".repeat(1_000_000);
@@ -495,7 +507,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void rejects_legacy_prefixes() {
+    void rejectsLegacyPrefixes() {
 
         assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.decode("WPTR1:AAAABBBBCCCCDDDD"));
@@ -506,13 +518,13 @@ class WaypointCodecTest {
     }
 
     @Test
-    void empty_group_list_round_trips() {
+    void emptyGroupListRoundTrips() {
         List<WaypointGroup> decoded = WaypointCodec.decode(WaypointCodec.encode(List.of()));
         assertTrue(decoded.isEmpty());
     }
 
     @Test
-    void fuzz_random_routes_round_trip() {
+    void fuzzRandomRoutesRoundTrip() {
 
         Random r = new Random(0xC0FFEE);
         for (int trial = 0; trial < 50; trial++) {
@@ -548,7 +560,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void packed_payload_is_small() {
+    void packedPayloadIsSmall() {
         WaypointGroup g = WaypointGroup.create("Gold Run", "dungeon_f7");
         for (int i = 0; i < 40; i++) g.add(Waypoint.at(i * 3, 70, i * 2));
         String s = WaypointCodec.encode(List.of(g));
@@ -557,7 +569,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void twenty_named_waypoints_fit_in_command_packet() {
+    void twentyNamedWaypointsFitInCommandPacket() {
 
         WaypointGroup g = WaypointGroup.create("Big Run", "dungeon_f7");
         for (int i = 0; i < 20; i++) {
@@ -572,7 +584,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void body_chars_are_all_in_alphabet() {
+    void bodyCharsAreAllInAlphabet() {
         WaypointGroup g = sampleGroup("range check", "dungeon_f7");
         String s = WaypointCodec.encode(List.of(g));
         String body = s.substring(WaypointCodec.MAGIC.length());
@@ -585,7 +597,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void body_never_contains_period() {
+    void bodyNeverContainsPeriod() {
 
         for (int i = 0; i < 20; i++) {
             WaypointGroup g = WaypointGroup.create("fuzz " + i, "dungeon_f7");
@@ -600,20 +612,20 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_wire_version_keeps_hypixel_emote_escape() {
+    void currentWireVersionKeepsHypixelEmoteEscape() {
 
-        assertEquals(9, WaypointCodec.WIRE_VERSION);
+        assertEquals(9, V9Wire.V9);
 
         String raw = "abc<3defo/ghi~~jkl<~3mno~/pqr";
-        String escaped = WaypointCodec.escapeHypixelEmotes(raw);
+        String escaped = HypixelEmoteEscape.escapeLegacy(raw);
 
         assertFalse(escaped.contains("<3"), "escaped body must not trigger heart emotes: " + escaped);
         assertFalse(escaped.contains("o/"), "escaped body must not trigger wave emotes: " + escaped);
-        assertEquals(raw, WaypointCodec.unescapeHypixelEmotes(escaped));
+        assertEquals(raw, HypixelEmoteEscape.unescapeLegacy(escaped));
     }
 
     @Test
-    void exports_never_contain_hypixel_mvp_emote_triggers() {
+    void exportsNeverContainHypixelMvpEmoteTriggers() {
         for (int i = 0; i < 40; i++) {
             WaypointGroup g = WaypointGroup.create("emote fuzz " + i, "dungeon_f7");
             for (int j = 0; j < 5 + i; j++) {
@@ -631,7 +643,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_exports_never_contain_backticks() {
+    void currentExportsNeverContainBackticks() {
         for (int i = 0; i < 40; i++) {
             WaypointGroup g = WaypointGroup.create("backtick fuzz " + i, "dungeon_f7");
             for (int j = 0; j < 5 + i; j++) {
@@ -646,7 +658,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void current_exports_never_contain_commas() {
+    void currentExportsNeverContainCommas() {
         for (int i = 0; i < 40; i++) {
             WaypointGroup g = WaypointGroup.create("comma fuzz " + i, "dungeon_f7");
             for (int j = 0; j < 5 + i; j++) {
@@ -661,14 +673,14 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decode_still_accepts_legacy_v4_payloads_with_commas() throws Exception {
+    void decodeStillAcceptsLegacyV4PayloadsWithCommas() throws Exception {
         WaypointGroup g = WaypointGroup.create("legacy v4", "dungeon_f7");
         for (int i = 0; i < 12; i++) {
             g.add(new Waypoint(100 + i, 70, 200 + i * 2, "", Waypoint.DEFAULT_COLOR, 0, 0));
         }
 
-        String legacyV4 = asLegacyV4WithComma(WaypointCodec.encode(List.of(g),
-                WaypointCodec.Options.WITH_NAMES, WaypointCodec.PackingMode.FORCE_VECTOR));
+        String legacyV4 = LEGACY_V4_COMMA_SAMPLE;
+        assertTrue(legacyV4.contains(","), "the v4 alphabet still had the comma");
 
         WaypointGroup decoded = WaypointCodec.decode(legacyV4).get(0);
         assertEquals(g.size(), decoded.size());
@@ -680,14 +692,13 @@ class WaypointCodecTest {
     }
 
     @Test
-    void decode_still_accepts_legacy_v3_payloads() throws Exception {
+    void decodeStillAcceptsLegacyV3Payloads() throws Exception {
         WaypointGroup g = WaypointGroup.create("legacy v3", "dungeon_f7");
         for (int i = 0; i < 12; i++) {
             g.add(new Waypoint(100 + i, 70, 200 + i * 2, "", Waypoint.DEFAULT_COLOR, 0, 0));
         }
 
-        String legacyV3 = asLegacyV3(WaypointCodec.encode(List.of(g),
-                WaypointCodec.Options.WITH_NAMES, WaypointCodec.PackingMode.FORCE_VECTOR));
+        String legacyV3 = LEGACY_V3_SAMPLE;
 
         WaypointGroup decoded = WaypointCodec.decode(legacyV3).get(0);
         assertEquals(g.size(), decoded.size());
@@ -699,7 +710,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void packed_export_is_chat_paste_safe() {
+    void packedExportIsChatPasteSafe() {
 
         WaypointGroup g = sampleGroup("space test", "zone");
         String s = WaypointCodec.encode(List.of(g));
@@ -709,16 +720,17 @@ class WaypointCodecTest {
     }
 
     @Test
-    void round_trip_preserves_load_mode() {
+    void roundTripPreservesLoadMode() {
         WaypointGroup g = sampleGroup("seq", "zone");
-        g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
+        // SEQUENCE is the default, so only a non-default mode shows the codec carries it.
+        g.setLoadMode(WaypointGroup.LoadMode.STATIC);
         WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encode(List.of(g))).get(0);
-        assertEquals(WaypointGroup.LoadMode.SEQUENCE, decoded.loadMode(),
-                "sequence load-mode must survive export/import so shared routes keep their behavior");
+        assertEquals(WaypointGroup.LoadMode.STATIC, decoded.loadMode(),
+                "the load mode must survive export/import so shared routes keep their behavior");
     }
 
     @Test
-    void round_trip_preserves_default_radius() {
+    void roundTripPreservesDefaultRadius() {
         WaypointGroup g = sampleGroup("wide radius", "zone");
         g.setDefaultRadius(12.5);
         WaypointGroup decoded = WaypointCodec.decode(WaypointCodec.encode(List.of(g))).get(0);
@@ -726,7 +738,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void no_names_export_omits_names_and_still_decodes_geometry() {
+    void noNamesExportOmitsNamesAndStillDecodesGeometry() {
         WaypointGroup g = WaypointGroup.create("Secret Route", "dungeon_f7");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         g.add(new Waypoint(10, 70, 20, "alpha-personal",    0xAABBCC, 0, 0));
@@ -750,7 +762,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void exports_always_reset_session_state_on_import() {
+    void exportsAlwaysResetSessionStateOnImport() {
 
         WaypointGroup g = sampleGroup("Boss Route", "dungeon_f7");
         g.setCurrentIndex(2);
@@ -764,7 +776,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void round_trip_preserves_every_shareable_metadata_field() {
+    void roundTripPreservesEveryShareableMetadataField() {
 
         WaypointGroup g = WaypointGroup.create("F7 Terminals", "dungeon_f7");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -798,7 +810,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void isCodecString_recognizes_current_magic() {
+    void isCodecStringRecognizesCurrentMagic() {
         assertTrue(WaypointCodec.isCodecString(WaypointCodec.MAGIC + "abcd0"));
         assertTrue(WaypointCodec.isCodecString("   " + WaypointCodec.MAGIC + "xyz0   "));
         assertFalse(WaypointCodec.isCodecString("random text WP no colon"));
@@ -810,7 +822,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void include_colors_false_strips_per_waypoint_colors_to_default() {
+    void includeColorsFalseStripsPerWaypointColorsToDefault() {
         WaypointGroup g = WaypointGroup.create("R", "z");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         g.add(new Waypoint(0, 70, 0, "", 0xFF0000, 0, 0));
@@ -826,7 +838,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void include_colors_false_does_not_restore_auto_gradient_colors() {
+    void includeColorsFalseDoesNotRestoreAutoGradientColors() {
         WaypointGroup g = WaypointGroup.create("auto gradient", "z");
         g.setGradientMode(WaypointGroup.GradientMode.AUTO);
         for (int i = 0; i < 5; i++) {
@@ -848,7 +860,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void include_radii_false_strips_custom_per_waypoint_radius() {
+    void includeRadiiFalseStripsCustomPerWaypointRadius() {
         WaypointGroup g = WaypointGroup.create("R", "z");
         g.add(new Waypoint(0, 70, 0, "", Waypoint.DEFAULT_COLOR, 0, 8.5));
         g.add(new Waypoint(1, 70, 1, "", Waypoint.DEFAULT_COLOR, 0, 12.0));
@@ -863,7 +875,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void include_waypoint_flags_false_strips_per_waypoint_flag_bits() {
+    void includeWaypointFlagsFalseStripsPerWaypointFlagBits() {
         WaypointGroup g = WaypointGroup.create("R", "z");
         g.add(new Waypoint(0, 70, 0, "", Waypoint.DEFAULT_COLOR,
                 Waypoint.FLAG_LOCKED_COLOR | Waypoint.FLAG_HIDE_BEACON, 0));
@@ -878,11 +890,11 @@ class WaypointCodecTest {
     }
 
     @Test
-    void include_group_meta_false_strips_gradient_load_mode_and_default_radius() {
+    void includeGroupMetaFalseStripsGradientLoadModeAndDefaultRadius() {
 
         WaypointGroup g = WaypointGroup.create("R", "z");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
-        g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
+        g.setLoadMode(WaypointGroup.LoadMode.STATIC);
         g.setDefaultRadius(7.5);
         g.add(new Waypoint(0, 70, 0, "", Waypoint.DEFAULT_COLOR, 0, 0));
 
@@ -898,10 +910,10 @@ class WaypointCodecTest {
     }
 
     @Test
-    void granular_strip_produces_smaller_payload_than_full_export() {
+    void granularStripProducesSmallerPayloadThanFullExport() {
         WaypointGroup g = WaypointGroup.create("R", "z");
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
-        g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
+        g.setLoadMode(WaypointGroup.LoadMode.STATIC);
         g.setDefaultRadius(8.0);
         for (int i = 0; i < 10; i++) {
             g.add(new Waypoint(i, 70 + i, i * 2, "p" + i,
@@ -921,7 +933,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void no_optional_waypoint_fields_omit_the_body_block() {
+    void noOptionalWaypointFieldsOmitTheBodyBlock() {
         WaypointGroup g = WaypointGroup.create("plain", "dungeon_f7");
         for (int i = 0; i < 20; i++) {
             g.add(new Waypoint(100 + i, 70, 200 + i, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -939,7 +951,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void unique_waypoint_names_are_inlined_instead_of_pooled() {
+    void uniqueWaypointNamesAreInlinedInsteadOfPooled() {
         WaypointGroup g = WaypointGroup.create("route", "dungeon_f7");
         g.add(new Waypoint(0, 70, 0, "alpha", Waypoint.DEFAULT_COLOR, 0, 0));
         g.add(new Waypoint(1, 70, 1, "bravo", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -954,7 +966,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void general_codec_pools_repeated_waypoint_names() throws Exception {
+    void generalCodecPoolsRepeatedWaypointNames() throws Exception {
         WaypointGroup g = WaypointGroup.create("route", "dungeon_f7");
         g.add(new Waypoint(0, 70, 0, "Terminal", Waypoint.DEFAULT_COLOR, 0, 0));
         g.add(new Waypoint(1, 70, 1, "Terminal", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -970,7 +982,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void known_zone_ids_use_the_built_in_dictionary() {
+    void knownZoneIdsUseTheBuiltInDictionary() {
         WaypointGroup g = WaypointGroup.create("route", "dungeon_f7");
         g.add(Waypoint.at(0, 70, 0));
 
@@ -983,7 +995,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void unknown_zone_ids_still_round_trip_through_the_string_pool() {
+    void unknownZoneIdsStillRoundTripThroughTheStringPool() {
         WaypointGroup g = WaypointGroup.create("route", "custom_event_zone");
         g.add(Waypoint.at(0, 70, 0));
 
@@ -996,8 +1008,8 @@ class WaypointCodecTest {
     }
 
     @Test
-    void string_pool_refuses_to_index_a_string_it_never_stored() {
-        WaypointCodec.StringPool pool = new WaypointCodec.StringPool();
+    void stringPoolRefusesToIndexAStringItNeverStored() {
+        StringPool pool = new StringPool();
         int stored = pool.intern("route");
 
         assertEquals(stored, pool.index("route"));
@@ -1005,7 +1017,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void label_sanitization_strips_section_signs_and_caps_visible_chars() {
+    void labelSanitizationStripsSectionSignsAndCapsVisibleChars() {
 
         String hostile = "\u00A7c" + "Pwned " + "\u00A74".repeat(5);
         String sanitized = WaypointCodec.Options.sanitizeLabel(hostile);
@@ -1025,7 +1037,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void auto_mode_beats_absolute_on_yoyo_route_inside_fixed_bounds() {
+    void autoModeBeatsAbsoluteOnYoyoRouteInsideFixedBounds() {
 
         WaypointGroup g = WaypointGroup.create("yoyo", "z");
         g.add(new Waypoint(0, 0, 0, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -1038,7 +1050,7 @@ class WaypointCodecTest {
         int fit      = forcedLen(g, WaypointCodec.PackingMode.FORCE_FIT);
         int vectorAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_VECTOR_AXIS_SEPARATED);
         int deltaFitAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED);
-        int auto     = WaypointCodec.encodeV9ForTest(
+        int auto     = WaypointCodec.encodeV9(
                 List.of(g), WaypointCodec.Options.WITH_NAMES).length();
 
         assertTrue(auto <= vector && auto <= absolute && auto <= fixed && auto <= fit
@@ -1049,7 +1061,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void auto_mode_no_worse_than_either_when_coords_exceed_fixed_bounds() {
+    void autoModeNoWorseThanEitherWhenCoordsExceedFixedBounds() {
 
         WaypointGroup g = WaypointGroup.create("yoyo_far", "z");
         g.add(new Waypoint(0, 0, 0, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -1061,7 +1073,7 @@ class WaypointCodecTest {
         int fit      = forcedLen(g, WaypointCodec.PackingMode.FORCE_FIT);
         int vectorAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_VECTOR_AXIS_SEPARATED);
         int deltaFitAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED);
-        int auto     = WaypointCodec.encodeV9ForTest(
+        int auto     = WaypointCodec.encodeV9(
                 List.of(g), WaypointCodec.Options.WITH_NAMES).length();
 
         assertTrue(auto <= vector && auto <= absolute && auto <= fit
@@ -1072,7 +1084,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void auto_mode_picks_vector_when_waypoints_cluster_far_from_origin() {
+    void autoModePicksVectorWhenWaypointsClusterFarFromOrigin() {
 
         WaypointGroup g = WaypointGroup.create("cluster", "z");
         int base = 2_000_000;
@@ -1085,7 +1097,7 @@ class WaypointCodecTest {
         int fit      = forcedLen(g, WaypointCodec.PackingMode.FORCE_FIT);
         int vectorAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_VECTOR_AXIS_SEPARATED);
         int deltaFitAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED);
-        int auto     = WaypointCodec.encode(List.of(g), WaypointCodec.Options.WITH_NAMES).length();
+        int auto     = WaypointCodec.encodeV9(List.of(g), WaypointCodec.Options.WITH_NAMES).length();
 
         assertTrue(vector < absolute,
                 "clustered route should be smaller under vector packing; vector=" + vector
@@ -1097,7 +1109,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void fit_compact_round_trips_tight_group_exactly() {
+    void fitCompactRoundTripsTightGroupExactly() {
 
         WaypointGroup g = WaypointGroup.create("tight", "dungeon_f7");
         g.add(new Waypoint( 66, 128, 135, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -1121,7 +1133,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void fit_compact_handles_single_value_axis() {
+    void fitCompactHandlesSingleValueAxis() {
 
         WaypointGroup g = WaypointGroup.create("flat", "z");
         g.add(new Waypoint(10, 70, 20, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -1139,7 +1151,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void fixed_compact_round_trips_coords_exactly() {
+    void fixedCompactRoundTripsCoordsExactly() {
         WaypointGroup g = WaypointGroup.create("edges", "z");
         g.add(new Waypoint(-2048, -64, -2048, "", Waypoint.DEFAULT_COLOR, 0, 0));
         g.add(new Waypoint( 2047, 447,  2047, "", Waypoint.DEFAULT_COLOR, 0, 0));
@@ -1158,7 +1170,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void fixed_compact_rejects_out_of_bounds_when_forced() {
+    void fixedCompactRejectsOutOfBoundsWhenForced() {
         WaypointGroup g = WaypointGroup.create("oob", "z");
         g.add(new Waypoint(100_000, 80, 100_000, "", Waypoint.DEFAULT_COLOR, 0, 0));
         assertThrows(IllegalArgumentException.class,
@@ -1167,7 +1179,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void range_delta_forced_round_trips_full_fidelity_route() {
+    void rangeDeltaForcedRoundTripsFullFidelityRoute() {
         WaypointGroup g = sampleGroup("range", "crystal_hollows");
         for (int i = 0; i < 40; i++) {
             g.add(new Waypoint(35 + i * 3, 68 + (i % 4), 9 + i * 2,
@@ -1184,7 +1196,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void anonymous_coordinate_export_preserves_order_zone_and_group_meta() {
+    void anonymousCoordinateExportPreservesOrderZoneAndGroupMeta() {
         WaypointGroup g = WaypointGroup.create("Secret Route", "dwarven_mines");
         g.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         g.setDefaultRadius(6.5);
@@ -1192,13 +1204,13 @@ class WaypointCodecTest {
             g.add(Waypoint.at(100 + i * 2, 64 + (i % 3), -50 - i));
         }
 
-        String encoded = WaypointCodec.encodeV9ForTest(
+        String encoded = WaypointCodec.encodeV9(
                 List.of(g), WaypointCodec.Options.NO_NAMES);
         DecodeDebug debug = WaypointCodec.debugDecode(encoded);
         WaypointGroup decoded = WaypointCodec.decode(encoded).get(0);
 
         assertEquals(9, debug.version());
-        assertTrue(debug.reservedBit6(), "v6+ bit 6 marks the anonymous coordinate-only body");
+        assertTrue(debug.coordinateOnly(), "v6+ bit 6 marks the anonymous coordinate-only body");
         assertTrue(debug.stringPool().isEmpty(), "anonymous coordinate export should not write a string pool");
         assertEquals(1, debug.groups().size());
         assertEquals("", decoded.name(), "anonymous coordinate export intentionally omits route name");
@@ -1214,23 +1226,21 @@ class WaypointCodecTest {
     }
 
     @Test
-    void legacy_v7_payloads_still_decode_after_v8_bump() throws Exception {
+    void legacyV7PayloadsStillDecodeAfterV8Bump() throws Exception {
         WaypointGroup g = sampleGroup("legacy-v7", "dungeon_f7");
-        String legacyV7 = WaypointCodec.encodeLegacyForTest(List.of(g), FULL_FIDELITY,
-                WaypointCodec.PackingMode.FORCE_VECTOR, WaypointCodec.LEGACY_V7_WIRE_VERSION);
+        String legacyV7 = LEGACY_V7_VECTOR_SAMPLE;
         WaypointGroup decoded = WaypointCodec.decode(legacyV7).get(0);
         DecodeDebug debug = WaypointCodec.debugDecode(legacyV7);
 
         assertGroupsEqual(g, decoded);
-        assertEquals(WaypointCodec.LEGACY_V7_WIRE_VERSION, debug.version());
+        assertEquals(V9Wire.V7, debug.version());
         assertEquals("ASCII base-91 stream + subwaypoint precision", debug.textEncoding());
     }
 
     @Test
-    void legacy_v6_payloads_still_decode_after_v8_bump() throws Exception {
+    void legacyV6PayloadsStillDecodeAfterV8Bump() throws Exception {
         WaypointGroup g = sampleGroup("legacy-v6", "dungeon_f7");
-        String legacyV6 = WaypointCodec.encodeLegacyForTest(List.of(g), FULL_FIDELITY,
-                WaypointCodec.PackingMode.FORCE_VECTOR, WaypointCodec.LEGACY_V6_WIRE_VERSION);
+        String legacyV6 = LEGACY_V6_VECTOR_SAMPLE;
         WaypointGroup decoded = WaypointCodec.decode(legacyV6).get(0);
         DecodeDebug debug = WaypointCodec.debugDecode(legacyV6);
 
@@ -1240,10 +1250,9 @@ class WaypointCodecTest {
     }
 
     @Test
-    void legacy_v5_payloads_still_decode_after_v8_bump() throws Exception {
+    void legacyV5PayloadsStillDecodeAfterV8Bump() throws Exception {
         WaypointGroup g = sampleGroup("legacy-v5", "dungeon_f7");
-        String legacyV5 = WaypointCodec.encodeLegacyForTest(List.of(g), FULL_FIDELITY,
-                WaypointCodec.PackingMode.FORCE_VECTOR, WaypointCodec.LEGACY_V5_WIRE_VERSION);
+        String legacyV5 = LEGACY_V5_VECTOR_SAMPLE;
         WaypointGroup decoded = WaypointCodec.decode(legacyV5).get(0);
         DecodeDebug debug = WaypointCodec.debugDecode(legacyV5);
 
@@ -1253,13 +1262,12 @@ class WaypointCodecTest {
     }
 
     @Test
-    void legacy_v8_payload_with_a_changed_body_is_not_read_as_an_older_version() throws Exception {
+    void legacyV8PayloadWithAChangedBodyIsNotReadAsAnOlderVersion() throws Exception {
         WaypointGroup g = sampleGroup("legacy-v8", "dungeon_f7");
-        String legacyV8 = WaypointCodec.encodeLegacyForTest(List.of(g), FULL_FIDELITY,
-                WaypointCodec.PackingMode.FORCE_VECTOR, WaypointCodec.LEGACY_V8_WIRE_VERSION);
+        String legacyV8 = LEGACY_V8_VECTOR_SAMPLE;
 
         assertGroupsEqual(g, WaypointCodec.decode(legacyV8).get(0));
-        assertEquals(WaypointCodec.LEGACY_V8_WIRE_VERSION, WaypointCodec.debugDecode(legacyV8).version());
+        assertEquals(V9Wire.V8, WaypointCodec.debugDecode(legacyV8).version());
 
         byte[] framed = inflateForTest(currentCompressedBody(legacyV8));
         framed[1] ^= 1;
@@ -1270,7 +1278,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void all_forced_modes_round_trip_identically() {
+    void allForcedModesRoundTripIdentically() {
         WaypointGroup g = sampleGroup("A", "z");
         WaypointGroup fromVector = WaypointCodec.decode(
                 WaypointCodec.encode(List.of(g), FULL_FIDELITY,
@@ -1303,7 +1311,7 @@ class WaypointCodecTest {
     }
 
     @Test
-    void auto_picks_minimum_on_every_fuzz_case() {
+    void autoPicksMinimumOnEveryFuzzCase() {
         Random r = new Random(0xF00DF00DL);
         for (int trial = 0; trial < 20; trial++) {
             WaypointGroup g = WaypointGroup.create("t" + trial, "z");
@@ -1323,9 +1331,9 @@ class WaypointCodecTest {
             int absolute = forcedLen(g, WaypointCodec.PackingMode.FORCE_ABSOLUTE);
             int fit      = forcedLen(g, WaypointCodec.PackingMode.FORCE_FIT);
             int vectorAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_VECTOR_AXIS_SEPARATED);
-            int deltaFitAxis = forcedLenOrMax(g, WaypointCodec.PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED);
-            int rangeDelta = forcedLenOrMax(g, WaypointCodec.PackingMode.FORCE_RANGE_DELTA);
-            int auto     = WaypointCodec.encode(List.of(g), WaypointCodec.Options.WITH_NAMES).length();
+            int deltaFitAxis = forcedLen(g, WaypointCodec.PackingMode.FORCE_DELTA_FIT_AXIS_SEPARATED);
+            int rangeDelta = forcedLen(g, WaypointCodec.PackingMode.FORCE_RANGE_DELTA);
+            int auto     = WaypointCodec.encodeV9(List.of(g), WaypointCodec.Options.WITH_NAMES).length();
             assertTrue(auto <= vector && auto <= absolute && auto <= fit
                             && auto <= vectorAxis && auto <= deltaFitAxis && auto <= rangeDelta,
                     "trial " + trial + ": auto=" + auto + " vector=" + vector
@@ -1340,16 +1348,9 @@ class WaypointCodecTest {
         }
     }
 
+
     private static int forcedLen(WaypointGroup g, WaypointCodec.PackingMode mode) {
         return WaypointCodec.encode(List.of(g), WaypointCodec.Options.WITH_NAMES, mode).length();
-    }
-
-    private static int forcedLenOrMax(WaypointGroup g, WaypointCodec.PackingMode mode) {
-        try {
-            return forcedLen(g, mode);
-        } catch (IllegalArgumentException ignored) {
-            return Integer.MAX_VALUE;
-        }
     }
 
     private static boolean hasGroup(List<WaypointGroup> groups, String name, String zoneId, int size) {
@@ -1357,17 +1358,9 @@ class WaypointCodecTest {
                 g.name().equals(name) && g.zoneId().equals(zoneId) && g.size() == size);
     }
 
-    private static String asLegacyV3(String v4Export) throws Exception {
-        String body = v4Export.substring(WaypointCodec.MAGIC.length());
-        byte[] compressed = AsciiStreamCodec.decode(WaypointCodec.unescapeHypixelEmotes(body));
-        byte[] raw = stripCurrentChecksum(inflateV9ForTest(compressed));
-        raw[0] = (byte) ((raw[0] & 0xF0) | 3);
-        return WaypointCodec.MAGIC + AsciiStreamCodec.encodeLegacyV3(deflateForTest(raw));
-    }
-
     private static byte[] currentCompressedBody(String encoded) {
         String body = encoded.substring(WaypointCodec.MAGIC.length());
-        return AsciiStreamCodec.decode(WaypointCodec.unescapeHypixelEmotes(body));
+        return AsciiStreamCodec.decode(HypixelEmoteEscape.unescapeLegacy(body));
     }
 
     private static byte[] currentFramedBody(String encoded) throws Exception {
@@ -1376,7 +1369,7 @@ class WaypointCodecTest {
 
     private static String encodeCompressedForTest(byte[] compressed) {
         return WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(compressed));
+                + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(compressed));
     }
 
     private static byte[] appendChecksumForTest(byte[] body) {
@@ -1395,129 +1388,8 @@ class WaypointCodecTest {
         return Arrays.copyOf(framed, framed.length - Integer.BYTES);
     }
 
-    private static String asLegacyV4WithComma(String v5Export) throws Exception {
-        String body = v5Export.substring(WaypointCodec.MAGIC.length());
-        byte[] compressed = AsciiStreamCodec.decode(WaypointCodec.unescapeHypixelEmotes(body));
-        byte[] raw = stripCurrentChecksum(inflateV9ForTest(compressed));
-        raw[0] = (byte) ((raw[0] & 0xF0) | 4);
-
-        return WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encodeLegacyV4(deflateForTest(raw)));
-    }
-
-    private static String legacyV1Export(List<WaypointGroup> groups, WaypointCodec.Options opts, String label)
-            throws Exception {
-        String safeLabel = WaypointCodec.Options.sanitizeLabel(label);
-        Map<String, Integer> pool = new LinkedHashMap<>();
-        legacyV1Intern(pool, "");
-        for (WaypointGroup group : groups) {
-            legacyV1Intern(pool, group.name());
-            legacyV1Intern(pool, group.zoneId());
-            if (opts.includeNames) {
-                for (Waypoint waypoint : group.waypoints()) {
-                    if (waypoint.hasName()) legacyV1Intern(pool, waypoint.name());
-                }
-            }
-        }
-
-        ByteArrayOutputStream body = new ByteArrayOutputStream();
-        DataOutputStream out = new DataOutputStream(body);
-        int header = 1;
-        if (opts.includeNames) header |= 0x10;
-        if (!safeLabel.isEmpty()) header |= 0x20;
-        out.writeByte(header);
-        if (!safeLabel.isEmpty()) writeLegacyV1Utf8String(out, safeLabel);
-
-        WaypointCodec.writeVarint(out, pool.size());
-        for (String value : pool.keySet()) {
-            writeLegacyV1Utf8String(out, value);
-        }
-        WaypointCodec.writeVarint(out, groups.size());
-
-        for (WaypointGroup group : groups) {
-            WaypointCodec.writeVarint(out, pool.get(group.name()));
-            WaypointCodec.writeVarint(out, pool.get(group.zoneId()));
-
-            boolean customRadius = opts.includeGroupMeta
-                    && Math.abs(group.defaultRadius() - 3.0) > 0.001;
-            int groupFlags = 0;
-            if (opts.includeGroupMeta) {
-                if (group.gradientMode() == WaypointGroup.GradientMode.AUTO) groupFlags |= 0x02;
-                if (group.loadMode() == WaypointGroup.LoadMode.SEQUENCE) groupFlags |= 0x04;
-                if (customRadius) groupFlags |= 0x08;
-            } else {
-                groupFlags |= 0x02;
-            }
-            out.writeByte(groupFlags);
-            if (customRadius) {
-                WaypointCodec.writeVarint(out, (int) Math.round(group.defaultRadius() * 10.0));
-            }
-
-            WaypointCodec.writeVarint(out, group.size());
-            int lastX = 0;
-            int lastY = 0;
-            int lastZ = 0;
-            for (int i = 0; i < group.size(); i++) {
-                Waypoint waypoint = group.get(i);
-                WaypointCodec.writeZigzag(out, i == 0 ? waypoint.x() : waypoint.x() - lastX);
-                WaypointCodec.writeZigzag(out, i == 0 ? waypoint.y() : waypoint.y() - lastY);
-                WaypointCodec.writeZigzag(out, i == 0 ? waypoint.z() : waypoint.z() - lastZ);
-                lastX = waypoint.x();
-                lastY = waypoint.y();
-                lastZ = waypoint.z();
-            }
-            for (Waypoint waypoint : group.waypoints()) {
-                writeLegacyV1WaypointBody(out, pool, waypoint, opts);
-            }
-        }
-        out.flush();
-        return WaypointCodec.MAGIC + CjkBase16384.encode(deflateForTest(body.toByteArray()));
-    }
-
-    private static int legacyV1Intern(Map<String, Integer> pool, String value) {
-        String key = value == null ? "" : value;
-        Integer existing = pool.get(key);
-        if (existing != null) return existing;
-        int index = pool.size();
-        pool.put(key, index);
-        return index;
-    }
-
-    private static void writeLegacyV1Utf8String(DataOutputStream out, String value) throws Exception {
-        byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
-        WaypointCodec.writeVarint(out, bytes.length);
-        out.write(bytes);
-    }
-
-    private static void writeLegacyV1WaypointBody(DataOutputStream out, Map<String, Integer> pool,
-                                                  Waypoint waypoint, WaypointCodec.Options opts)
-            throws Exception {
-        boolean hasName = opts.includeNames && waypoint.hasName();
-        boolean hasColor = opts.includeColors
-                && (waypoint.color() & 0xFFFFFF) != (Waypoint.DEFAULT_COLOR & 0xFFFFFF);
-        boolean hasRadius = opts.includeRadii && waypoint.customRadius() > 0;
-        int extendedFlags = opts.includeWaypointFlags ? waypoint.flags() & 0xFF : 0;
-
-        int flags = 0;
-        if (hasName) flags |= 0x01;
-        if (hasColor) flags |= 0x02;
-        if (hasRadius) flags |= 0x04;
-        if (extendedFlags != 0) flags |= 0x08;
-        out.writeByte(flags);
-
-        if (hasName) WaypointCodec.writeVarint(out, pool.get(waypoint.name()));
-        if (hasColor) {
-            int color = waypoint.color() & 0xFFFFFF;
-            out.writeByte((color >> 16) & 0xFF);
-            out.writeByte((color >> 8) & 0xFF);
-            out.writeByte(color & 0xFF);
-        }
-        if (hasRadius) WaypointCodec.writeVarint(out, (int) Math.round(waypoint.customRadius() * 10.0));
-        if (extendedFlags != 0) WaypointCodec.writeVarint(out, extendedFlags);
-    }
-
     private static byte[] deflateForTest(byte[] raw) throws Exception {
-        return deflateForTest(raw, CodecDictionary.BYTES);
+        return deflateForTest(raw, CodecDictionary.bytes());
     }
 
     private static byte[] deflateV9ForTest(byte[] raw) throws Exception {
@@ -1537,7 +1409,7 @@ class WaypointCodecTest {
     }
 
     private static byte[] inflateForTest(byte[] compressed) throws Exception {
-        return inflateForTest(compressed, CodecDictionary.BYTES);
+        return inflateForTest(compressed, CodecDictionary.bytes());
     }
 
     private static byte[] inflateV9ForTest(byte[] compressed) throws Exception {

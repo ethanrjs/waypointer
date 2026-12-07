@@ -2,6 +2,7 @@ package com.babbur.waypointer.render.gpu;
 
 import com.mojang.blaze3d.buffers.GpuBuffer;
 import com.mojang.blaze3d.buffers.GpuBufferSlice;
+import com.mojang.blaze3d.pipeline.RenderPipeline;
 import com.mojang.blaze3d.systems.CommandEncoder;
 import com.mojang.blaze3d.systems.RenderPass;
 import com.mojang.blaze3d.textures.GpuTextureView;
@@ -33,11 +34,14 @@ public final class OverlayPass implements AutoCloseable {
         public final GpuMesh dynamics;
         private final DrawStream staticStream;
         private final DrawStream dynamicStream;
+        /** Orders buckets that draw at the same stage, so a frame's draw order does not depend on map order. */
+        private final String textureOrder;
 
         MeshSet(MeshBucket bucket) {
             String name = bucket.kind() + (bucket.depthTested() ? "/depth" : "/through");
-            this.statics = new GpuMesh(name + "/static", bucket.topology(), bucket.sorted());
-            this.dynamics = new GpuMesh(name + "/dynamic", bucket.topology(), bucket.sorted());
+            this.textureOrder = bucket.texture() == null ? "" : bucket.texture().toString();
+            this.statics = new GpuMesh(name + "/static", bucket.topology());
+            this.dynamics = new GpuMesh(name + "/dynamic", bucket.topology());
             this.staticStream = new DrawStream(bucket, statics);
             this.dynamicStream = new DrawStream(bucket, dynamics);
         }
@@ -82,12 +86,20 @@ public final class OverlayPass implements AutoCloseable {
         }
     }
 
+    private static final Comparator<Map.Entry<MeshBucket, MeshSet>> DRAW_ORDER = Comparator
+            .comparingInt((Map.Entry<MeshBucket, MeshSet> entry) -> entry.getKey().drawOrder())
+            .thenComparing(entry -> entry.getValue().textureOrder);
+
     private GpuBuffer noFogBuffer;
     private final Matrix4f scratchView = new Matrix4f();
     private final Vector3f scratchOffset = new Vector3f();
     private final List<Map.Entry<MeshBucket, MeshSet>> ordered = new ArrayList<>();
     private final Map<Identifier, AbstractTexture> textures = new HashMap<>();
     private final List<DrawStream> streams = new ArrayList<>();
+    private final DrawSchedule.Planner<DrawStream> planner = new DrawSchedule.Planner<>();
+    /** What the open pass has bound, so consecutive batches of one bucket bind nothing again. */
+    private MeshBucket boundBucket;
+    private RenderPipeline boundPipeline;
     private int lastDrawCalls;
 
     public int lastDrawCalls() {
@@ -111,15 +123,12 @@ public final class OverlayPass implements AutoCloseable {
             if (!entry.getValue().isEmpty()) ordered.add(entry);
         }
         if (ordered.isEmpty()) return;
-        ordered.sort(Comparator
-                .comparingInt((Map.Entry<MeshBucket, MeshSet> entry) -> entry.getKey().drawOrder())
-                .thenComparing(entry -> entry.getKey().texture() == null
-                        ? "" : entry.getKey().texture().toString()));
+        ordered.sort(DRAW_ORDER);
 
         double localCameraX = view.cameraX() - key.originX();
         double localCameraY = view.cameraY() - key.originY();
         double localCameraZ = view.cameraZ() - key.originZ();
-        CommandEncoder encoder = GpuMeshCompat.createCommandEncoder();
+        CommandEncoder encoder = OverlayGpu.createCommandEncoder();
         for (Map.Entry<MeshBucket, MeshSet> entry : ordered) {
             MeshSet set = entry.getValue();
             set.dynamics.prepareIndices(
@@ -140,32 +149,44 @@ public final class OverlayPass implements AutoCloseable {
         GpuBufferSlice projection = view.projection();
         GpuBufferSlice fog = compositing == OverlayCompositing.POST_WORLD
                 ? noFog()
-                : OverlayPassCompat.currentFog();
+                : OverlayGpu.currentFog();
         modelViewFor(scratchView, view.view(), key,
                 view.cameraX(), view.cameraY(), view.cameraZ());
         scratchOffset.zero();
-        GpuBufferSlice transforms = OverlayPassCompat.writeTransform(scratchView, scratchOffset);
+        GpuBufferSlice transforms = OverlayGpu.writeTransform(scratchView, scratchOffset);
 
-        GpuTextureView color = OverlayPassCompat.mainColorView();
-        GpuTextureView depth = depthOverride != null ? depthOverride : OverlayPassCompat.mainDepthView();
+        GpuTextureView color = OverlayGpu.mainColorView();
+        GpuTextureView depth = depthOverride != null ? depthOverride : OverlayGpu.mainDepthView();
         int[] drawCalls = {0};
-        CommandEncoder drawEncoder = GpuMeshCompat.createCommandEncoder();
-        try (RenderPass pass = OverlayPassCompat.beginPass(drawEncoder, () -> "Waypointer overlay", color, depth)) {
-            DrawSchedule.plan(streams, (stream, start, end) -> {
+        boundBucket = null;
+        boundPipeline = null;
+        // The pass is recorded into the frame's own command encoder, which Minecraft submits once
+        // when the frame ends; submitting it here would end the frame's work early.
+        try (RenderPass pass = OverlayGpu.beginPass(encoder, () -> "Waypointer overlay", color, depth)) {
+            planner.plan(streams, (stream, start, end) -> {
                 MeshBucket bucket = stream.bucket;
-                OverlayPipelines.Slot slot = pipelines.slot(bucket);
-                OverlayPassCompat.setPipeline(pass, slot.forCompositing(compositing));
-                OverlayPassCompat.bindUniforms(pass, transforms, projection, fog);
-                if (bucket.texture() != null
-                        && !OverlayPassCompat.bindTexture(pass, "Sampler0", textures.get(bucket.texture()))) {
-                    return;
+                if (bucket != boundBucket) {
+                    boundBucket = null;
+                    RenderPipeline pipeline = pipelines.slot(bucket).forCompositing(compositing);
+                    if (pipeline != boundPipeline) {
+                        OverlayPassCompat.setPipeline(pass, pipeline);
+                        OverlayGpu.bindUniforms(pass, transforms, projection, fog);
+                        boundPipeline = pipeline;
+                    }
+                    if (bucket.texture() != null
+                            && !RenderPassTextureBinder.bind(pass, "Sampler0", textures.get(bucket.texture()))) {
+                        return;
+                    }
+                    boundBucket = bucket;
                 }
                 int indices = bucket.topology().indicesPerPrimitive();
                 stream.mesh.draw(pass, start * indices, (end - start) * indices);
                 drawCalls[0]++;
             });
+        } finally {
+            boundBucket = null;
+            boundPipeline = null;
         }
-        GpuMeshCompat.submit(drawEncoder);
         lastDrawCalls = drawCalls[0];
     }
 
@@ -179,9 +200,9 @@ public final class OverlayPass implements AutoCloseable {
 
     private GpuBufferSlice noFog() {
         if (noFogBuffer == null) {
-            noFogBuffer = OverlayPassCompat.createNoFogBuffer(() -> "Waypointer overlay no-fog");
+            noFogBuffer = OverlayGpu.createNoFogBuffer(() -> "Waypointer overlay no-fog");
         }
-        return noFogBuffer == null ? OverlayPassCompat.currentFog() : noFogBuffer.slice();
+        return noFogBuffer == null ? OverlayGpu.currentFog() : noFogBuffer.slice();
     }
 
     @Override

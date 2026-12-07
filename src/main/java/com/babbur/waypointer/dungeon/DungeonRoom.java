@@ -37,10 +37,6 @@ public record DungeonRoom(
                 DungeonDetectionConfidence.CORE_MATCHED);
     }
 
-    public DungeonDetectionConfidence confidence() {
-        return confidence;
-    }
-
     public static long packSegment(int x, int z) {
         return (((long) x) << 32) | (z & 0xFFFFFFFFL);
     }
@@ -78,6 +74,7 @@ public record DungeonRoom(
         return switch (type) {
             case ENTRANCE -> "Entrance Room";
             case ROOM -> "Room";
+            case RARE -> "Rare Room";
             case PUZZLE -> "Puzzle Room";
             case TRAP -> "Trap Room";
             case MINIBOSS -> "Miniboss Room";

@@ -7,16 +7,4 @@ public record DungeonCoreSignature(int hash, int topY, int sampleCount) {
         topY = Math.max(0, topY);
         sampleCount = Math.max(0, sampleCount);
     }
-
-    public int hash() {
-        return hash;
-    }
-
-    public int topY() {
-        return topY;
-    }
-
-    public int sampleCount() {
-        return sampleCount;
-    }
 }

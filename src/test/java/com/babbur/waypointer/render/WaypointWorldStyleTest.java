@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.core.ActiveGroupManager;
@@ -13,6 +14,7 @@ import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -51,7 +53,7 @@ class WaypointWorldStyleTest {
         assertTrue(vertices.x.isEmpty());
     }
     @Test
-    void dashedConnectorsShareOneBudgetPerPassAndFallBackToSolidLines() {
+    void dashedConnectorsShareOneBudgetPerPassAndNeverTurnSolid() {
         var config = new WaypointerConfig(); config.setRouteLineDashed(true);
         var vertices = new Recording();
         var dashes = new WaypointWorldRenderer.DashBudget(3000);
@@ -63,7 +65,7 @@ class WaypointWorldStyleTest {
         assertEquals(2 * (3000 - WaypointWorldRenderer.MAX_DASHES_PER_CONNECTOR), vertices.x.size());
         vertices.x.clear();
         WaypointWorldRenderer.emitStyledConnector(vertices, new PoseStack(), Vec3.ZERO, far, config, dashes);
-        assertEquals(List.of(0f, 1_000_000f), vertices.x, "a spent budget draws a solid line");
+        assertTrue(vertices.x.isEmpty(), "a spent budget skips the line instead of drawing it solid");
     }
 
     @Test
@@ -83,7 +85,7 @@ class WaypointWorldStyleTest {
         assertTrue(renderer.staticBoxGeometryEnabledFor(List.of(group)));
         Waypoint point = group.get(0);
         Vec3 center = new Vec3(point.centerX(), point.centerY(), point.centerZ());
-        WaypointerConfig effective = WaypointStyles.resolve(config, group, point);
+        ResolvedStyle effective = WaypointStyles.resolve(config, group, point);
         assertFalse(WaypointWorldRenderer.withinRouteDistance(effective, point, center));
         assertTrue(WaypointWorldRenderer.withinRouteDistance(effective, point, center.add(2, 0, 0)));
         assertTrue(WaypointWorldRenderer.withinRouteDistance(effective, point, center.add(10, 0, 0)));
@@ -117,17 +119,55 @@ class WaypointWorldStyleTest {
     }
 
     @Test
-    void stateDefaultsRemainUnchangedAndBeamSpeedDoesNotJumpAtFortyTicks() {
+    void geometryFarFromTheWorldCentreKeepsItsShapeRelativeToTheOrigin() {
+        WaypointerConfig config = new WaypointerConfig();
+        config.setBeaconOpacity(1);
+        Recording vertices = new Recording();
+        double far = 30_000_000;
+        double[] bounds = {far, 64, far, far + 0.0625, 64.0625, far + 0.0625};
+        WaypointWorldRenderer.emitStyledMarker(vertices, new PoseStack(), bounds, 0xFFFFFF, 1, config, false,
+                far - 8, 64, far - 8);
+        assertEquals(8f, Collections.min(vertices.x));
+        assertEquals(8.0625f, Collections.max(vertices.x));
+
+        vertices.x.clear();
+        WaypointWorldRenderer.emitStyledConnector(vertices, new PoseStack(),
+                new Vec3(far, 64, far), new Vec3(far + 0.5, 64, far), config,
+                new WaypointWorldRenderer.DashBudget(16), 0xFFFFFF, far - 8, 64, far - 8);
+        assertEquals(List.of(8f, 8.5f), vertices.x);
+    }
+
+    @Test
+    void routeLinesAloneStillInvalidateRetainedVisibility() {
+        WaypointerConfig config = new WaypointerConfig();
+        config.setBeaconOpacity(0);
+        config.setWaypointOutlineOpacity(0);
+        config.setBeaconBeamMode(WaypointerConfig.BeaconBeamMode.OFF);
+        config.setShowRouteLines(true);
+        config.setRouteMaxRenderDistance(10);
+        WaypointGroup group = WaypointGroup.create("Lines", "hub");
+        group.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
+        group.add(Waypoint.at(0, 64, 0));
+        group.add(Waypoint.at(4, 64, 0));
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
+        assertFalse(renderer.staticBoxGeometryEnabledFor(List.of(group)));
+        Vec3 near = new Vec3(0.5, 64.5, 0.5);
+        assertNotEquals(renderer.worldVisibilityFingerprint(List.of(group), near, near),
+                renderer.worldVisibilityFingerprint(List.of(group), near.add(40, 0, 0), near),
+                "connector endpoints going out of range must rebuild the retained lines");
+    }
+
+    @Test
+    void stateOpacitiesFollowTheirSettingsAndBeamSpeedDoesNotJumpAtFortyTicks() {
         WaypointerConfig config = new WaypointerConfig();
         WaypointGroup group = WaypointGroup.create("Styles", "hub");
         group.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
-        for (WaypointWorldRenderer.State state : WaypointWorldRenderer.State.values()) {
-            assertEquals(WaypointWorldRenderer.roleAlpha(group, state, config.dimSequenceContextWaypoints()),
-                    WaypointWorldRenderer.styleStateAlpha(config, group, state));
-        }
         config.setUpcomingWaypointOpacity(0.8);
         config.setSequenceContextOpacity(0.6);
         config.setDimSequenceContextWaypoints(true);
+        assertEquals(0.6f, WaypointWorldRenderer.styleStateAlpha(config, group, WaypointWorldRenderer.State.UPCOMING));
+        config.setSequencePreviousOpacity(0.1);
+        assertEquals(0.1f, WaypointWorldRenderer.styleStateAlpha(config, group, WaypointWorldRenderer.State.COMPLETED));
         assertEquals(0.6f, WaypointWorldRenderer.styleStateAlpha(config, group, WaypointWorldRenderer.State.UPCOMING));
         assertEquals(19.875f, WaypointWorldRenderer.beaconAnimationTime(39, 0.75f, 0.5));
         assertEquals(20f, WaypointWorldRenderer.beaconAnimationTime(40, 0, 0.5));
@@ -160,5 +200,19 @@ class WaypointWorldStyleTest {
         public VertexConsumer setUv2(int u, int v) { return this; }
         public VertexConsumer setNormal(float x, float y, float z) { return this; }
         public VertexConsumer setLineWidth(float width) { this.width = width; return this; }
+    }
+
+    @Test
+    void crossingCellsFarFromARouteDoesNotChangeItsConnectorKey() {
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(
+                new com.babbur.waypointer.core.ActiveGroupManager(), new WaypointerConfig());
+        WaypointGroup group = WaypointGroup.create("Far", "hub");
+        group.add(com.babbur.waypointer.core.Waypoint.at(0, 64, 0));
+        group.add(com.babbur.waypointer.core.Waypoint.at(10, 64, 0));
+        assertEquals(0L, renderer.routeLineCellKey(group, new Vec3(500, 64, 0)));
+        assertEquals(0L, renderer.routeLineCellKey(group, new Vec3(509, 64, 0)));
+        long near = renderer.routeLineCellKey(group, new Vec3(4, 64, 0));
+        assertNotEquals(0L, near);
+        assertNotEquals(near, renderer.routeLineCellKey(group, new Vec3(12, 64, 0)));
     }
 }

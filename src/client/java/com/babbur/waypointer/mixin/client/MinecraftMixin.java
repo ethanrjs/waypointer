@@ -1,6 +1,7 @@
 package com.babbur.waypointer.mixin.client;
 
-import com.babbur.waypointer.input.WaypointRepositionMode;
+import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.ClientServices;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -13,6 +14,7 @@ public abstract class MinecraftMixin {
             target = "Lnet/minecraft/world/InteractionHand;values()[Lnet/minecraft/world/InteractionHand;"),
             cancellable = true)
     private void waypointer$editBeforeInteraction(CallbackInfo ci) {
-        if (WaypointRepositionMode.handleRightClick((Minecraft) (Object) this)) ci.cancel();
+        ClientServices services = WaypointerClient.services();
+        if (services != null && services.repositionMode().handleRightClick((Minecraft) (Object) this)) ci.cancel();
     }
 }

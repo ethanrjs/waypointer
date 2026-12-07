@@ -1,7 +1,9 @@
 package com.babbur.waypointer.chat;
 
+import com.babbur.waypointer.codec.ShareCodes;
+import com.babbur.waypointer.codec.SharePreviewLimitException;
 import com.babbur.waypointer.codec.WaypointCodec;
-import com.babbur.waypointer.codec.AsciiStreamCodec;
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
@@ -72,7 +74,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void detects_export_embedded_in_chat_line() {
+    void detectsExportEmbeddedInChatLine() {
         String export = sampleExport();
         String message = "Hey, try this route: " + export + " -- boss skip";
         List<CodecScanner.Match> matches = CodecScanner.scan(message);
@@ -84,7 +86,43 @@ class CodecScannerTest {
     }
 
     @Test
-    void ignores_legacy_prefixes() {
+    void aRouteCodesLabelComesWithItsMatch() {
+        WaypointGroup first = WaypointGroup.create("First", "hub");
+        first.add(new Waypoint(10, 70, 20, "", Waypoint.DEFAULT_COLOR, 0, 0));
+        WaypointGroup second = WaypointGroup.create("Second", "hub");
+        second.add(new Waypoint(12, 71, 25, "", Waypoint.DEFAULT_COLOR, 0, 0));
+        String labeled = UniversalShareCodec.encodeWaypoints(List.of(first, second),
+                WaypointCodec.Options.FULL_FIDELITY.toBuilder().label("Mining pack").build());
+
+        assertEquals("Mining pack", CodecScanner.scan("try " + labeled).getFirst().label());
+        assertEquals("", CodecScanner.scan(sampleExport()).getFirst().label());
+        assertEquals("", CodecScanner.scan("WP:definitely-not-a-code").getFirst().label());
+    }
+
+    @Test
+    void aShortCodeForAHugeRouteIsOfferedWithoutBeingUnpacked() {
+        WaypointGroup route = WaypointGroup.create("Stack", "hub");
+        route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
+        List<Waypoint> same = new ArrayList<>();
+        for (int i = 0; i < CodecScanner.MAX_CHECKED_WAYPOINTS + 1; i++) same.add(Waypoint.at(1, 64, 1));
+        route.addAll(same);
+        String code = UniversalShareCodec.encodeWaypoints(List.of(route),
+                WaypointCodec.Options.FULL_FIDELITY.toBuilder().label("Stack").build());
+        assertTrue(code.length() <= 256, "fits a chat line: " + code.length());
+        assertThrows(SharePreviewLimitException.class,
+                () -> UniversalShareCodec.decodeForPreview(code, CodecScanner.MAX_CHECKED_WAYPOINTS));
+
+        CodecScanner.Match match = CodecScanner.scan(code).getFirst();
+
+        assertTrue(match.valid());
+        assertEquals(UniversalShareCodec.Type.WAYPOINTS, match.type());
+        assertEquals("Stack", match.label());
+        assertInstanceOf(UniversalShareCodec.Waypoints.class, UniversalShareCodec.decode(match.text()),
+                "the import still decodes it in full");
+    }
+
+    @Test
+    void ignoresLegacyPrefixes() {
 
         assertTrue(CodecScanner.scan("route: WPTR1:AAAABBBBCCCCDDDD").isEmpty());
         assertTrue(CodecScanner.scan("route: WP2:AAAABBBBCCCCDDDD").isEmpty());
@@ -92,7 +130,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void extracted_match_decodes_cleanly() {
+    void extractedMatchDecodesCleanly() {
         String export = sampleExport();
         String chat = "check this -> " + export + " GG";
         CodecScanner.Match m = CodecScanner.scan(chat).get(0);
@@ -102,14 +140,14 @@ class CodecScannerTest {
     }
 
     @Test
-    void ignores_bare_magic_without_body() {
+    void ignoresBareMagicWithoutBody() {
         assertTrue(CodecScanner.scan("just go to WP:").isEmpty());
         assertTrue(CodecScanner.scan("WP: ").isEmpty());
         assertTrue(CodecScanner.scan("WP:ab").isEmpty(), "body under MIN_BODY chars must be rejected");
     }
 
     @Test
-    void handles_multiple_codecs_in_one_message() {
+    void handlesMultipleCodecsInOneMessage() {
         String a = sampleExport();
         String b = sampleExport();
         String chat = "two routes: " + a + " | " + b;
@@ -119,7 +157,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void caps_matches_per_message_at_three() {
+    void capsMatchesPerMessageAtThree() {
         String export = sampleExport();
         String chat = String.join(" | ", export, export, export, export);
 
@@ -131,7 +169,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void extracts_at_start_and_end_of_message() {
+    void extractsAtStartAndEndOfMessage() {
         String export = sampleExport();
 
         assertEquals(1, CodecScanner.scan(export).size(),
@@ -143,14 +181,14 @@ class CodecScannerTest {
     }
 
     @Test
-    void empty_and_short_inputs_return_empty() {
+    void emptyAndShortInputsReturnEmpty() {
         assertTrue(CodecScanner.scan(null).isEmpty());
         assertTrue(CodecScanner.scan("").isEmpty());
         assertTrue(CodecScanner.scan("hello world").isEmpty());
     }
 
     @Test
-    void does_not_match_unrelated_text_containing_magic_substring() {
+    void doesNotMatchUnrelatedTextContainingMagicSubstring() {
         assertTrue(CodecScanner.scan("WP isn't a codec without a colon").isEmpty());
         assertTrue(CodecScanner.scan("visit exampleWP").isEmpty());
         assertTrue(CodecScanner.scan("check /wp help for more").isEmpty(),
@@ -158,7 +196,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void extracts_export_before_clause_punctuation_after_greedy_body() {
+    void extractsExportBeforeClausePunctuationAfterGreedyBody() {
         String export = sampleExport();
 
         String afterComma = "Try " + export + ", then head north";
@@ -173,13 +211,13 @@ class CodecScannerTest {
     }
 
     @Test
-    void truncated_chat_export_is_reported_as_invalid_but_complete_export_imports() {
+    void truncatedChatExportIsReportedAsInvalidButCompleteExportImports() {
         String invalid = truncatedRealChatExport();
         String valid = invalid + "!";
 
-        assertFalse(WaypointCodec.isValidCodec(invalid),
+        assertFalse(ShareCodes.decodesToWaypoints(invalid),
                 "fixture without the final character should stay invalid");
-        assertTrue(WaypointCodec.isValidCodec(valid),
+        assertTrue(ShareCodes.decodesToWaypoints(valid),
                 "fixture with the final character should be a valid route export");
 
         List<CodecScanner.Match> invalidMatches = CodecScanner.scan("Babbur: " + invalid);
@@ -196,7 +234,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void detects_codec_immediately_after_clause_punctuation() {
+    void detectsCodecImmediatelyAfterClausePunctuation() {
         String export = sampleExport();
         String message = "As I said," + export + " works great";
         List<CodecScanner.Match> matches = CodecScanner.scan(message);
@@ -205,7 +243,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void rejects_magic_mid_word_when_preceding_char_is_ascii_alphanumeric() {
+    void rejectsMagicMidWordWhenPrecedingCharIsAsciiAlphanumeric() {
 
         String export = sampleExport();
         assertTrue(CodecScanner.scan("file" + export).isEmpty(),
@@ -217,7 +255,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void bounds_decoder_work_for_large_invalid_candidates() {
+    void boundsDecoderWorkForLargeInvalidCandidates() {
         AtomicInteger validations = new AtomicInteger();
         String message = "WP:" + "A".repeat(1_000_000);
 
@@ -235,7 +273,7 @@ class CodecScannerTest {
     }
 
     @Test
-    void limits_validation_to_greedy_candidate_and_known_suffixes() {
+    void limitsValidationToGreedyCandidateAndKnownSuffixes() {
         AtomicInteger validations = new AtomicInteger();
         String message = "WP:abcdef)))";
 
@@ -257,7 +295,8 @@ class CodecScannerTest {
         CodecScanner.ClassificationCache cache = new CodecScanner.ClassificationCache(
                 4, 256, payload -> {
                     loads.incrementAndGet();
-                    return payload.equals("valid") ? UniversalShareCodec.Type.CONFIG : null;
+                    return new CodecScanner.Classification(
+                            payload.equals("valid") ? UniversalShareCodec.Type.CONFIG : null);
                 });
 
         CodecScanner.Classification valid = cache.classify(new String("valid"));
@@ -280,7 +319,7 @@ class CodecScannerTest {
         CodecScanner.ClassificationCache cache = new CodecScanner.ClassificationCache(
                 2, 4, payload -> {
                     loads.incrementAndGet();
-                    return UniversalShareCodec.Type.WAYPOINTS;
+                    return new CodecScanner.Classification(UniversalShareCodec.Type.WAYPOINTS);
                 });
 
         cache.classify("A");
@@ -312,7 +351,7 @@ class CodecScannerTest {
                         Thread.currentThread().interrupt();
                         throw new AssertionError(interrupted);
                     }
-                    return UniversalShareCodec.Type.DUNGEON;
+                    return new CodecScanner.Classification(UniversalShareCodec.Type.DUNGEON);
                 });
 
         ExecutorService workers = Executors.newFixedThreadPool(8);

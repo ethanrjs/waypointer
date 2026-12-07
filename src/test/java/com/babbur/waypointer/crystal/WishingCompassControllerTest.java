@@ -1,5 +1,6 @@
 package com.babbur.waypointer.crystal;
 
+import com.babbur.waypointer.core.TempMode;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -262,7 +263,7 @@ class WishingCompassControllerTest {
 
         assertTrue(manager.tempWaypointFocusActive());
         assertEquals(1, unrelated.focusedVisibleIndex());
-        assertEquals(Waypoint.TEMP_UNTIL_LEAVE, unrelated.get(1).tempMode());
+        assertEquals(TempMode.UNTIL_LEAVE, unrelated.get(1).tempMode());
         assertTrue(unrelated.get(1).hasFlag(Waypoint.FLAG_THROUGH_WALL));
         assertEquals(695, unrelated.get(1).x());
 

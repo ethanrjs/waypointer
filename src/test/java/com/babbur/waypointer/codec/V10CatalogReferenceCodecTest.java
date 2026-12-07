@@ -23,7 +23,7 @@ class V10CatalogReferenceCodecTest {
     private static final String INLINE_ID = "short-route_id7";
 
     @Test
-    void packed_reference_is_short_and_round_trips_everywhere() throws IOException {
+    void packedReferenceIsShortAndRoundTripsEverywhere() throws IOException {
         String code = UniversalShareCodec.encodeCatalogReference(PACKABLE_ID);
 
         assertTrue(code.startsWith(WaypointCodec.MAGIC));
@@ -48,7 +48,7 @@ class V10CatalogReferenceCodecTest {
     }
 
     @Test
-    void inline_form_covers_other_ids_and_packed_is_mandatory_when_possible() throws IOException {
+    void inlineFormCoversOtherIdsAndPackedIsMandatoryWhenPossible() throws IOException {
         String inline = UniversalShareCodec.encodeCatalogReference(INLINE_ID);
         V10Transport.CheckedFrame frame = V10Transport.probe(
                 inline.substring(WaypointCodec.MAGIC.length()));
@@ -81,18 +81,18 @@ class V10CatalogReferenceCodecTest {
     }
 
     @Test
-    void route_only_decoders_refuse_a_reference_with_a_pointer_to_the_catalog() {
+    void routeOnlyDecodersRefuseAReferenceWithAPointerToTheCatalog() {
         String code = UniversalShareCodec.encodeCatalogReference(PACKABLE_ID);
         IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
                 () -> WaypointCodec.decode(code));
         assertTrue(failure.getMessage().contains("catalog reference"), failure.getMessage());
         assertTrue(failure.getMessage().contains(PACKABLE_ID), failure.getMessage());
-        assertFalse(WaypointCodec.isValidCodec(code));
+        assertFalse(ShareCodes.decodesToWaypoints(code));
         assertThrows(IllegalArgumentException.class, () -> WaypointImporter.importAny(code));
     }
 
     @Test
-    void share_links_are_the_same_share_as_the_code() {
+    void shareLinksAreTheSameShareAsTheCode() {
         for (String link : List.of(
                 "https://waypointermod.com/r/" + PACKABLE_ID,
                 "http://www.waypointermod.com/r/" + PACKABLE_ID + "/",
@@ -116,7 +116,7 @@ class V10CatalogReferenceCodecTest {
     }
 
     @Test
-    void catalog_install_probe_is_bounded_and_uses_current_client_ids() {
+    void catalogInstallProbeIsBoundedAndUsesCurrentClientIds() {
         String code = UniversalShareCodec.encodeCatalogReference(PACKABLE_ID);
 
         assertEquals(PACKABLE_ID,
@@ -141,7 +141,7 @@ class V10CatalogReferenceCodecTest {
     }
 
     @Test
-    void chat_scanner_finds_codes_and_links_as_catalog_pills() {
+    void chatScannerFindsCodesAndLinksAsCatalogPills() {
         String code = UniversalShareCodec.encodeCatalogReference(PACKABLE_ID);
         List<CodecScanner.Match> codeMatches = CodecScanner.scan("try this: " + code + "!");
         assertEquals(1, codeMatches.size());

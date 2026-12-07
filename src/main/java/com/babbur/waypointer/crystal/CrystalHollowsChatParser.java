@@ -1,6 +1,6 @@
 package com.babbur.waypointer.crystal;
 
-import com.babbur.waypointer.chat.CoordScanner;
+import com.babbur.waypointer.text.CoordScanner;
 import com.babbur.waypointer.crystal.compass.Crystal;
 import com.babbur.waypointer.crystal.compass.CrystalState;
 import java.util.ArrayList;
@@ -38,10 +38,15 @@ public final class CrystalHollowsChatParser {
             "^\\s*✦ You placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
     private static final Pattern RECLAIMED = Pattern.compile(
             "^\\s*✦ You reclaimed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
+    // The keeper's exact speaker prefix is not known; a player's line always carries a rank,
+    // level badge or channel prefix ("[312] Name:", "Party > Name:"), which the speaker part
+    // here may not contain.
     private static final Pattern NOT_PLACED = Pattern.compile(
-            ".*: You haven't placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal yet!", Pattern.CASE_INSENSITIVE);
+            "^(?:\\[NPC] )?[^\\[\\]:>]*: You haven't placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal yet!",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern ALREADY_PLACED = Pattern.compile(
-            ".*: You have already placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!", Pattern.CASE_INSENSITIVE);
+            "^(?:\\[NPC] )?[^\\[\\]:>]*: You have already placed the (Amber|Amethyst|Jade|Sapphire|Topaz) Crystal!",
+            Pattern.CASE_INSENSITIVE);
     private static final Pattern LOOT_CRYSTAL = Pattern.compile(
             "^\\s{2,}(Amber|Amethyst|Jade|Sapphire|Topaz) Crystal$", Pattern.CASE_INSENSITIVE);
     private static final Pattern PLAYER_CHAT = Pattern.compile(
@@ -140,7 +145,7 @@ public final class CrystalHollowsChatParser {
         if (structure == null) return List.of();
         List<SharedCoordinate> results = new ArrayList<>();
         for (CoordScanner.Match match : CoordScanner.scanWithPositions(stripped)) {
-            if (insideShareBounds(match.x(), match.y(), match.z())) {
+            if (CrystalHollowsGeometry.insideHollows(match.x(), match.y(), match.z())) {
                 results.add(new SharedCoordinate(structure, match.x(), match.y(), match.z(), "generic"));
             }
         }
@@ -210,7 +215,7 @@ public final class CrystalHollowsChatParser {
             int x = Integer.parseInt(matcher.group(2));
             int y = Integer.parseInt(matcher.group(3));
             int z = Integer.parseInt(matcher.group(4));
-            if (!insideShareBounds(x, y, z)) continue;
+            if (!CrystalHollowsGeometry.insideHollows(x, y, z)) continue;
             CrystalHollowsStructure structure = structureFromLabel(matcher.group(1));
             results.add(new SharedCoordinate(structure, x, y, z, "dsm_sbe"));
         }
@@ -224,7 +229,7 @@ public final class CrystalHollowsChatParser {
             int x = Integer.parseInt(matcher.group(2));
             int y = Integer.parseInt(matcher.group(3));
             int z = Integer.parseInt(matcher.group(4));
-            if (!insideShareBounds(x, y, z)) continue;
+            if (!CrystalHollowsGeometry.insideHollows(x, y, z)) continue;
             CrystalHollowsStructure structure = structureFromLabel(matcher.group(1));
             if (structure == null) structure = structureFromChat(text);
             results.add(new SharedCoordinate(structure, x, y, z, tag));
@@ -237,10 +242,6 @@ public final class CrystalHollowsChatParser {
         if (!matcher.find()) return Optional.empty();
         Crystal crystal = Crystal.valueOf(matcher.group(1).toUpperCase(Locale.ROOT));
         return Optional.of(new CrystalUpdate(crystal, state, false));
-    }
-
-    private static boolean insideShareBounds(int x, int y, int z) {
-        return x >= 201 && x <= 824 && z >= 201 && z <= 824 && y >= 30 && y <= 189;
     }
 
     private static String clean(String text) {

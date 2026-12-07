@@ -1,20 +1,23 @@
 package com.babbur.waypointer.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.dungeon.DungeonRoomWaypointPlacement;
 import com.babbur.waypointer.dungeon.DungeonWaypointType;
 import com.babbur.waypointer.input.WaypointAddFlow;
 import com.babbur.waypointer.placement.PlayerWaypointPlacement;
+import com.babbur.waypointer.render.LabelText;
+import com.babbur.waypointer.screen.ui.Rect;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Tooltips;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -26,7 +29,20 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER_STRONG;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.DANGER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
+import static com.babbur.waypointer.screen.GuiTokens.opticalTextY;
+import static com.babbur.waypointer.screen.GuiTokens.styledButton;
+import static com.babbur.waypointer.screen.GuiTokens.styledCheckbox;
 
 public final class AddNamedWaypointScreen extends Screen {
 
@@ -34,28 +50,42 @@ public final class AddNamedWaypointScreen extends Screen {
     private static final int PANEL_H = 98;
     private static final int OPTIONS_PANEL_H = 158;
     private static final int DUNGEON_OPTIONS_PANEL_H = 174;
-    private static final int KEY_ENTER = InputCompat.KEY_ENTER;
-    private static final int KEY_KP_ENTER = InputCompat.KEY_KP_ENTER;
+    private static final int NAME_BOX_Y = 34;
+    private static final int OPTIONS_Y = 66;
+    private static final int DUNGEON_TYPE_LABEL_Y = 91;
+    private static final int DUNGEON_TYPE_ROW_Y = 104;
+    private static final int FOOTER_BUTTON_W = 70;
     private static final int MAX_NAME_LENGTH = 64;
     private static final int DUNGEON_TYPE_BUTTON_SIZE = 20;
     private static final int DUNGEON_TYPE_ROW_WIDTH = PANEL_W - PAD_OUTER * 2;
+    private static final int DUNGEON_TYPE_SELECTED_FILL = 0xFF2D6B3E;
+    private static final int DUNGEON_TYPE_HOVER_FILL = 0xFF303844;
+    private static final int DUNGEON_TYPE_IDLE_FILL = 0xFF20242A;
+
     private static String rememberedDungeonRoomKey;
     private static DungeonWaypointType rememberedDungeonType;
+
+    /**
+     * Where the waypoint goes when it is not placed at the player: the block, its exact
+     * (precise) position for small subwaypoints, and the flags to start from.
+     */
+    record FixedPosition(int x, int y, int z, int preciseX, int preciseY, int preciseZ, int flags) {
+        static FixedPosition atBlock(int x, int y, int z, int flags) {
+            return new FixedPosition(x, y, z, x * Waypoint.PRECISE_SCALE, y * Waypoint.PRECISE_SCALE,
+                    z * Waypoint.PRECISE_SCALE, flags);
+        }
+    }
+
+    record CreationOptions(boolean subwaypoint, boolean small) {}
 
     private final Screen parent;
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final WaypointGroup targetGroup;
-    private final boolean useFixedPosition;
+    /** Null when the waypoint is placed where the player stands. */
+    private final FixedPosition fixed;
     private final String fixedDungeonRoomIdentity;
-    private final int fixedX;
-    private final int fixedY;
-    private final int fixedZ;
-    private final int fixedFlags;
     private final boolean showSubtypeOptions;
-    private final int fixedPreciseX;
-    private final int fixedPreciseY;
-    private final int fixedPreciseZ;
     private final boolean subwaypointAvailable;
     private final boolean showDungeonTypes;
     private final String dungeonRoomKey;
@@ -69,28 +99,17 @@ public final class AddNamedWaypointScreen extends Screen {
     private DungeonWaypointType selectedDungeonType;
     private WaypointGroup previewGroup;
     private Component placementError;
+    private int panelX;
+    private int panelY;
+    private int panelH;
 
     public AddNamedWaypointScreen(Screen parent, ActiveGroupManager manager,
                                   WaypointerConfig config, WaypointGroup targetGroup) {
-        this(parent, manager, config, targetGroup, false, 0, 0, 0, 0);
+        this(parent, manager, config, targetGroup, null, false);
     }
 
-    private AddNamedWaypointScreen(Screen parent, ActiveGroupManager manager,
-                                   WaypointerConfig config, WaypointGroup targetGroup,
-                                   boolean useFixedPosition, int fixedX, int fixedY, int fixedZ,
-                                   int fixedFlags) {
-        this(parent, manager, config, targetGroup, useFixedPosition,
-                fixedX, fixedY, fixedZ, fixedFlags, false,
-                fixedX * Waypoint.PRECISE_SCALE,
-                fixedY * Waypoint.PRECISE_SCALE,
-                fixedZ * Waypoint.PRECISE_SCALE);
-    }
-
-    private AddNamedWaypointScreen(Screen parent, ActiveGroupManager manager,
-                                   WaypointerConfig config, WaypointGroup targetGroup,
-                                   boolean useFixedPosition, int fixedX, int fixedY, int fixedZ,
-                                   int fixedFlags, boolean showSubtypeOptions,
-                                   int fixedPreciseX, int fixedPreciseY, int fixedPreciseZ) {
+    private AddNamedWaypointScreen(Screen parent, ActiveGroupManager manager, WaypointerConfig config,
+                                   WaypointGroup targetGroup, FixedPosition fixed, boolean showSubtypeOptions) {
         super(Component.translatable(showSubtypeOptions
                 ? "waypointer.screen.add_named.title.waypoint"
                 : "waypointer.screen.add_named.title.named"));
@@ -98,27 +117,18 @@ public final class AddNamedWaypointScreen extends Screen {
         this.manager = manager;
         this.config = config;
         this.targetGroup = targetGroup;
-        this.useFixedPosition = useFixedPosition;
-        this.fixedDungeonRoomIdentity = useFixedPosition && targetGroup != null
-                && targetGroup.routeKind() == WaypointGroup.RouteKind.DUNGEON
-                ? currentDungeonRoomIdentity() : null;
-        this.fixedX = fixedX;
-        this.fixedY = fixedY;
-        this.fixedZ = fixedZ;
-        this.fixedFlags = fixedFlags;
-        this.showSubtypeOptions = showSubtypeOptions;
-        this.fixedPreciseX = fixedPreciseX;
-        this.fixedPreciseY = fixedPreciseY;
-        this.fixedPreciseZ = fixedPreciseZ;
-        this.subwaypointAvailable = canCreateSubwaypoint(targetGroup);
-        this.showDungeonTypes = showSubtypeOptions
-                && targetGroup != null
+        this.fixed = fixed;
+        boolean dungeonTarget = targetGroup != null
                 && targetGroup.routeKind() == WaypointGroup.RouteKind.DUNGEON;
-        this.dungeonRoomKey = showDungeonTypes
-                ? dungeonRoomSelectionKey(targetGroup, currentDungeonRoomIdentity())
-                : null;
+        String roomIdentity = dungeonTarget ? currentDungeonRoomIdentity() : null;
+        this.fixedDungeonRoomIdentity = fixed != null ? roomIdentity : null;
+        this.showSubtypeOptions = showSubtypeOptions;
+        this.subwaypointAvailable = canCreateSubwaypoint(targetGroup);
+        this.showDungeonTypes = showSubtypeOptions && dungeonTarget;
+        this.dungeonRoomKey = showDungeonTypes ? dungeonRoomSelectionKey(targetGroup, roomIdentity) : null;
+        int baseFlags = fixed == null ? 0 : fixed.flags();
         this.selectedDungeonType = showDungeonTypes
-                ? selectionForRoom(dungeonRoomKey, DungeonWaypointType.firstType(fixedFlags))
+                ? selectionForRoom(dungeonRoomKey, DungeonWaypointType.firstType(baseFlags))
                 : null;
     }
 
@@ -137,8 +147,8 @@ public final class AddNamedWaypointScreen extends Screen {
     public static void openAt(Screen parent, ActiveGroupManager manager,
                               WaypointerConfig config, WaypointGroup targetGroup,
                               int x, int y, int z, int flags) {
-        MinecraftCompat.setScreen(Minecraft.getInstance(),
-                new AddNamedWaypointScreen(parent, manager, config, targetGroup, true, x, y, z, flags));
+        MinecraftCompat.setScreen(Minecraft.getInstance(), new AddNamedWaypointScreen(parent, manager, config,
+                targetGroup, FixedPosition.atBlock(x, y, z, flags), false));
     }
 
     public static void openWhereLooking(Screen parent, ActiveGroupManager manager,
@@ -146,79 +156,75 @@ public final class AddNamedWaypointScreen extends Screen {
                                         int x, int y, int z,
                                         int preciseX, int preciseY, int preciseZ,
                                         int flags) {
-        MinecraftCompat.setScreen(Minecraft.getInstance(),
-                new AddNamedWaypointScreen(parent, manager, config, targetGroup,
-                        true, x, y, z, flags, true, preciseX, preciseY, preciseZ));
+        MinecraftCompat.setScreen(Minecraft.getInstance(), new AddNamedWaypointScreen(parent, manager, config,
+                targetGroup, new FixedPosition(x, y, z, preciseX, preciseY, preciseZ, flags), true));
     }
 
     @Override
     protected void init() {
-        int panelX = (width - PANEL_W) / 2;
-        int panelH = panelHeight();
-        int panelY = (height - panelH) / 2;
+        panelH = panelHeight();
+        panelX = (width - PANEL_W) / 2;
+        panelY = (height - panelH) / 2;
         int inner = panelX + PAD_OUTER;
         int fieldW = PANEL_W - PAD_OUTER * 2;
 
-        nameBox = new EditBox(font, inner, panelY + 34, fieldW, BTN_H,
+        nameBox = new EditBox(font, inner, panelY + NAME_BOX_Y, fieldW, BTN_H,
                 Component.translatable("waypointer.screen.add_named.name"));
         nameBox.setMaxLength(MAX_NAME_LENGTH);
         nameBox.setValue(enteredName);
         nameBox.setResponder(this::onNameEdited);
         EditBox box = nameBox;
-        nameBox.addFormatter((visible, offset) -> com.babbur.waypointer.render.LabelText.editorPreview(
-                box.getValue(), offset, visible.length(), ACCENT & 0xFFFFFF));
+        nameBox.addFormatter((visible, offset) -> LabelText.editorPreview(
+                box.getValue(), offset, visible.length(), Theme.ACCENT & 0xFFFFFF));
         addRenderableWidget(nameBox);
 
         if (showSubtypeOptions) {
-            int optionsY = panelY + 66;
-            Component subwaypointLabel = Component.translatable(
-                    "waypointer.screen.add_named.subwaypoint");
-            int subwaypointBoxX = inner + font.width(subwaypointLabel) + GAP_TIGHT;
+            int optionsY = panelY + OPTIONS_Y;
+            int subwaypointBoxX = subwaypointBoxX();
             subwaypointCheckbox = styledCheckbox(subwaypointBoxX, optionsY, BTN_H,
-                    subwaypointLabel, subwaypointSelected,
-                    this::onSubwaypointChanged, null);
+                    subwaypointLabel(), subwaypointSelected, this::onSubwaypointChanged, null);
             addRenderableWidget(subwaypointCheckbox);
 
-            int smallLabelX = subwaypointBoxX + BTN_H + GAP_SECTION;
-            Component smallLabel = Component.translatable("waypointer.screen.add_named.small");
-            int smallBoxX = smallLabelX + font.width(smallLabel) + GAP_TIGHT;
+            int smallBoxX = smallLabelX() + font.width(smallLabel()) + GAP_TIGHT;
             smallCheckbox = styledCheckbox(smallBoxX, optionsY, BTN_H,
-                    smallLabel, smallSelected,
-                    this::onSmallChanged, null);
+                    smallLabel(), smallSelected, this::onSmallChanged, null);
             addRenderableWidget(smallCheckbox);
             updateSubtypeControls();
         }
 
         int footerY = panelY + panelH - BTN_H - PAD_OUTER / 2;
-        addRenderableWidget(styledButton(
-                panelX + PANEL_W - PAD_OUTER - 140 - GAP, footerY, 70, BTN_H,
-                Component.translatable("gui.cancel"), this::onCancelButtonClicked, null));
-        Button confirmButton = styledButton(
-                panelX + PANEL_W - PAD_OUTER - 70, footerY, 70, BTN_H,
-                Component.translatableWithFallback(
-                        "waypointer.screen.add_named.confirm", "Confirm"),
-                this::onConfirmButtonClicked, null);
-        addRenderableWidget(confirmButton);
+        int confirmX = panelX + PANEL_W - PAD_OUTER - FOOTER_BUTTON_W;
+        addRenderableWidget(styledButton(confirmX - GAP - FOOTER_BUTTON_W, footerY, FOOTER_BUTTON_W, BTN_H,
+                Component.translatable("gui.cancel"), button -> onClose(), null));
+        addRenderableWidget(styledButton(confirmX, footerY, FOOTER_BUTTON_W, BTN_H,
+                Component.translatable("waypointer.screen.add_named.confirm"), button -> createAndClose(), null));
         updatePreview();
     }
 
     @Override
     protected void setInitialFocus() {
-        if (nameBox != null) {
-            setInitialFocus(nameBox);
-            return;
-        }
-        super.setInitialFocus();
+        setInitialFocus(nameBox);
+    }
+
+    private Component subwaypointLabel() {
+        return Component.translatable("waypointer.screen.add_named.subwaypoint");
+    }
+
+    private Component smallLabel() {
+        return Component.translatable("waypointer.screen.add_named.small");
+    }
+
+    private int subwaypointBoxX() {
+        return panelX + PAD_OUTER + font.width(subwaypointLabel()) + GAP_TIGHT;
+    }
+
+    private int smallLabelX() {
+        return subwaypointBoxX() + BTN_H + GAP_SECTION;
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-        g.fill(0, 0, width, height, 0x80000000);
-
-        int panelX = (width - PANEL_W) / 2;
-        int panelH = panelHeight();
-        int panelY = (height - panelH) / 2;
-        g.fill(panelX, panelY, panelX + PANEL_W, panelY + panelH, GuiTokens.panel(SURFACE));
+        Surfaces.dialog(g, width, height, panelX, panelY, panelX + PANEL_W, panelY + panelH);
         g.text(font, getTitle(), panelX + PAD_OUTER, panelY + PAD_OUTER, TEXT, false);
         if (placementError != null) {
             int errorY = panelY + panelH + GAP;
@@ -229,71 +235,50 @@ public final class AddNamedWaypointScreen extends Screen {
         }
 
         if (showSubtypeOptions) {
-            int optionsY = panelY + 66;
-            int labelY = opticalTextY(optionsY, BTN_H);
-            int inner = panelX + PAD_OUTER;
-            Component subwaypointLabel = Component.translatable(
-                    "waypointer.screen.add_named.subwaypoint");
-            int subwaypointBoxX = inner + font.width(subwaypointLabel) + GAP_TIGHT;
-            int smallLabelX = subwaypointBoxX + BTN_H + GAP_SECTION;
-            g.text(font, subwaypointLabel, inner, labelY,
+            int labelY = opticalTextY(panelY + OPTIONS_Y, BTN_H);
+            g.text(font, subwaypointLabel(), panelX + PAD_OUTER, labelY,
                     subwaypointAvailable ? TEXT : TEXT_MUTED, false);
-            g.text(font, Component.translatable("waypointer.screen.add_named.small"),
-                    smallLabelX, labelY,
-                    subwaypointSelected ? TEXT : TEXT_MUTED, false);
+            g.text(font, smallLabel(), smallLabelX(), labelY, subwaypointSelected ? TEXT : TEXT_MUTED, false);
         }
         if (showDungeonTypes) {
             Component selectedType = selectedDungeonType == null
                     ? Component.translatable("waypointer.screen.add_named.none")
                     : Component.literal(selectedDungeonType.label());
             g.text(font, Component.translatable("waypointer.screen.add_named.waypoint_type", selectedType),
-                    panelX + PAD_OUTER, panelY + 91, TEXT_DIM, false);
+                    panelX + PAD_OUTER, panelY + DUNGEON_TYPE_LABEL_Y, TEXT_DIM, false);
         }
 
         super.extractRenderState(g, mouseX, mouseY, partial);
         if (showDungeonTypes) {
-            renderDungeonTypes(g, mouseX, mouseY);
             int hoveredType = dungeonTypeAt(mouseX, mouseY);
+            renderDungeonTypes(g, hoveredType);
             if (hoveredType >= 0) {
-                renderDungeonTypeTooltip(g,
-                        DungeonWaypointType.values()[hoveredType].label(), mouseX, mouseY);
+                Tooltips.show(g, font, Component.literal(DungeonWaypointType.values()[hoveredType].label()),
+                        mouseX, mouseY);
             }
         }
     }
 
+    /** Enter creates the waypoint only from the name box; on a focused button or box it presses that. */
     @Override
     public boolean keyPressed(KeyEvent event) {
-        int key = event.key();
-        if ((key == KEY_ENTER || key == KEY_KP_ENTER) && !(getFocused() instanceof Button)) {
+        boolean enter = event.key() == InputCompat.KEY_ENTER || event.key() == InputCompat.KEY_KP_ENTER;
+        if (enter && (getFocused() == null || getFocused() == nameBox)) {
             createAndClose();
             return true;
         }
         return super.keyPressed(event);
     }
 
-    private void onCancelButtonClicked(Button button) {
-        onClose();
-    }
-
-    private void onConfirmButtonClicked(Button button) {
-        createAndClose();
-    }
-
     private void createAndClose() {
-        String draft = nameBox == null ? enteredName : nameBox.getValue();
-        String name = sanitizeWaypointName(draft);
+        String name = sanitizeWaypointName(nameBox == null ? enteredName : nameBox.getValue());
+        CreationOptions options = creationOptions(subwaypointAvailable, subwaypointSelected, smallSelected);
 
-        int x;
-        int y;
-        int z;
+        Waypoint waypoint;
         int flags = 0;
-        CreationOptions options = creationOptions(
-                subwaypointAvailable, subwaypointSelected, smallSelected);
-        if (useFixedPosition) {
-            x = fixedX;
-            y = fixedY;
-            z = fixedZ;
-            flags = creationFlags(fixedFlags, options, selectedDungeonType);
+        if (fixed != null) {
+            flags = creationFlags(fixed.flags(), options, selectedDungeonType);
+            waypoint = fixedWaypoint(name, flags, options.small());
         } else {
             LocalPlayer player = Minecraft.getInstance().player;
             if (player == null) {
@@ -302,33 +287,18 @@ public final class AddNamedWaypointScreen extends Screen {
             }
             PlayerWaypointPlacement.BlockPosition pos = PlayerWaypointPlacement.fromPlayer(
                     player.getX(), player.getY(), player.getZ(), config);
-            x = pos.x();
-            y = pos.y();
-            z = pos.z();
+            waypoint = new Waypoint(pos.x(), pos.y(), pos.z(), name, config.defaultWaypointColor(), flags, 0.0);
         }
         WaypointGroup target = targetGroup == null
                 ? manager.getOrCreateActiveGroup(config.skipAheadMechanicEnabled())
                 : targetGroup;
-        if (useFixedPosition && target.routeKind() == WaypointGroup.RouteKind.DUNGEON
+        if (fixed != null && target.routeKind() == WaypointGroup.RouteKind.DUNGEON
                 && !Objects.equals(fixedDungeonRoomIdentity, currentDungeonRoomIdentity())) {
             placementError = DungeonRoomWaypointPlacement.unavailableMessage();
             return;
         }
 
-        Waypoint waypoint;
-        if (useFixedPosition && options.small()) {
-            waypoint = new Waypoint(
-                    Math.floorDiv(fixedPreciseX, Waypoint.PRECISE_SCALE),
-                    Math.floorDiv(fixedPreciseY, Waypoint.PRECISE_SCALE),
-                    Math.floorDiv(fixedPreciseZ, Waypoint.PRECISE_SCALE),
-                    name, config.defaultWaypointColor(), flags, 0.0,
-                    Waypoint.TEMP_NONE, 0L,
-                    fixedPreciseX, fixedPreciseY, fixedPreciseZ);
-        } else {
-            waypoint = new Waypoint(x, y, z, name,
-                    config.defaultWaypointColor(), flags, 0.0);
-        }
-        Waypoint stored = useFixedPosition
+        Waypoint stored = fixed != null
                 ? DungeonRoomWaypointPlacement.toStoredWaypoint(target, waypoint)
                 : DungeonRoomWaypointPlacement.editorDefaultWaypoint(target, waypoint);
         if (stored == null) {
@@ -336,11 +306,25 @@ public final class AddNamedWaypointScreen extends Screen {
             return;
         }
         target.add(stored);
-        new WaypointAddFlow().afterWaypointAdded(target, target.size() - 1,
+        new WaypointAddFlow(manager).afterWaypointAdded(target, target.size() - 1,
                 config.showWaypointChatShareButtons());
         manager.fireDataChanged();
 
         onClose();
+    }
+
+    /** The waypoint at the fixed position; a small subwaypoint keeps the exact looked-at point. */
+    private Waypoint fixedWaypoint(String name, int flags, boolean small) {
+        if (small) {
+            return new Waypoint(
+                    Math.floorDiv(fixed.preciseX(), Waypoint.PRECISE_SCALE),
+                    Math.floorDiv(fixed.preciseY(), Waypoint.PRECISE_SCALE),
+                    Math.floorDiv(fixed.preciseZ(), Waypoint.PRECISE_SCALE),
+                    name, config.defaultWaypointColor(), flags, 0.0,
+                    TempMode.NONE, 0L,
+                    fixed.preciseX(), fixed.preciseY(), fixed.preciseZ());
+        }
+        return new Waypoint(fixed.x(), fixed.y(), fixed.z(), name, config.defaultWaypointColor(), flags, 0.0);
     }
 
     private void onNameEdited(String value) {
@@ -350,11 +334,7 @@ public final class AddNamedWaypointScreen extends Screen {
 
     private void onSubwaypointChanged(boolean selected) {
         subwaypointSelected = subwaypointAvailable && selected;
-        if (!subwaypointSelected && smallSelected) {
-            smallSelected = false;
-            rebuildWidgets();
-            return;
-        }
+        if (!subwaypointSelected && smallCheckbox != null) smallCheckbox.setSelected(false);
         updateSubtypeControls();
         updatePreview();
     }
@@ -400,7 +380,7 @@ public final class AddNamedWaypointScreen extends Screen {
     }
 
     static DungeonWaypointType toggleDungeonType(DungeonWaypointType selected,
-                                                   DungeonWaypointType clicked) {
+                                                 DungeonWaypointType clicked) {
         return selected == clicked ? null : clicked;
     }
 
@@ -412,6 +392,7 @@ public final class AddNamedWaypointScreen extends Screen {
         return group.zoneId();
     }
 
+    /** The type remembered for this room, or {@code suggestedType} on entering a different room. */
     static synchronized DungeonWaypointType selectionForRoom(
             String roomKey, DungeonWaypointType suggestedType) {
         if (!Objects.equals(rememberedDungeonRoomKey, roomKey)) {
@@ -426,11 +407,6 @@ public final class AddNamedWaypointScreen extends Screen {
         rememberedDungeonType = type;
     }
 
-    static synchronized void resetRememberedSelectionForTests() {
-        rememberedDungeonRoomKey = null;
-        rememberedDungeonType = null;
-    }
-
     static String sanitizeWaypointName(String rawName) {
         String trimmed = rawName == null ? "" : rawName.trim();
         return trimmed.length() > MAX_NAME_LENGTH
@@ -439,7 +415,7 @@ public final class AddNamedWaypointScreen extends Screen {
     }
 
     private void updatePreview() {
-        if (!showSubtypeOptions || manager == null || targetGroup == null) return;
+        if (!showSubtypeOptions || targetGroup == null || fixed == null) return;
 
         if (previewGroup == null) {
             previewGroup = WaypointGroup.create("Waypoint preview", targetGroup.zoneId());
@@ -457,20 +433,9 @@ public final class AddNamedWaypointScreen extends Screen {
             manager.setWaypointPreview(previewGroup);
         }
 
-        CreationOptions options = creationOptions(
-                subwaypointAvailable, subwaypointSelected, smallSelected);
-        int flags = creationFlags(fixedFlags, options, selectedDungeonType);
-        String previewName = enteredName == null ? "" : enteredName.trim();
-        Waypoint preview = options.small()
-                ? new Waypoint(
-                        Math.floorDiv(fixedPreciseX, Waypoint.PRECISE_SCALE),
-                        Math.floorDiv(fixedPreciseY, Waypoint.PRECISE_SCALE),
-                        Math.floorDiv(fixedPreciseZ, Waypoint.PRECISE_SCALE),
-                        previewName, config.defaultWaypointColor(), flags, 0.0,
-                        Waypoint.TEMP_NONE, 0L,
-                        fixedPreciseX, fixedPreciseY, fixedPreciseZ)
-                : new Waypoint(fixedX, fixedY, fixedZ, previewName,
-                        config.defaultWaypointColor(), flags, 0.0);
+        CreationOptions options = creationOptions(subwaypointAvailable, subwaypointSelected, smallSelected);
+        int flags = creationFlags(fixed.flags(), options, selectedDungeonType);
+        Waypoint preview = fixedWaypoint(enteredName.trim(), flags, options.small());
 
         List<Waypoint> previewWaypoints = new ArrayList<>(targetGroup.size() + 1);
         for (Waypoint stored : targetGroup.waypoints()) {
@@ -482,14 +447,13 @@ public final class AddNamedWaypointScreen extends Screen {
     }
 
     private void clearPreview() {
-        if (previewGroup == null || manager == null) return;
+        if (previewGroup == null) return;
         manager.clearWaypointPreview(previewGroup);
         previewGroup = null;
     }
 
     private static String currentDungeonRoomIdentity() {
-        var tracker = WaypointerClient.dungeonTracker();
-        var room = tracker == null ? null : tracker.currentRoom();
+        var room = DungeonRoomWaypointPlacement.currentRoom();
         return room == null ? null : room.identityKey();
     }
 
@@ -498,7 +462,7 @@ public final class AddNamedWaypointScreen extends Screen {
     }
 
     private int dungeonTypeRowY() {
-        return (height - panelHeight()) / 2 + 104;
+        return panelY + DUNGEON_TYPE_ROW_Y;
     }
 
     static int dungeonTypeCellX(int rowX, int typeIndex) {
@@ -509,64 +473,42 @@ public final class AddNamedWaypointScreen extends Screen {
     }
 
     private int dungeonTypeAt(double mouseX, double mouseY) {
-        return dungeonTypeAt(showDungeonTypes, dungeonTypeRowX(), dungeonTypeRowY(),
-                mouseX, mouseY);
+        return dungeonTypeAt(showDungeonTypes, dungeonTypeRowX(), dungeonTypeRowY(), mouseX, mouseY);
     }
 
     static int dungeonTypeAt(boolean showDungeonTypes, int rowX, int rowY,
                              double mouseX, double mouseY) {
         if (!showDungeonTypes) return -1;
         for (int i = 0; i < DungeonWaypointType.values().length; i++) {
-            int x = dungeonTypeCellX(rowX, i);
-            if (mouseX >= x && mouseX < x + DUNGEON_TYPE_BUTTON_SIZE
-                    && mouseY >= rowY && mouseY < rowY + DUNGEON_TYPE_BUTTON_SIZE) {
+            if (Rect.contains(dungeonTypeCellX(rowX, i), rowY,
+                    DUNGEON_TYPE_BUTTON_SIZE, DUNGEON_TYPE_BUTTON_SIZE, mouseX, mouseY)) {
                 return i;
             }
         }
         return -1;
     }
 
-    private void renderDungeonTypes(GuiGraphicsExtractor g, int mouseX, int mouseY) {
+    private void renderDungeonTypes(GuiGraphicsExtractor g, int hoveredType) {
         int rowX = dungeonTypeRowX();
         int rowY = dungeonTypeRowY();
         DungeonWaypointType[] types = DungeonWaypointType.values();
+        int size = DUNGEON_TYPE_BUTTON_SIZE;
         for (int i = 0; i < types.length; i++) {
             DungeonWaypointType type = types[i];
             int x = dungeonTypeCellX(rowX, i);
             boolean active = type == selectedDungeonType;
-            boolean hovered = dungeonTypeAt(mouseX, mouseY) == i;
-            int border = hovered ? 0xB0FFFFFF : BORDER;
-            int fill = active ? 0xFF2D6B3E : hovered ? 0xFF303844 : 0xFF20242A;
-            g.fill(x, rowY, x + DUNGEON_TYPE_BUTTON_SIZE,
-                    rowY + DUNGEON_TYPE_BUTTON_SIZE, border);
-            g.fill(x + 1, rowY + 1, x + DUNGEON_TYPE_BUTTON_SIZE - 1,
-                    rowY + DUNGEON_TYPE_BUTTON_SIZE - 1, fill);
-            renderDungeonTypeIcon(g, x, rowY, type, active || hovered ? TEXT : TEXT_DIM);
+            boolean hovered = hoveredType == i;
+            int fill = active ? DUNGEON_TYPE_SELECTED_FILL : hovered ? DUNGEON_TYPE_HOVER_FILL : DUNGEON_TYPE_IDLE_FILL;
+            g.fill(x, rowY, x + size, rowY + size, hovered ? BORDER_STRONG : BORDER);
+            g.fill(x + 1, rowY + 1, x + size - 1, rowY + size - 1, fill);
+            Icons.drawCentered(g, Icons.forDungeonType(type), x, rowY, size, size,
+                    active || hovered ? TEXT : TEXT_DIM);
         }
-    }
-
-    private void renderDungeonTypeIcon(GuiGraphicsExtractor g, int x, int y,
-                                       DungeonWaypointType type, int color) {
-        Icons.drawCentered(g, Icons.forDungeonType(type), x, y,
-                DUNGEON_TYPE_BUTTON_SIZE, DUNGEON_TYPE_BUTTON_SIZE, color);
-    }
-
-    private void renderDungeonTypeTooltip(GuiGraphicsExtractor g, String text,
-                                          int mouseX, int mouseY) {
-        int pad = 4;
-        int tooltipW = font.width(text) + pad * 2;
-        int tooltipH = font.lineHeight + pad * 2;
-        int x = Math.max(PAD_OUTER,
-                Math.min(mouseX + 12, width - PAD_OUTER - tooltipW));
-        int y = Math.max(PAD_OUTER,
-                Math.min(mouseY + 12, height - PAD_OUTER - tooltipH));
-        GuiTokens.drawTooltipPanel(g, x, y, x + tooltipW, y + tooltipH);
-        g.text(font, text, x + pad, y + pad, TEXT, false);
     }
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == InputConstants.MOUSE_BUTTON_LEFT) {
+        if (event.button() == InputCompat.MOUSE_BUTTON_LEFT) {
             int typeIndex = dungeonTypeAt(event.x(), event.y());
             if (typeIndex >= 0) {
                 selectedDungeonType = toggleDungeonType(
@@ -593,12 +535,12 @@ public final class AddNamedWaypointScreen extends Screen {
 
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-        if (GuiTokens.extractSeeThroughBackground(g, width, height)) return;
+        if (Surfaces.seeThroughBackground(g, width, height)) return;
         super.extractBackground(g, mouseX, mouseY, partial);
     }
 
     @Override
-    public boolean isPauseScreen() { return false; }
-
-    record CreationOptions(boolean subwaypoint, boolean small) {}
+    public boolean isPauseScreen() {
+        return false;
+    }
 }

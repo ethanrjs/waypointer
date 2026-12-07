@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.util.MathUtil;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -47,8 +48,8 @@ public final class LabelText {
 
     public static FormattedCharSequence editorPreview(String value, int offset, int length, int accentRgb) {
         Style[] styles = editorStyles(value, accentRgb);
-        int start = Math.max(0, Math.min(offset, value.length()));
-        int end = Math.max(start, Math.min(value.length(), offset + length));
+        int start = MathUtil.clampLowWins(offset, 0, value.length());
+        int end = MathUtil.clampLowWins(offset + length, start, value.length());
         List<FormattedCharSequence> parts = new ArrayList<>();
         int runStart = start;
         for (int i = start + 1; i <= end; i++) {

@@ -1,45 +1,26 @@
 package com.babbur.waypointer.color;
 
-import com.babbur.waypointer.core.Waypoint;
-import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.util.MathUtil;
 
 public final class GradientColorizer {
 
     private GradientColorizer() {}
 
-    public static void apply(WaypointGroup group) {
-        int n = group.size();
-        if (n == 0) return;
-        int mainCount = group.mainWaypointCount();
-        if (mainCount == 0) return;
+    /** A start-to-end colour ramp interpolated in HSL, taking the short way round the hue circle. */
+    public static Gradient between(int startRgb, int endRgb) {
+        return new Gradient(hueOf(startRgb), satOf(startRgb), lightOf(startRgb),
+                hueOf(endRgb), satOf(endRgb), lightOf(endRgb));
+    }
 
-        int startRgb = group.gradientStartColor();
-        int endRgb   = group.gradientEndColor();
-        float sh = hueOf(startRgb),  ss = satOf(startRgb),  sl = lightOf(startRgb);
-        float eh = hueOf(endRgb),    es = satOf(endRgb),    el = lightOf(endRgb);
-
-        int mainOrdinal = 0;
-        int currentMainColor = group.get(0).color();
-        for (int i = 0; i < n; i++) {
-            Waypoint w = group.get(i);
-            if (w.isSubwaypoint()) {
-                if (!w.hasFlag(Waypoint.FLAG_LOCKED_COLOR) && w.color() != currentMainColor) {
-                    group.set(i, w.withColor(currentMainColor));
-                }
-                continue;
-            }
-
-            mainOrdinal++;
-            float t = mainCount == 1 ? 0f : (float) (mainOrdinal - 1) / (mainCount - 1);
-            int rgb = hslToRgb(
-                    lerpHueShortWay(sh, eh, t),
-                    lerp(ss, es, t),
-                    lerp(sl, el, t));
-            currentMainColor = w.hasFlag(Waypoint.FLAG_LOCKED_COLOR) ? w.color() : rgb;
-            if (!w.hasFlag(Waypoint.FLAG_LOCKED_COLOR) && rgb != w.color()) {
-                group.set(i, w.withColor(rgb));
-            }
+    public record Gradient(float startHue, float startSaturation, float startLightness,
+                           float endHue, float endSaturation, float endLightness) {
+        /** The colour of step {@code index} (from 0) of {@code count} evenly spaced steps. */
+        public int colorAt(int index, int count) {
+            float t = count <= 1 ? 0f : (float) index / (count - 1);
+            return hslToRgb(
+                    lerpHueShortWay(startHue, endHue, t),
+                    lerp(startSaturation, endSaturation, t),
+                    lerp(startLightness, endLightness, t));
         }
     }
 

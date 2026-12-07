@@ -17,14 +17,14 @@ class RouteDragPreviewTest {
         WaypointGroup b = new WaypointGroup("b", "B", "hub");
         WaypointGroup c = new WaypointGroup("c", "C", "hub");
         manager.addAll(List.of(a, b, c));
-        List<WaypointerRouteList.Row> rows = List.of(row(a), row(b), row(c));
+        List<RouteListRows.Row> rows = List.of(row(a), row(b), row(c));
         for (String before : new String[]{"b", "c", null}) {
             var preview = WaypointerRouteList.previewRows(rows, manager, "a",
                     new WaypointerRouteList.DropTarget(null, before));
             int slot = before == null ? 2 : before.equals("b") ? 0 : 1;
             assertNull(preview.get(slot));
             assertEquals(List.of(b, c), preview.stream().filter(r -> r != null)
-                    .map(WaypointerRouteList.Row::group).toList());
+                    .map(RouteListRows.Row::group).toList());
             assertEquals(List.of(a, b, c), manager.allGroupsList());
         }
         var upward = WaypointerRouteList.previewRows(rows, manager, "c",
@@ -44,7 +44,7 @@ class RouteDragPreviewTest {
         manager.addAll(List.of(a, b));
         RouteFolder folder = new RouteFolder("folder", "Folder", "hub", false);
         manager.addFolder(folder, List.of("b"));
-        var header = WaypointerRouteList.Row.folder(folder, 1, false);
+        var header = RouteListRows.Row.folder(folder, 1, false);
         var preview = WaypointerRouteList.previewRows(List.of(header, row(b), row(a)),
                 manager, "a", new WaypointerRouteList.DropTarget("folder", null));
         assertEquals(header, preview.getFirst());
@@ -60,7 +60,7 @@ class RouteDragPreviewTest {
         assertNull(unfiled.getLast());
     }
 
-    private static WaypointerRouteList.Row row(WaypointGroup group) {
-        return WaypointerRouteList.Row.group(null, group, false, false);
+    private static RouteListRows.Row row(WaypointGroup group) {
+        return RouteListRows.Row.group(null, group, false, false);
     }
 }

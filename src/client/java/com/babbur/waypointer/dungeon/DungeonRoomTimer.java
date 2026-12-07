@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 public final class DungeonRoomTimer {
@@ -25,15 +26,17 @@ public final class DungeonRoomTimer {
                             DungeonConfig config) {
         this.manager = manager;
         this.tracker = tracker;
-        this.config = config;
+        this.config = Objects.requireNonNull(config, "config");
     }
 
     public void install() {
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
+        // A queue straight into the next run keeps the dungeon zone, so the tick never sees a gap.
+        tracker.addRunResetListener(clock::clear);
     }
 
     private void onTick(Minecraft mc) {
-        if (config == null || !config.enabled() || !tracker.inDungeon()) {
+        if (!config.enabled() || !tracker.inDungeon()) {
             clock.clear();
             return;
         }
@@ -54,15 +57,12 @@ public final class DungeonRoomTimer {
     static Component message(String roomName, long elapsed, long previousBest, boolean newBest) {
         String time = seconds(elapsed);
         if (previousBest <= 0) {
-            return Component.translatableWithFallback("waypointer.dungeon.room_time",
-                    "%s %s", roomName, time);
+            return Component.translatable("waypointer.dungeon.room_time", roomName, time);
         }
         if (newBest) {
-            return Component.translatableWithFallback("waypointer.dungeon.room_time.new_best",
-                    "%s %s, new best", roomName, time);
+            return Component.translatable("waypointer.dungeon.room_time.new_best", roomName, time);
         }
-        return Component.translatableWithFallback("waypointer.dungeon.room_time.best",
-                "%s %s, best %s", roomName, time, seconds(previousBest));
+        return Component.translatable("waypointer.dungeon.room_time.best", roomName, time, seconds(previousBest));
     }
 
     static String seconds(long millis) {

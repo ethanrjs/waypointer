@@ -2,12 +2,14 @@ package com.babbur.waypointer.config;
 
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
+
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 public final class AppearanceScope {
@@ -26,16 +28,25 @@ public final class AppearanceScope {
     private final Supplier<WaypointStyle> reader;
     private final Consumer<WaypointStyle> writer;
     private final Supplier<List<Layer>> parents;
+    /** A route level's route: its own paint design is part of its look. */
+    private final WaypointGroup paintOwner;
 
     private AppearanceScope(Level level, String key, WaypointerConfig base,
                             Supplier<WaypointStyle> reader, Consumer<WaypointStyle> writer,
                             Supplier<List<Layer>> parents) {
+        this(level, key, base, reader, writer, parents, null);
+    }
+
+    private AppearanceScope(Level level, String key, WaypointerConfig base,
+                            Supplier<WaypointStyle> reader, Consumer<WaypointStyle> writer,
+                            Supplier<List<Layer>> parents, WaypointGroup paintOwner) {
         this.level = level;
         this.key = key;
         this.base = Objects.requireNonNull(base);
         this.reader = reader;
         this.writer = writer;
         this.parents = parents;
+        this.paintOwner = paintOwner;
     }
 
     public static AppearanceScope zone(WaypointerConfig base, String zoneKey) {
@@ -56,7 +67,7 @@ public final class AppearanceScope {
     public static AppearanceScope route(WaypointerConfig base, WaypointGroup group,
                                         Consumer<WaypointStyle> writer) {
         return new AppearanceScope(Level.ROUTE, group.id(), base,
-                group::styleOverride, writer, () -> routeParents(base, group));
+                group::styleOverride, writer, () -> routeParents(base, group), group);
     }
 
     public static AppearanceScope waypoint(WaypointerConfig base, WaypointGroup group, int index,
@@ -105,7 +116,12 @@ public final class AppearanceScope {
 
     public List<Layer> parents() { return parents.get(); }
 
-    public int count() { return WaypointStyles.setCount(style()); }
+    public int count() { return WaypointStyles.setCount(style()) + (hasOwnPaint(paintOwner) ? 1 : 0); }
+
+    /** Whether a route paints with its own design, which overrides every box style. */
+    public static boolean hasOwnPaint(WaypointGroup route) {
+        return route != null && route.paintEnabled() && route.paint() != null;
+    }
 
     public boolean isSetHere(String property) {
         return WaypointStyles.supportedProperties().contains(property)
@@ -152,7 +168,7 @@ public final class AppearanceScope {
      * Sets every allowed property of {@code copied} on this level in one write. A value this
      * level would inherit anyway is not pinned here. Returns how many properties were pasted.
      */
-    public int paste(WaypointStyle copied, java.util.function.Predicate<String> allowed) {
+    public int paste(WaypointStyle copied, Predicate<String> allowed) {
         if (copied == null) return 0;
         WaypointerConfig inherited = inherited();
         Map<String, String> next = new LinkedHashMap<>(style().values());
@@ -175,6 +191,10 @@ public final class AppearanceScope {
     public void clear() {
         Map<String, String> kept = new LinkedHashMap<>(style().values());
         kept.keySet().removeAll(WaypointStyles.supportedProperties());
+        if (paintOwner != null) {
+            paintOwner.setPaint(null);
+            paintOwner.setPaintEnabled(true);
+        }
         write(kept.isEmpty() ? WaypointStyle.EMPTY : new WaypointStyle(kept));
     }
 

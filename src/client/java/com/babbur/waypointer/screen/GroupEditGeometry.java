@@ -1,56 +1,64 @@
 package com.babbur.waypointer.screen;
 
-import static com.babbur.waypointer.screen.GuiTokens.ROW_H;
+import com.babbur.waypointer.util.MathUtil;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.ROW_H;
 
+/** Fixed measurements of the route editor's waypoint rows, and coordinate text helpers. */
 final class GroupEditGeometry {
 
+    /** Gap between the list panel's edge and its rows. */
     static final int ROUTE_LIST_INSET = 2;
+    /** Rows touch: one row height per waypoint, no gap. */
+    static final int ROW_PITCH = ROW_H;
+    /** Baseline offset of a row's single line of text. */
+    static final int ROW_TEXT_Y = 7;
+    static final int SUBWAYPOINT_INDENT = 16;
+
+    static final int SWATCH_SIZE = 14;
+    /** Swatch position inside its row (before any subwaypoint indent). */
+    static final int SWATCH_LEFT = GAP + 2;
+    static final int SWATCH_TOP = 4;
+    /** Gap between the swatch and the waypoint's ordinal. */
+    static final int SWATCH_TEXT_GAP = 6;
+
+    /** Square toggles on the selected row (skip triggers, depth check, subwaypoint looks). */
+    static final int CONTROL_BUTTON_SIZE = 20;
+    static final int CONTROL_BUTTON_TOP = 1;
 
     private GroupEditGeometry() {}
 
     static int contentBottom(int screenHeight, int footerSpace) {
-        return screenHeight - footerSpace - GuiTokens.GAP_SECTION;
+        return screenHeight - footerSpace - GAP_SECTION;
     }
 
-    static int maxSidebarScroll(int contentHeight, int viewportHeight) {
-        return Math.max(0, contentHeight - Math.max(0, viewportHeight));
+    static int swatchLeft(int rowLeft, boolean subwaypoint) {
+        return rowLeft + SWATCH_LEFT + (subwaypoint ? SUBWAYPOINT_INDENT : 0);
     }
 
-    static int waypointRowPitch() {
-        return ROW_H;
+    static int swatchTop(int rowTop) {
+        return rowTop + SWATCH_TOP;
     }
 
-    static int routeListMaxScroll(int itemCount, int viewportHeight) {
-        long contentHeight = (long) Math.max(0, itemCount) * waypointRowPitch();
-        int usableHeight = Math.max(0, viewportHeight - ROUTE_LIST_INSET * 2);
-        return (int) Math.min(Integer.MAX_VALUE, Math.max(0L, contentHeight - usableHeight));
+    /** Horizontal centre of a main waypoint's swatch, where the route spine is drawn. */
+    static int swatchCenterX(int rowLeft) {
+        return rowLeft + SWATCH_LEFT + SWATCH_SIZE / 2;
     }
 
-    static int routeScrollOffsetForPointer(double pointerY, int dragOffset,
-                                           int trackTop, int trackBottom,
-                                           int thumbHeight, int maxScroll) {
-        int travel = Math.max(0, trackBottom - trackTop - thumbHeight);
-        if (travel == 0 || maxScroll <= 0) return 0;
-        double thumbTop = Math.max(trackTop,
-                Math.min(trackTop + travel, pointerY - dragOffset));
-        return (int) Math.round((thumbTop - trackTop) * maxScroll / travel);
+    /** Left edge of the ordinal text that follows a row's swatch. */
+    static int ordinalLeft(int rowLeft, boolean subwaypoint) {
+        return swatchLeft(rowLeft, subwaypoint) + SWATCH_SIZE + SWATCH_TEXT_GAP;
     }
 
-    static int sidebarScrollOffsetToReveal(int currentOffset, int widgetHomeY, int widgetHeight,
-                                           int viewportTop, int viewportBottom, int maxScroll) {
-        int result = currentOffset;
-        if (widgetHomeY - currentOffset < viewportTop) {
-            result = widgetHomeY - viewportTop;
-        } else if (widgetHomeY + widgetHeight - currentOffset > viewportBottom) {
-            result = widgetHomeY + widgetHeight - viewportBottom;
-        }
-        return Math.max(0, Math.min(maxScroll, result));
+    static int controlButtonTop(int rowTop) {
+        return rowTop + CONTROL_BUTTON_TOP;
     }
 
-    static int coordinateAfterScroll(int value, double verticalScroll) {
-        if (verticalScroll > 0.0) return value == Integer.MAX_VALUE ? value : value + 1;
-        if (verticalScroll < 0.0) return value == Integer.MIN_VALUE ? value : value - 1;
-        return value;
+    /** Steps a coordinate by whole wheel notches, stopping at the int range instead of wrapping. */
+    static int coordinateAfterSteps(int value, int steps) {
+        long next = (long) value + steps;
+        return (int) MathUtil.clampLowWins(next, Integer.MIN_VALUE, Integer.MAX_VALUE);
     }
 
     static Integer parseCoordinate(String raw) {
@@ -84,13 +92,6 @@ final class GroupEditGeometry {
         } catch (NumberFormatException ignored) {
             return null;
         }
-    }
-
-    static String coordinateError(int axis, String raw) {
-        String axisLabel = axis == 0 ? "X" : axis == 1 ? "Y" : "Z";
-        return raw == null || raw.trim().isEmpty()
-                ? axisLabel + " coordinate is required."
-                : axisLabel + " coordinate must be a whole number.";
     }
 
     static int labelEditorWidth(int editorX, int textRightX) {

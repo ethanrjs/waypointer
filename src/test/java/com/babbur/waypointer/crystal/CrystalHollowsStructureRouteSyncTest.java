@@ -65,8 +65,8 @@ class CrystalHollowsStructureRouteSyncTest {
         var config = new WaypointerConfig();
         var tracker = new CrystalHollowsTracker(manager, config, null);
         var lobby = new CrystalHollowsLobbyState("test", 0, 0);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.active = true;
+        tracker.lobby = lobby;
         manager.onZoneChanged(new Zone("crystal_hollows", "Crystal Hollows"));
         CrystalHollowsStructureRoutes.overridePivotResolver(structure ->
                 CrystalHollowsStructureZones.pivot(lobby.sightings(), structure, null));
@@ -153,7 +153,7 @@ class CrystalHollowsStructureRouteSyncTest {
         config.setCrystalHollowsHideStructuresFolder(true);
         var store = new CrystalHollowsStore(directory.resolve("lobbies.json"));
         var tracker = new CrystalHollowsTracker(manager, config, store);
-        set(tracker, "active", true);
+        tracker.active = true;
         var notifications = new AtomicInteger();
         tracker.addDetectionListener(notifications::incrementAndGet);
         new CrystalHollowsStructureRouteSync(manager, tracker).install();
@@ -174,8 +174,8 @@ class CrystalHollowsStructureRouteSyncTest {
         var manager = new ActiveGroupManager();
         var tracker = new CrystalHollowsTracker(manager, new WaypointerConfig(), null);
         var lobby = new CrystalHollowsLobbyState("test", 0, 0);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.active = true;
+        tracker.lobby = lobby;
         CrystalHollowsStructureRoutes.overridePivotResolver(structure -> new CrystalHollowsPosition(1, 2, 3));
         var sync = new CrystalHollowsStructureRouteSync(manager, tracker);
         sync.install();
@@ -204,14 +204,9 @@ class CrystalHollowsStructureRouteSyncTest {
         assertEquals(3, mirror.get(0).y());
         assertEquals(4, mirror.get(0).z());
 
-        set(tracker, "active", false);
+        tracker.active = false;
         sync.sync();
         assertNull(manager.get(CrystalHollowsStructureRouteSync.generatedId("off")));
     }
 
-    private static void set(Object target, String field, Object value) throws Exception {
-        var declared = target.getClass().getDeclaredField(field);
-        declared.setAccessible(true);
-        declared.set(target, value);
-    }
 }

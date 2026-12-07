@@ -3,6 +3,8 @@ package com.babbur.waypointer.progression;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.crystal.MetalDetectorController;
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.GroupAttachment;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.SequenceVisibility;
@@ -29,8 +31,11 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.BlockHitResult;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 
 public final class ProximityTracker {
@@ -41,27 +46,22 @@ public final class ProximityTracker {
     static final int MINE_BLOCK_PRESENT = 1;
     static final int MINE_BLOCK_AIR = 2;
 
+    /** Which reach-once temporary waypoints of a temporary route still wait for the player to leave. */
+    private static final GroupAttachment<ReachOnceTemps> REACH_ONCE_TEMPS =
+            new GroupAttachment<>(ReachOnceTemps.class);
+
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final DungeonChestInteractionGuard chestInteractionGuard;
     private final DungeonConfig dungeonConfig;
     private final Set<MineTarget> observedMineTargets = new HashSet<>();
 
-    public ProximityTracker(ActiveGroupManager manager, WaypointerConfig config) {
-        this(manager, config, null);
-    }
-
-    public ProximityTracker(ActiveGroupManager manager, WaypointerConfig config,
-                            DungeonChestInteractionGuard chestInteractionGuard) {
-        this(manager, config, chestInteractionGuard, null);
-    }
-
     public ProximityTracker(ActiveGroupManager manager, WaypointerConfig config,
                             DungeonChestInteractionGuard chestInteractionGuard,
                             DungeonConfig dungeonConfig) {
         this.manager = manager;
         this.config = config;
-        this.chestInteractionGuard = chestInteractionGuard;
+        this.chestInteractionGuard = Objects.requireNonNull(chestInteractionGuard, "chestInteractionGuard");
         this.dungeonConfig = dungeonConfig;
     }
 
@@ -76,10 +76,9 @@ public final class ProximityTracker {
         if (!world.isClientSide()) return InteractionResult.PASS;
         BlockPos pos = hit.getBlockPos();
         boolean superboomHeld = DungeonItemIdentity.isSuperboom(player.getItemInHand(hand));
-        boolean restart = config.restartRouteWhenComplete();
+        ProgressRules rules = ProgressRules.of(config);
         ClientLevel clientLevel = world instanceof ClientLevel level ? level : null;
-        boolean deferChest = chestInteractionGuard != null
-                && clientLevel != null
+        boolean deferChest = clientLevel != null
                 && isChest(world.getBlockState(pos));
         for (WaypointGroup group : manager.activeGroups()) {
             if (DungeonStepProgress.appliesTo(group)) {
@@ -110,8 +109,8 @@ public final class ProximityTracker {
                 String groupId = group.id();
                 chestInteractionGuard.defer(clientLevel, () -> {
                     boolean advanced = advanceDeferredInteraction(
-                            manager, groupId, from, pos.getX(), pos.getY(), pos.getZ(), restart,
-                            superboomHeld, config.allowBackwardProgress());
+                            manager, groupId, from, pos.getX(), pos.getY(), pos.getZ(),
+                            superboomHeld, rules);
                     WaypointGroup current = manager.get(groupId);
                     if (advanced && completesSecret) {
                         DungeonSecretCompletionSound.play(dungeonConfig);
@@ -122,18 +121,13 @@ public final class ProximityTracker {
                 });
                 continue;
             }
-            int from = group.currentIndex();
-            int reachedIndex = interactedWaypointIndex(
-                    group, pos.getX(), pos.getY(), pos.getZ(), from, superboomHeld);
-            boolean advanced = reachedIndex >= 0 && advancePastReachedIndex(
-                    group, from, reachedIndex,
-                    restart && !isDungeonRoomRouteGroup(group),
-                    config.allowBackwardProgress());
-            if (advanced
-                    && group.get(reachedIndex).hasFlag(Waypoint.FLAG_DUNGEON_SECRET)) {
+            Waypoint reached = advanceIfInteractedWithBlock(
+                    group, pos.getX(), pos.getY(), pos.getZ(), superboomHeld, rules);
+            if (reached == null) continue;
+            if (reached.hasFlag(Waypoint.FLAG_DUNGEON_SECRET)) {
                 DungeonSecretCompletionSound.play(dungeonConfig);
             }
-            if (advanced && shouldHideCompletedDungeonRoomRoute(group)) {
+            if (shouldHideCompletedDungeonRoomRoute(group)) {
                 manager.fireTransientDataChanged();
             }
         }
@@ -161,6 +155,8 @@ public final class ProximityTracker {
         if (!world.isClientSide() || !player.getItemInHand(hand).is(Items.ENDER_PEARL)) {
             return InteractionResult.PASS;
         }
+        // A pearl moves a route on but never wraps it round.
+        ProgressRules rules = ProgressRules.of(config).withRestartWhenComplete(false);
         for (WaypointGroup group : manager.activeGroups()) {
             if (DungeonStepProgress.appliesTo(group)) {
                 int pearl = DungeonStepProgress.findCandidate(group, false, i -> {
@@ -181,8 +177,13 @@ public final class ProximityTracker {
                     player.getX(), player.getY(), player.getZ())) {
                 continue;
             }
-            advancePastReachedIndex(
-                    group, current, current, false, config.allowBackwardProgress());
+            advancePastReachedIndex(group, current, current, rules);
+            if (waypoint.hasFlag(Waypoint.FLAG_DUNGEON_SECRET)) {
+                DungeonSecretCompletionSound.play(dungeonConfig);
+            }
+            if (shouldHideCompletedDungeonRoomRoute(group)) {
+                manager.fireTransientDataChanged();
+            }
         }
         return InteractionResult.PASS;
     }
@@ -198,29 +199,24 @@ public final class ProximityTracker {
         double px = p.getX();
         double py = p.getY();
         double pz = p.getZ();
-
-        boolean loop = config.restartRouteWhenComplete();
-        boolean globalSkipAhead = config.skipAheadMechanicEnabled();
-        boolean skipOnlyVisible = config.skipAheadOnlyVisibleWaypoints();
-        boolean hideReachedStatic = config.hideReachedStaticWaypointsUntilCycleComplete();
-        boolean allowBackwardProgress = config.allowBackwardProgress();
+        long now = System.currentTimeMillis();
+        ProgressRules rules = ProgressRules.of(config);
         Set<MineTarget> liveMineTargets = new HashSet<>();
         for (WaypointGroup group : manager.activeGroups()) {
             int secretsBefore = secretsPassed(group);
-            boolean skippingEnabled = globalSkipAhead && group.skipAheadEnabled();
             boolean mined = updateMinedWaypointProgress(group, (x, y, z) -> {
                 BlockPos pos = new BlockPos(x, y, z);
                 if (!level.hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return MINE_BLOCK_UNKNOWN;
                 return level.getBlockState(pos).isAir() ? MINE_BLOCK_AIR : MINE_BLOCK_PRESENT;
-            }, observedMineTargets, liveMineTargets, loop, skippingEnabled,
-                    allowBackwardProgress);
-            boolean changed = updateGroupProgress(group, px, py, pz, loop, globalSkipAhead,
-                    skipOnlyVisible, hideReachedStatic, config.sequenceVisibility(),
-                    allowBackwardProgress);
+            }, observedMineTargets, liveMineTargets, rules);
+            boolean changed = updateGroupProgress(group, px, py, pz, rules, now);
             if ((mined || changed) && secretsPassed(group) > secretsBefore) {
                 DungeonSecretCompletionSound.play(dungeonConfig);
             }
             if ((mined || changed) && shouldHideCompletedDungeonRoomRoute(group)) {
+                manager.fireTransientDataChanged();
+            } else if (changed && group.temp()) {
+                // A reach-once temporary waypoint went: menus and the temp focus must hear of it.
                 manager.fireTransientDataChanged();
             }
         }
@@ -238,60 +234,94 @@ public final class ProximityTracker {
         return passed;
     }
 
-    public static boolean updateGroupProgress(WaypointGroup group,
-                                              double px, double py, double pz,
-                                              boolean restartWhenComplete,
-                                              boolean globalSkipAhead,
-                                              boolean skipOnlyVisible,
-                                              boolean hideReachedStatic) {
-        return updateGroupProgress(group, px, py, pz, restartWhenComplete, globalSkipAhead,
-                skipOnlyVisible, hideReachedStatic, SequenceVisibility.DEFAULT, false);
+    /** Moves a route on for where the player stands, under {@code rules}. */
+    public static boolean updateGroupProgress(WaypointGroup group, double px, double py, double pz,
+                                              ProgressRules rules) {
+        return updateGroupProgress(group, px, py, pz, rules, System.currentTimeMillis());
     }
 
-    static boolean updateGroupProgress(WaypointGroup group,
-                                       double px, double py, double pz,
-                                       boolean restartWhenComplete,
-                                       boolean globalSkipAhead,
-                                       boolean skipOnlyVisible,
-                                       boolean hideReachedStatic,
-                                       SequenceVisibility visibility) {
-        return updateGroupProgress(group, px, py, pz, restartWhenComplete, globalSkipAhead,
-                skipOnlyVisible, hideReachedStatic, visibility, false);
-    }
-
-    static boolean updateGroupProgress(WaypointGroup group,
-                                       double px, double py, double pz,
-                                       boolean restartWhenComplete,
-                                       boolean globalSkipAhead,
-                                       boolean skipOnlyVisible,
-                                       boolean hideReachedStatic,
-                                       SequenceVisibility visibility,
-                                       boolean allowBackwardProgress) {
-        if (group.temp() || MetalDetectorController.isDetectorGroup(group)
+    static boolean updateGroupProgress(WaypointGroup group, double px, double py, double pz,
+                                       ProgressRules rules, long nowMillis) {
+        if (MetalDetectorController.isDetectorGroup(group)
                 || FrozenCorpseController.isCorpseGroup(group)) return false;
+        // Temporary routes never progress; their reach-once waypoints only go once reached.
+        if (group.temp()) return removeReachedTemporaryWaypoints(group, px, py, pz);
         boolean releasedSubwaypointParentHold =
                 releaseCompletionWrappedSubwaypointParentHoldIfOutsideReach(group, px, py, pz);
 
-        if (hideReachedStatic && group.loadMode() == WaypointGroup.LoadMode.STATIC) {
-            boolean markedStatic = markReachedStaticWaypoints(group, px, py, pz);
+        if (rules.hideReachedStatic() && group.loadMode() == WaypointGroup.LoadMode.STATIC) {
+            boolean markedStatic = markReachedStaticWaypoints(group, px, py, pz, nowMillis);
             return releasedSubwaypointParentHold || markedStatic;
         }
 
-        boolean allowSkip = globalSkipAhead && group.skipAheadEnabled();
-        boolean restart = restartWhenComplete && !isDungeonRoomRouteGroup(group);
-        boolean advanced = advanceIfReached(group, px, py, pz, restart, allowSkip,
-                skipOnlyVisible, visibility, allowBackwardProgress,
-                System.currentTimeMillis());
+        boolean advanced = advanceIfReached(group, px, py, pz,
+                rules.withSkipAhead(rules.skipAhead() && group.skipAheadEnabled()), nowMillis);
         return releasedSubwaypointParentHold || advanced;
     }
 
-    public static boolean updateGroupProgress(WaypointGroup group,
-                                              double px, double py, double pz,
-                                              boolean restartWhenComplete,
-                                              boolean globalSkipAhead,
-                                              boolean hideReachedStatic) {
-        return updateGroupProgress(group, px, py, pz, restartWhenComplete, globalSkipAhead,
-                false, hideReachedStatic);
+    /**
+     * Removes the reach-once temporary waypoints of a temporary route that the player has reached.
+     * One the player already stood in when it appeared (added at the player's feet, or shared by
+     * someone standing next to them) waits until the player has left it once, or it would vanish
+     * on the next tick. While one temporary waypoint is focused, the hidden others stay.
+     */
+    static boolean removeReachedTemporaryWaypoints(WaypointGroup group,
+                                                   double px, double py, double pz) {
+        ReachOnceTemps temps = REACH_ONCE_TEMPS.get(group);
+        long version = group.storedWaypointsVersion();
+        if (temps == null || temps.version != version) {
+            temps = ReachOnceTemps.scan(group, temps, version, px, py, pz);
+            REACH_ONCE_TEMPS.set(group, temps);
+        }
+        if (temps.seen.isEmpty()) return false;
+        temps.awaitingExit.removeIf(waypoint -> !isWithinReach(group, waypoint, px, py, pz));
+
+        Set<Waypoint> awaitingExit = temps.awaitingExit;
+        int focused = group.focusedVisibleIndex();
+        List<Integer> reached = new ArrayList<>();
+        group.forEachNearbyIndex(px, py, pz, group.maxEffectiveRadius(), i -> {
+            Waypoint waypoint = group.get(i);
+            if (waypoint.tempMode() == TempMode.UNTIL_REACHED
+                    && (focused < 0 || focused == i)
+                    && !awaitingExit.contains(waypoint)
+                    && isWithinReach(group, waypoint, px, py, pz)) {
+                reached.add(i);
+            }
+            return true;
+        });
+        if (reached.isEmpty()) return false;
+        reached.sort(Collections.reverseOrder());
+        for (int index : reached) group.remove(index);
+        return true;
+    }
+
+    /** The reach-once temporary waypoints of one temporary route, as of {@code version} of its list. */
+    private static final class ReachOnceTemps {
+        final long version;
+        /** Every reach-once waypoint of the route, by identity. */
+        final Set<Waypoint> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+        /** Those the player stood in when they were first seen and has not left since. */
+        final Set<Waypoint> awaitingExit = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        private ReachOnceTemps(long version) {
+            this.version = version;
+        }
+
+        static ReachOnceTemps scan(WaypointGroup group, ReachOnceTemps previous, long version,
+                                   double px, double py, double pz) {
+            ReachOnceTemps next = new ReachOnceTemps(version);
+            for (int i = 0; i < group.size(); i++) {
+                Waypoint waypoint = group.get(i);
+                if (waypoint.tempMode() != TempMode.UNTIL_REACHED) continue;
+                next.seen.add(waypoint);
+                boolean known = previous != null && previous.seen.contains(waypoint);
+                if (known ? previous.awaitingExit.contains(waypoint)
+                        : isWithinReach(group, waypoint, px, py, pz)) {
+                    next.awaitingExit.add(waypoint);
+                }
+            }
+            return next;
+        }
     }
 
     private static boolean releaseCompletionWrappedSubwaypointParentHoldIfOutsideReach(WaypointGroup group,
@@ -305,11 +335,6 @@ public final class ProximityTracker {
         Waypoint parent = group.get(activeParent);
         if (isWithinReach(group, parent, px, py, pz)) return false;
         return group.clearActiveSubwaypointParent();
-    }
-
-    public static boolean markReachedStaticWaypoints(WaypointGroup group,
-                                                     double px, double py, double pz) {
-        return markReachedStaticWaypoints(group, px, py, pz, System.currentTimeMillis());
     }
 
     static boolean markReachedStaticWaypoints(WaypointGroup group,
@@ -339,48 +364,15 @@ public final class ProximityTracker {
         return changed[0];
     }
 
-    public static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz) {
-        return advanceIfReached(group, px, py, pz, false, true);
-    }
-
+    /** Moves a sequence route past the waypoint the player reached, if any; {@code rules.skipAhead()} is final here. */
     public static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                           boolean restartWhenComplete) {
-        return advanceIfReached(group, px, py, pz, restartWhenComplete, true);
-    }
-
-    public static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                           boolean restartWhenComplete, boolean allowSkipAhead) {
-        return advanceIfReached(group, px, py, pz, restartWhenComplete, allowSkipAhead, false);
-    }
-
-    public static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                           boolean restartWhenComplete, boolean allowSkipAhead,
-                                           boolean skipOnlyVisible) {
-        return advanceIfReached(group, px, py, pz, restartWhenComplete, allowSkipAhead,
-                skipOnlyVisible, SequenceVisibility.DEFAULT, false,
-                System.currentTimeMillis());
-    }
-
-    private static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                            boolean restartWhenComplete, boolean allowSkipAhead,
-                                            boolean skipOnlyVisible, SequenceVisibility visibility) {
-        return advanceIfReached(group, px, py, pz, restartWhenComplete, allowSkipAhead,
-                skipOnlyVisible, visibility, false, System.currentTimeMillis());
+                                           ProgressRules rules) {
+        return advanceIfReached(group, px, py, pz, rules, System.currentTimeMillis());
     }
 
     static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                    boolean restartWhenComplete, boolean allowSkipAhead,
-                                    boolean skipOnlyVisible, long nowMillis) {
-        return advanceIfReached(group, px, py, pz, restartWhenComplete, allowSkipAhead,
-                skipOnlyVisible, SequenceVisibility.DEFAULT, false, nowMillis);
-    }
-
-    private static boolean advanceIfReached(WaypointGroup group, double px, double py, double pz,
-                                            boolean restartWhenComplete, boolean allowSkipAhead,
-                                            boolean skipOnlyVisible, SequenceVisibility visibility,
-                                            boolean allowBackwardProgress,
-                                            long nowMillis) {
-        if (group.isComplete() && !allowBackwardProgress) return false;
+                                    ProgressRules rules, long nowMillis) {
+        if (group.isComplete() && !rules.allowBackwardProgress()) return false;
         updateProximitySuppression(group, px, py, pz);
         resetStandSkipHoldIfNotStanding(group, px, py, pz);
         // Suppression only blocks re-reaching the waypoint just left (and stepping back, which
@@ -391,13 +383,13 @@ public final class ProximityTracker {
         int from = group.currentIndex();
 
         int reachedIndex;
-        if (allowSkipAhead) {
+        if (rules.skipAhead()) {
             reachedIndex = group.isSubwaypoint(from)
                     ? currentReachedIndex(group, from, px, py, pz, nowMillis)
                     : -1;
             if (reachedIndex < 0) {
                 reachedIndex = highestNearbyReachedIndex(group, from, px, py, pz,
-                        skipOnlyVisible, visibility, nowMillis);
+                        rules.skipOnlyVisible(), rules.visibility(), nowMillis);
             }
         } else {
             reachedIndex = currentReachedIndex(group, from, px, py, pz, nowMillis);
@@ -411,21 +403,10 @@ public final class ProximityTracker {
         }
         if (reachedIndex < 0) {
             return BackwardProgressionPolicy.retreatIfReached(
-                    group, allowBackwardProgress, px, py, pz);
+                    group, rules.allowBackwardProgress(), px, py, pz);
         }
 
-        return advancePastReachedIndex(
-                group, from, reachedIndex, restartWhenComplete, allowBackwardProgress);
-    }
-
-    static boolean updateMinedWaypointProgress(WaypointGroup group,
-                                               MineBlockLookup blocks,
-                                               Set<MineTarget> observed,
-                                               Set<MineTarget> live,
-                                               boolean restartWhenComplete,
-                                               boolean skippingEnabled) {
-        return updateMinedWaypointProgress(group, blocks, observed, live,
-                restartWhenComplete, skippingEnabled, false);
+        return advancePastReachedIndex(group, from, reachedIndex, rules);
     }
 
     private static int stepStandReachedIndex(WaypointGroup group, int cursor,
@@ -439,21 +420,26 @@ public final class ProximityTracker {
         });
     }
 
+    /**
+     * Moves a route past a mine-to-skip waypoint whose block went from present to air while the
+     * player watched; a block that was already air when first seen does not count, since the
+     * route may just have loaded far from it. Dungeon step routes are the exception: see
+     * {@link #updateMinedStepProgress}.
+     */
     static boolean updateMinedWaypointProgress(WaypointGroup group,
                                                MineBlockLookup blocks,
                                                Set<MineTarget> observed,
                                                Set<MineTarget> live,
-                                               boolean restartWhenComplete,
-                                               boolean skippingEnabled,
-                                               boolean allowBackwardProgress) {
+                                               ProgressRules rules) {
         if (!isEligibleDungeonTriggerGroup(group) || blocks == null
                 || observed == null || live == null) {
             return false;
         }
         if (DungeonStepProgress.appliesTo(group)) {
-            return updateMinedStepProgress(group, blocks, observed, live);
+            return updateMinedStepProgress(group, blocks, live);
         }
 
+        boolean skippingEnabled = rules.skipAhead() && group.skipAheadEnabled();
         int from = group.currentIndex();
         int to = group.loadMode() == WaypointGroup.LoadMode.STATIC || skippingEnabled
                 ? group.size() - 1
@@ -482,26 +468,23 @@ public final class ProximityTracker {
         }
 
         if (group.loadMode() == WaypointGroup.LoadMode.STATIC) return staticChanged;
-        return highestMined >= 0 && advancePastReachedIndex(
-                group, from, highestMined,
-                restartWhenComplete && !isDungeonRoomRouteGroup(group),
-                allowBackwardProgress);
+        return highestMined >= 0 && advancePastReachedIndex(group, from, highestMined, rules);
     }
 
+    /**
+     * Mining in the current dungeon step: every remaining mine action is watched, and a block
+     * already gone counts as mined, so a step never waits on a block that is not there (unlike
+     * {@link #updateMinedWaypointProgress}; DungeonStepTriggerTest pins it). Any-order members are
+     * ticked off; the furthest ordered one mined moves the step past it.
+     */
     static boolean updateMinedStepProgress(WaypointGroup group, MineBlockLookup blocks,
-                                           Set<MineTarget> observed, Set<MineTarget> live) {
+                                           Set<MineTarget> live) {
         List<Integer> mined = new ArrayList<>();
         DungeonStepProgress.forEachCandidate(group, false, i -> {
             Waypoint waypoint = group.get(i);
             if (!waypoint.hasFlag(Waypoint.FLAG_SKIP_ON_MINE)) return true;
-            MineTarget target = new MineTarget(
-                    group.id(), i, waypoint.x(), waypoint.y(), waypoint.z());
-            live.add(target);
-            int state = blocks.stateAt(waypoint.x(), waypoint.y(), waypoint.z());
-            if (state == MINE_BLOCK_PRESENT) {
-                observed.add(target);
-            } else if (state == MINE_BLOCK_AIR) {
-                observed.remove(target);
+            live.add(new MineTarget(group.id(), i, waypoint.x(), waypoint.y(), waypoint.z()));
+            if (blocks.stateAt(waypoint.x(), waypoint.y(), waypoint.z()) == MINE_BLOCK_AIR) {
                 mined.add(i);
             }
             return true;
@@ -520,20 +503,19 @@ public final class ProximityTracker {
         return changed;
     }
 
-    public static boolean advanceIfInteractedWithBlock(WaypointGroup group,
-                                                       int blockX, int blockY, int blockZ,
-                                                       boolean restartWhenComplete) {
-        if (!isEligibleDungeonTriggerGroup(group)) return false;
+    /**
+     * Moves a route past the interact-to-skip waypoint on the used block; returns that waypoint,
+     * or null when the block is none of the route's.
+     */
+    static Waypoint advanceIfInteractedWithBlock(WaypointGroup group,
+                                                 int blockX, int blockY, int blockZ,
+                                                 boolean superboomHeld, ProgressRules rules) {
         int from = group.currentIndex();
-        int reachedIndex = interactedWaypointIndex(group, blockX, blockY, blockZ, from);
-        return reachedIndex >= 0 && advancePastReachedIndex(group, from, reachedIndex,
-                restartWhenComplete && !isDungeonRoomRouteGroup(group));
-    }
-
-    private static int interactedWaypointIndex(WaypointGroup group,
-                                               int blockX, int blockY, int blockZ,
-                                               int from) {
-        return interactedWaypointIndex(group, blockX, blockY, blockZ, from, false);
+        int reachedIndex = interactedWaypointIndex(group, blockX, blockY, blockZ, from, superboomHeld);
+        if (reachedIndex < 0) return null;
+        Waypoint reached = group.get(reachedIndex);
+        advancePastReachedIndex(group, from, reachedIndex, rules);
+        return reached;
     }
 
     private static int interactedWaypointIndex(WaypointGroup group,
@@ -557,65 +539,43 @@ public final class ProximityTracker {
         return -1;
     }
 
+    /**
+     * A chest opened in a dungeon counts once the server confirms it; by then the route may have
+     * been rebuilt or moved on, so it is looked up again and must still be where it was.
+     */
     static boolean advanceDeferredInteraction(ActiveGroupManager manager,
                                               String groupId,
                                               int expectedCurrentIndex,
                                               int blockX, int blockY, int blockZ,
-                                              boolean restartWhenComplete) {
-        return advanceDeferredInteraction(manager, groupId, expectedCurrentIndex,
-                blockX, blockY, blockZ, restartWhenComplete, false);
-    }
-
-    static boolean advanceDeferredInteraction(ActiveGroupManager manager,
-                                              String groupId,
-                                              int expectedCurrentIndex,
-                                               int blockX, int blockY, int blockZ,
-                                               boolean restartWhenComplete,
-                                               boolean superboomHeld) {
-        return advanceDeferredInteraction(manager, groupId, expectedCurrentIndex,
-                blockX, blockY, blockZ, restartWhenComplete, superboomHeld, false);
-    }
-
-    static boolean advanceDeferredInteraction(ActiveGroupManager manager,
-                                              String groupId,
-                                              int expectedCurrentIndex,
-                                              int blockX, int blockY, int blockZ,
-                                              boolean restartWhenComplete,
                                               boolean superboomHeld,
-                                              boolean allowBackwardProgress) {
+                                              ProgressRules rules) {
         WaypointGroup current = manager == null ? null : manager.get(groupId);
         if (current == null || current.currentIndex() != expectedCurrentIndex) return false;
-        int reachedIndex = interactedWaypointIndex(
-                current, blockX, blockY, blockZ, expectedCurrentIndex, superboomHeld);
-        return reachedIndex >= 0 && advancePastReachedIndex(
-                current, expectedCurrentIndex, reachedIndex,
-                restartWhenComplete && !isDungeonRoomRouteGroup(current),
-                allowBackwardProgress);
+        return advanceIfInteractedWithBlock(current, blockX, blockY, blockZ, superboomHeld, rules) != null;
     }
 
     private static boolean isChest(BlockState state) {
         return state != null && (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST));
     }
 
+    /**
+     * Moves the route past {@code reachedIndex}, drops reach-once temporary waypoints passed on
+     * the way, and loops a finished route when {@code rules} say so. With step back on, the
+     * reached waypoint stays suppressed until the player leaves it, so standing there does not
+     * count as stepping back onto it.
+     */
     private static boolean advancePastReachedIndex(WaypointGroup group, int from,
-                                                   int reachedIndex,
-                                                   boolean restartWhenComplete) {
-        return advancePastReachedIndex(group, from, reachedIndex, restartWhenComplete, false);
-    }
-
-    private static boolean advancePastReachedIndex(WaypointGroup group, int from,
-                                                   int reachedIndex,
-                                                   boolean restartWhenComplete,
-                                                   boolean suppressDepartedWaypoint) {
+                                                   int reachedIndex, ProgressRules rules) {
+        boolean holdReachedUntilExit = rules.allowBackwardProgress();
         Waypoint reachedWaypoint = group.get(reachedIndex);
         int retainedReachedIndex = reachedIndex;
         boolean reachedRetained = true;
-        if (suppressDepartedWaypoint) group.suppressProximityUntilExit(reachedIndex);
+        if (holdReachedUntilExit) group.suppressProximityUntilExit(reachedIndex);
         group.advancePast(reachedIndex);
         for (int j = reachedIndex; j >= from; j--) {
             if (group.isSubwaypoint(j)) continue;
             Waypoint wj = group.get(j);
-            if (wj.tempMode() == Waypoint.TEMP_UNTIL_REACHED) {
+            if (wj.tempMode() == TempMode.UNTIL_REACHED) {
                 if (wj == reachedWaypoint) {
                     reachedRetained = false;
                 } else if (j < retainedReachedIndex) {
@@ -624,11 +584,11 @@ public final class ProximityTracker {
                 group.remove(j);
             }
         }
-        boolean restart = restartWhenComplete && !isDungeonRoomRouteGroup(group);
+        boolean restart = rules.restartWhenComplete() && !DungeonRoomRoutes.isDungeonRoomRoute(group);
         boolean completed = group.isComplete();
         group.restartIfRouteCompleted(restart);
         boolean wrapped = completed && !group.isComplete();
-        if (suppressDepartedWaypoint && group.proximitySuppressedIndex() < 0 && reachedRetained
+        if (holdReachedUntilExit && group.proximitySuppressedIndex() < 0 && reachedRetained
                 && retainedReachedIndex >= 0 && retainedReachedIndex < group.size()
                 && group.get(retainedReachedIndex) == reachedWaypoint) {
             group.suppressProximityUntilExit(retainedReachedIndex);
@@ -660,20 +620,28 @@ public final class ProximityTracker {
                                                  boolean skipOnlyVisible,
                                                  SequenceVisibility visibility,
                                                  long nowMillis) {
-        boolean[] visible = skipOnlyVisible ? visibleIndexMask(group, visibility) : null;
+        // Built only once a later waypoint is in reach: on most ticks none is, and the mask costs
+        // an array the size of the route.
+        boolean[][] visible = { null };
         int[] reachedIndex = { -1 };
         double scanRadius = Math.max(group.maxEffectiveRadius(), STAND_SKIP_SCAN_RADIUS);
         group.forEachNearbyIndex(px, py, pz, scanRadius, i -> {
             if (group.isWaypointDisabled(i)) return true;
             if (i < from || group.isProximitySuppressed(i)) return true;
-            if (i > from && visible != null && (i >= visible.length || !visible[i])) return true;
             if (i > from && group.isSubwaypoint(i)) return true;
             if (i <= reachedIndex[0]) return true;
             Waypoint waypoint = group.get(i);
-            boolean reached = i > from
-                    ? !isDungeonPickupOrKillWaypoint(group, waypoint)
-                            && isWithinReach(group, waypoint, px, py, pz)
-                    : isReachedByRadiusOrStand(group, i, waypoint, px, py, pz, nowMillis);
+            boolean reached;
+            if (i > from) {
+                reached = !isDungeonPickupOrKillWaypoint(group, waypoint)
+                        && isWithinReach(group, waypoint, px, py, pz);
+                if (reached && skipOnlyVisible) {
+                    if (visible[0] == null) visible[0] = visibleIndexMask(group, visibility);
+                    reached = i < visible[0].length && visible[0][i];
+                }
+            } else {
+                reached = isReachedByRadiusOrStand(group, i, waypoint, px, py, pz, nowMillis);
+            }
             if (reached) {
                 reachedIndex[0] = i;
             }
@@ -803,17 +771,11 @@ public final class ProximityTracker {
     }
 
     private static boolean shouldHideCompletedDungeonRoomRoute(WaypointGroup group) {
-        return isDungeonRoomRouteGroup(group) && group.isComplete();
-    }
-
-    private static boolean isDungeonRoomRouteGroup(WaypointGroup group) {
-        return group != null
-                && !group.temp()
-                && group.usesDungeonSteps();
+        return DungeonRoomRoutes.isDungeonRoomRoute(group) && group.isComplete();
     }
 
     private static boolean isEligibleDungeonTriggerGroup(WaypointGroup group) {
-        return isDungeonRoomRouteGroup(group) && !group.isComplete();
+        return DungeonRoomRoutes.isDungeonRoomRoute(group) && !group.isComplete();
     }
 
     private static boolean waypointMatchesBlock(Waypoint w, int blockX, int blockY, int blockZ) {

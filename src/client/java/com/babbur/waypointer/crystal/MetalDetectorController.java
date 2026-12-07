@@ -28,7 +28,7 @@ public final class MetalDetectorController {
     private final ActiveGroupManager manager;
     private final CrystalHollowsTracker tracker;
     private final WaypointerConfig config;
-    private final MetalDetectorSolver solver = new MetalDetectorSolver();
+    final MetalDetectorSolver solver = new MetalDetectorSolver();
     private final MetalDetectorSolver.PositionStability positionStability = new MetalDetectorSolver.PositionStability();
     private List<CrystalHollowsPosition> shown = List.of();
     private String serverId;
@@ -73,7 +73,7 @@ public final class MetalDetectorController {
                 && tracker.sidebarStructure() == CrystalHollowsStructure.MINES_OF_DIVAN;
     }
 
-    private Component onMessage(Component message, boolean overlay) {
+    Component onMessage(Component message, boolean overlay) {
         if (!enabled()) { clear(); return message; }
         Minecraft client = Minecraft.getInstance();
         if (client.level != level || !Objects.equals(serverId, tracker.serverId())) {
@@ -94,8 +94,11 @@ public final class MetalDetectorController {
         if (!Double.isFinite(distance)) return message;
         if (ignorePostLootReading(distance, foundAtNanos, System.nanoTime())) return message;
         double x = client.player.getX(), y = detectorY(client), z = client.player.getZ();
-        solver.accept(tracker.lobby().divanCentre(), x, y, z, distance, visibleChests(client),
-                positionStability.stableAt(x, y, z));
+        // The chest raycasts only run for a reading the solver uses; they look at the positions
+        // known before this reading, as they did when they ran first.
+        List<CrystalHollowsPosition> known = solver.knownPositions();
+        solver.accept(tracker.lobby().divanCentre(), x, y, z, distance,
+                () -> visibleChests(client, known), positionStability.stableAt(x, y, z));
         show(solver.candidates());
         if (solver.solved() && shouldAnnounce(shown.getFirst())) {
             client.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.EXPERIENCE_ORB_PICKUP, 1.15f, 0.45f));
@@ -115,13 +118,14 @@ public final class MetalDetectorController {
         return foundAt != 0 && now - foundAt < 1_000_000_000L && distance < 5;
     }
 
-    private boolean shouldAnnounce(CrystalHollowsPosition position) {
+    boolean shouldAnnounce(CrystalHollowsPosition position) {
         if (position.equals(announced)) return false;
         announced = position;
         return true;
     }
 
-    private List<CrystalHollowsPosition> visibleChests(Minecraft client) {
+    private static List<CrystalHollowsPosition> visibleChests(
+            Minecraft client, List<CrystalHollowsPosition> known) {
         if (client.level == null) return List.of();
         Vec3 eye = client.player.getEyePosition();
         Vec3 direction = client.player.getViewVector(1.0f);
@@ -129,7 +133,7 @@ public final class MetalDetectorController {
         HitResult aimed = client.level.clip(new ClipContext(eye, eye.add(direction.scale(64)),
                 ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, client.player));
         addChest(client, aimed, visible);
-        for (CrystalHollowsPosition position : solver.knownPositions()) {
+        for (CrystalHollowsPosition position : known) {
             BlockPos block = new BlockPos(position.x(), position.y(), position.z());
             if (!client.level.hasChunk(block.getX() >> 4, block.getZ() >> 4)) continue;
             var state = client.level.getBlockState(block);
@@ -153,7 +157,7 @@ public final class MetalDetectorController {
         if (!visible.contains(chest)) visible.add(chest);
     }
 
-    private void show(List<CrystalHollowsPosition> positions) {
+    void show(List<CrystalHollowsPosition> positions) {
         boolean solved = solver.solved();
         if (shown.equals(positions) && shownSolved == solved) return;
         shownSolved = solved;
@@ -179,7 +183,7 @@ public final class MetalDetectorController {
         manager.replaceGroupsAtomically(List.of(GROUP_ID), List.of(group));
     }
 
-    private void clear() {
+    void clear() {
         solver.reset();
         positionStability.reset();
         announced = null;

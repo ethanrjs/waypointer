@@ -151,15 +151,12 @@ class RouteIdsInvariantTest {
         }
     }
 
-    // Exhaustive over every zone ID of length 1..4 over {a, f, m, s, 1, 7, _, -} (4680 IDs) and
-    // route numbers 1..12: parse(routeId) recovers the zone and number whenever the concatenation
-    // of short name and number is not itself a listed short name (those cases are reported, not
-    // asserted here).
+    // Exhaustive over every zone ID of length 1..4 over {a, f, m, s, 1, 2, 7, _, -} (7380 IDs) and
+    // route numbers 1..12: parse(routeId) names the route, even where short name and number run
+    // into a listed name (zone f, route 7).
     @Test
     void parseInvertsRouteIdForSmallUnlistedZones() {
-        char[] alphabet = {'a', 'f', 'm', 's', '1', '7', '_', '-'};
-        Set<String> listed = new HashSet<>(RouteIds.shortNames().values());
-        listed.addAll(RouteIds.shortNames().keySet());
+        char[] alphabet = {'a', 'f', 'm', 's', '1', '2', '7', '_', '-'};
         int checked = 0;
         for (int length = 1; length <= 4; length++) {
             int total = (int) Math.pow(alphabet.length, length);
@@ -175,11 +172,6 @@ class RouteIdsInvariantTest {
                     group.setRouteNumber(number);
                     String id = RouteIds.routeId(group);
                     assertNotNull(id, zone.toString());
-                    String shortName = RouteIds.shortName(group.zoneId());
-                    if (!Character.isDigit(shortName.charAt(shortName.length() - 1))
-                            && listed.contains(shortName + number)) {
-                        continue;
-                    }
                     RouteIds.Reference reference = RouteIds.parse(id);
                     assertNotNull(reference, id);
                     assertSame(group, RouteIds.find(List.of(group), reference), id);
@@ -187,6 +179,34 @@ class RouteIdsInvariantTest {
                 }
             }
         }
-        assertTrue(checked > 50_000);
+        assertTrue(checked > 80_000);
+    }
+
+    // A crafted zone whose ID is a listed short name (mod), or such a name with numbers added
+    // (mod-2, mod-2-2), sits beside the listed zone with the same route numbers: every route has
+    // its own ID and that ID finds it, for every listed short name and numbers 1..3.
+    @Test
+    void routesOfZonesNamedLikeShortNamesKeepTheirOwnIds() {
+        for (var entry : RouteIds.shortNames().entrySet()) {
+            String name = entry.getValue();
+            List<WaypointGroup> groups = new ArrayList<>();
+            for (String zone : List.of(entry.getKey(), name, name + "-2", name + "-2-2", name + "-3")) {
+                for (int number = 1; number <= 3; number++) {
+                    WaypointGroup group = WaypointGroup.create("R", zone);
+                    group.setRouteNumber(number);
+                    if (groups.stream().noneMatch(g -> g.zoneId().equals(group.zoneId())
+                            && g.routeNumber() == group.routeNumber())) {
+                        groups.add(group);
+                    }
+                }
+            }
+            Set<String> ids = new HashSet<>();
+            for (WaypointGroup group : groups) {
+                String id = RouteIds.routeId(group);
+                assertNotNull(id, group.zoneId());
+                assertTrue(ids.add(id), id + " names two routes");
+                assertSame(group, RouteIds.find(groups, RouteIds.parse(id)), id);
+            }
+        }
     }
 }

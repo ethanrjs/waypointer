@@ -38,7 +38,6 @@ class OverlayRendererOptionsTest {
         OverlayRendererOptions options = OverlayRendererOptions.fromProperties(props::get);
         assertAll(
                 () -> assertEquals(OverlayCompositing.POST_WORLD, options.compositing()),
-                () -> assertTrue(options.compositing().needsDepthSnapshot()),
                 () -> assertFalse(options.assignIrisPrograms()),
                 () -> assertTrue(options.debugLogging()));
     }

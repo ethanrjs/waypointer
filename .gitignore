@@ -31,3 +31,12 @@ replay_*.log
 
 outputs/
 artifacts/
+
+# Local tooling and scratch state
+.bench-corpus/
+.gradle-user-home/
+docs/release/benchmarks/
+
+# Extracted Minecraft classes and old per-version Loom caches
+/net/
+/versions/

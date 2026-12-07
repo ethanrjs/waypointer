@@ -1,5 +1,8 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointPaint;
@@ -18,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -38,18 +42,18 @@ class CodecInvariantTest {
     @Test
     void cjkBase16384RoundTripsEveryByteArray() {
         for (int a = 0; a < 256; a++) {
-            assertArrayEquals(new byte[]{(byte) a}, CjkBase16384.decode(CjkBase16384.encode(new byte[]{(byte) a})));
+            assertArrayEquals(new byte[]{(byte) a}, CjkBase16384.decode(LegacyTextEncoders.cjkBase16384(new byte[]{(byte) a})));
             for (int b = 0; b < 256; b++) {
                 byte[] in = {(byte) a, (byte) b};
-                assertArrayEquals(in, CjkBase16384.decode(CjkBase16384.encode(in)));
+                assertArrayEquals(in, CjkBase16384.decode(LegacyTextEncoders.cjkBase16384(in)));
             }
         }
         Random random = new Random(16384);
         for (int round = 0; round < 4000; round++) {
             byte[] in = new byte[random.nextInt(65)];
             random.nextBytes(in);
-            String text = CjkBase16384.encode(in);
-            assertEquals(CjkBase16384.encodedLength(in.length), text.length());
+            String text = LegacyTextEncoders.cjkBase16384(in);
+            assertEquals((in.length + 6) / 7 * 4 + 1, text.length());
             for (int i = 0; i < text.length(); i++) assertTrue(CjkBase16384.isAlphabetChar(text.charAt(i)));
             assertArrayEquals(in, CjkBase16384.decode(text));
         }
@@ -75,7 +79,7 @@ class CodecInvariantTest {
             } catch (IllegalArgumentException rejected) {
                 continue;
             }
-            assertArrayEquals(decoded, CjkBase16384.decode(CjkBase16384.encode(decoded)));
+            assertArrayEquals(decoded, CjkBase16384.decode(LegacyTextEncoders.cjkBase16384(decoded)));
         }
     }
 
@@ -96,7 +100,7 @@ class CodecInvariantTest {
             random.nextBytes(in);
             if (random.nextInt(4) == 0) Arrays.fill(in, (byte) (random.nextBoolean() ? 0 : 0xFF));
             String text = AsciiStreamCodec.encode(in);
-            assertTrue(in.length == 0 || AsciiStreamCodec.isValidBody(text));
+            assertTrue(text.chars().allMatch(c -> AsciiStreamCodec.alphabetIndex((char) c) >= 0));
             assertArrayEquals(in, AsciiStreamCodec.decode(text));
         }
     }
@@ -140,11 +144,11 @@ class CodecInvariantTest {
                     rest /= alphabet.length;
                 }
                 String text = new String(chars);
-                String v9 = WaypointCodec.escapeHypixelEmotes(text);
-                assertEquals(text, WaypointCodec.unescapeHypixelEmotes(v9), text);
+                String v9 = HypixelEmoteEscape.escapeLegacy(text);
+                assertEquals(text, HypixelEmoteEscape.unescapeLegacy(v9), text);
                 assertFalse(v9.contains("<3") || v9.contains("o/"), v9);
-                String v10 = V10Transport.escapeContextual(text);
-                assertEquals(text, V10Transport.unescapeContextual(v10), text);
+                String v10 = HypixelEmoteEscape.escapeContextual(text);
+                assertEquals(text, HypixelEmoteEscape.unescapeContextual(v10), text);
                 assertFalse(v10.contains("<3") || v10.contains("o/"), v10);
             }
         }
@@ -158,7 +162,7 @@ class CodecInvariantTest {
     void framesRoundTripInEverySpelling() throws IOException {
         Random random = new Random(1011);
         for (int round = 0; round < 1500; round++) {
-            int version = random.nextBoolean() ? WaypointCodec.V10_WIRE_VERSION : V11Codec.WIRE_VERSION;
+            int version = random.nextBoolean() ? V9Wire.V10 : V11Codec.WIRE_VERSION;
             byte[] body = new byte[1 + random.nextInt(400)];
             random.nextBytes(body);
             if (random.nextBoolean()) Arrays.fill(body, 1, body.length, (byte) random.nextInt(4));
@@ -212,6 +216,10 @@ class CodecInvariantTest {
         for (int round = 0; round < 200 * SCALE; round++) {
             List<WaypointGroup> routes = RouteGen.routes(random, 1 + random.nextInt(4), 30, false);
             WaypointCodec.Options options = RouteGen.options(random);
+            if (EmptyShareException.isEmpty(routes)) {
+                assertThrows(EmptyShareException.class, () -> UniversalShareCodec.encodeWaypoints(routes, options));
+                continue;
+            }
             String code = UniversalShareCodec.encodeWaypoints(routes, options);
             WaypointCodec.Decoded decoded = WaypointCodec.decodeFull(code);
             String expected = V11Codec.fingerprint(V11Codec.project(routes, options),
@@ -289,6 +297,7 @@ class CodecInvariantTest {
         for (int round = 0; round < 120 * SCALE; round++) {
             List<WaypointGroup> routes = RouteGen.routes(random, 1 + random.nextInt(3), 25, false);
             WaypointCodec.Options options = RouteGen.options(random);
+            if (EmptyShareException.isEmpty(routes)) continue;
             String code = UniversalShareCodec.encodeWaypoints(routes, options);
             assertEquals(code, UniversalShareCodec.encodeWaypoints(routes, options), "round " + round);
             List<WaypointGroup> copies = new ArrayList<>();
@@ -358,7 +367,7 @@ class CodecInvariantTest {
             WaypointCodec.Options options = RouteGen.options(random);
             String code = WaypointCodec.encode(routes, options);
             WaypointCodec.Decoded first = WaypointCodec.decodeFull(code);
-            assertTrue(WaypointCodec.isValidCodec(code) || routes.stream().allMatch(WaypointGroup::isEmpty));
+            assertTrue(ShareCodes.decodesToWaypoints(code) || routes.stream().allMatch(WaypointGroup::isEmpty));
             if (!first.label().isEmpty()) {
                 assertEquals(first.label(), WaypointCodec.peekLabel(code).orElse(""), "peek round " + round);
             }
@@ -376,7 +385,7 @@ class CodecInvariantTest {
 
     // ---------------------------------------------------------------- hostile input
 
-    // Decoders (UniversalShareCodec.decode, WaypointCodec.decodeFull/peekLabel/isValidCodec) reject
+    // Decoders (UniversalShareCodec.decode, WaypointCodec.decodeFull/peekLabel/decodesToWaypoints) reject
     // damaged shares with IllegalArgumentException only. For 24 seeded valid codes of every
     // Waypointer wire (V11 compact/JSON, V10, V9 catalog, bracket-free, catalog reference, dungeon
     // room, config): up to
@@ -449,7 +458,7 @@ class CodecInvariantTest {
         for (int round = 0; round < 500 * SCALE; round++) {
             byte[] body = mutate(random, bodies.get(random.nextInt(bodies.size())));
             if (body.length == 0) continue;
-            body[0] = (byte) ((body[0] & 0x70) | WaypointCodec.V10_WIRE_VERSION);
+            body[0] = (byte) ((body[0] & 0x70) | V9Wire.V10);
             assertRejectsCleanly(WaypointCodec.MAGIC + V10Transport.direct(body).transport());
         }
     }
@@ -594,11 +603,35 @@ class CodecInvariantTest {
             String once = UniversalShareCodec.withoutAngleBrackets(text);
             assertEquals(once, UniversalShareCodec.withoutAngleBrackets(once));
             boolean frame = text.startsWith(WaypointCodec.MAGIC)
-                    && (V11Codec.isPayload(text) || V10Transport.looksLikeV10(text.substring(3)) && WaypointCodec.isValidCodec(text));
+                    && (V11Codec.isPayload(text) || V10Transport.looksLikeV10(text.substring(3)) && ShareCodes.decodesToWaypoints(text));
             if (!frame) continue;
             assertFalse(V10Transport.hasAngleBracket(once.substring(WaypointCodec.MAGIC.length())), text);
             assertEquals(V11Codec.fingerprint(WaypointCodec.decodeFull(text).groups(), "", List.of()),
                     V11Codec.fingerprint(WaypointCodec.decodeFull(once).groups(), "", List.of()));
+        }
+    }
+
+    // A share whose routes hold no waypoints is never written, and a crafted one is not a valid
+    // code and fails to import as EMPTY, for 0..3 empty routes.
+    @Test
+    void emptySharesAreRefusedBothWays() {
+        Random random = new Random(606);
+        for (int count = 0; count <= 3; count++) {
+            List<WaypointGroup> routes = new ArrayList<>();
+            for (int i = 0; i < count; i++) routes.add(WaypointGroup.create(RouteGen.name(random, true), "hub"));
+            assertThrows(EmptyShareException.class,
+                    () -> UniversalShareCodec.encodeWaypoints(routes, WaypointCodec.Options.FULL_FIDELITY));
+            for (WaypointExportCodec.Target target : WaypointExportCodec.Target.values()) {
+                assertThrows(EmptyShareException.class, () -> WaypointExportCodec.encode(
+                        routes, WaypointCodec.Options.FULL_FIDELITY, target), target.name());
+            }
+            if (count == 0) continue;
+            String crafted = UniversalShareCodec.shared(V11Codec.encodeBest(
+                    routes, WaypointCodec.Options.FULL_FIDELITY, RouteLibraryMetadata.empty()));
+            assertFalse(ShareCodes.decodesToWaypoints(crafted), crafted);
+            IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                    () -> UniversalShareCodec.decode(crafted));
+            assertEquals(ImportFailures.Kind.EMPTY, ImportFailures.classify(crafted, failure), crafted);
         }
     }
 
@@ -608,6 +641,7 @@ class CodecInvariantTest {
         List<String> codes = new ArrayList<>();
         for (int i = 0; i < count; i++) {
             List<WaypointGroup> routes = RouteGen.routes(random, 1 + random.nextInt(3), 12, i % 8 == 2 || i % 8 == 3);
+            if (EmptyShareException.isEmpty(routes)) routes.get(0).add(Waypoint.at(1, 2, 3));
             WaypointCodec.Options options = RouteGen.options(random);
             switch (i % 8) {
                 case 0 -> codes.add(UniversalShareCodec.encodeWaypoints(routes, options));
@@ -674,9 +708,9 @@ class CodecInvariantTest {
             }
             try {
                 WaypointCodec.peekLabel(text);
-                WaypointCodec.isValidCodec(text);
+                ShareCodes.decodesToWaypoints(text);
             } catch (Throwable other) {
-                fail("peekLabel/isValidCodec threw " + other + " for " + preview(text), other);
+                fail("peekLabel/decodesToWaypoints threw " + other + " for " + preview(text), other);
             }
         }
     }
@@ -693,7 +727,8 @@ class CodecInvariantTest {
                 "dungeon_f7", "dungeon_m3", "unknown", "lotus_atoll", "private_world", "rift", "dynamic"};
         static final String[] SAFE_NAMES = {"", "1", "42", "007", "Route", "ナビ ✨", "\"quoted\"",
                 "back\\slash", "<3 o/ ~", "emoji 😀", "&aGreen", "  spaced  ", "x".repeat(70), "-5", "1.5"};
-        static final String[] UNSAFE_NAMES = {"line\nbreak", "tab\tx", "§kmagic", "y".repeat(300), "\u0000nul"};
+        static final String[] UNSAFE_NAMES = {"line\nbreak", "tab\tx", "§kmagic", "y".repeat(300), "\u0000nul",
+                "half \uD83D", "\uDE00half", "a\uD83Db"};
 
         static String pick(Random random, String[] values) {
             return values[random.nextInt(values.length)];
@@ -786,7 +821,7 @@ class CodecInvariantTest {
             };
             double radius = random.nextInt(3) == 0 ? pickRadius(random, false) : 0.0;
             Waypoint waypoint = random.nextInt(10) == 0
-                    ? new Waypoint(x, y, z, name(random, safe), color, flags, radius, Waypoint.TEMP_TIME,
+                    ? new Waypoint(x, y, z, name(random, safe), color, flags, radius, TempMode.TIME,
                     1_000_000L + random.nextInt(1000))
                     : new Waypoint(x, y, z, name(random, safe), color, flags, radius);
             if (random.nextInt(4) == 0) {

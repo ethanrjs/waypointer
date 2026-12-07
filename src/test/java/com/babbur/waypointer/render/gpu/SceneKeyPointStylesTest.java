@@ -12,11 +12,11 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-/** The per-route point-style hash is cached, but every change that restyles a point still changes the key. */
+/** Every change that restyles a point changes the scene key. */
 class SceneKeyPointStylesTest {
 
     @Test
-    void cachedPointStylesStillFollowEveryStyleChange() {
+    void pointStylesFollowEveryStyleChange() {
         SceneKeyFactory factory = new SceneKeyFactory(OverlayRendererOptions.defaults());
         WaypointerConfig config = new WaypointerConfig();
         WaypointGroup group = WaypointGroup.create("Styled", "hub");
@@ -39,7 +39,7 @@ class SceneKeyPointStylesTest {
     }
 
     private static SceneKey key(SceneKeyFactory factory, WaypointerConfig config, WaypointGroup group) {
-        return factory.build(List.of(group), config, new Vec3(0.0, 64.0, 0.0), null, -64, 320,
+        return SceneKeyTest.sceneKey(factory, List.of(group), config, new Vec3(0.0, 64.0, 0.0), null, -64, 320,
                 0L, 0L, 0L, null);
     }
 }

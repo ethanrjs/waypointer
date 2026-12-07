@@ -5,7 +5,6 @@ import com.mojang.blaze3d.platform.Window;
 import org.lwjgl.sdl.SDLScancode;
 
 public final class InputCompat {
-    private InputCompat() {}
 
     public static final int KEY_A = SDLScancode.SDL_SCANCODE_A;
     public static final int KEY_DELETE = SDLScancode.SDL_SCANCODE_DELETE;
@@ -39,6 +38,7 @@ public final class InputCompat {
     public static final int MOD_SHIFT = InputConstants.MOD_SHIFT;
     public static final int MOD_CONTROL = InputConstants.MOD_CONTROL;
     public static final int MOUSE_BUTTON_LEFT = InputConstants.MOUSE_BUTTON_LEFT;
+    private InputCompat() {}
 
     public static boolean isKeyDown(Window window, int scanCode) {
         return InputConstants.isKeyDown(scanCode);

@@ -10,22 +10,22 @@ class RouteCatalogUiStateTest {
     void listTicketsRejectStaleSearchAndPostNavigationCompletions() {
         CatalogScreenRequestTracker requests = new CatalogScreenRequestTracker();
         requests.activate();
-        int first = requests.beginList(true);
-        int append = requests.beginList(false);
+        long first = requests.beginList(true);
+        long append = requests.beginList(false);
 
         assertFalse(requests.acceptsList(first));
         assertTrue(requests.acceptsList(append));
 
         requests.invalidateForSearch();
         assertFalse(requests.acceptsList(append));
-        int searched = requests.beginList(true);
+        long searched = requests.beginList(true);
         assertTrue(requests.acceptsList(searched));
 
         requests.deactivate();
         assertFalse(requests.acceptsList(searched));
         requests.activate();
         assertFalse(requests.acceptsList(searched));
-        int restarted = requests.beginList(true);
+        long restarted = requests.beginList(true);
         assertFalse(requests.acceptsList(searched));
         assertTrue(requests.acceptsList(restarted));
     }

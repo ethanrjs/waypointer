@@ -54,7 +54,16 @@ final class RouteTargets {
         return Lookup.fail(Component.translatable("waypointer.command.error.no_target", zoneName()));
     }
 
+    /** The saved routes of this zone and its shared zone, then the target when it is elsewhere. */
     List<WaypointGroup> listed() {
+        List<WaypointGroup> out = new ArrayList<>(zoneRoutes());
+        WaypointGroup target = manager.targetRoute();
+        if (target != null && !out.contains(target)) out.add(target);
+        return List.copyOf(out);
+    }
+
+    /** The saved routes of this zone and its shared zone, without temporary or runtime-only ones. */
+    List<WaypointGroup> zoneRoutes() {
         Zone zone = manager.currentZone();
         List<WaypointGroup> out = new ArrayList<>();
         if (zone != null) {
@@ -68,8 +77,6 @@ final class RouteTargets {
                 }
             }
         }
-        WaypointGroup target = manager.targetRoute();
-        if (target != null && !out.contains(target)) out.add(target);
         return List.copyOf(out);
     }
 
@@ -90,7 +97,7 @@ final class RouteTargets {
             return Lookup.fail(Component.translatable(
                     "waypointer.command.error.route_number", reference, routes.size(), zoneName()));
         }
-        return byName(routes, reference, WaypointGroup::name,
+        return byName(routes, reference, WaypointGroup::name, true,
                 count -> Component.translatable("waypointer.command.error.route_ambiguous", reference, count),
                 () -> Component.translatable("waypointer.command.error.route_not_found", reference, zoneName()));
     }
@@ -148,10 +155,19 @@ final class RouteTargets {
     }
 
     Lookup<RouteFolder> folder(String rawReference) {
+        return folder(rawReference, true);
+    }
+
+    /** A folder by its whole name (case aside): for deleting, a prefix is too loose. */
+    Lookup<RouteFolder> folderByExactName(String rawReference) {
+        return folder(rawReference, false);
+    }
+
+    private Lookup<RouteFolder> folder(String rawReference, boolean allowPrefix) {
         String reference = unquote(rawReference);
         Zone zone = manager.currentZone();
         List<RouteFolder> folders = zone == null ? List.of() : manager.foldersForZone(zone.id());
-        return byName(folders, reference, RouteFolder::name,
+        return byName(folders, reference, RouteFolder::name, allowPrefix,
                 count -> Component.translatable("waypointer.command.error.folder_ambiguous", reference, count),
                 () -> Component.translatable("waypointer.command.error.folder_not_found", reference, zoneName()));
     }
@@ -201,7 +217,7 @@ final class RouteTargets {
     }
 
     private static <T> Lookup<T> byName(List<T> items, String reference,
-                                        Function<T, String> name,
+                                        Function<T, String> name, boolean allowPrefix,
                                         IntFunction<Component> ambiguous,
                                         Supplier<Component> missing) {
         String wanted = reference.toLowerCase(Locale.ROOT);
@@ -210,7 +226,7 @@ final class RouteTargets {
         for (T item : items) {
             String candidate = name.apply(item).trim().toLowerCase(Locale.ROOT);
             if (candidate.equals(wanted)) exact.add(item);
-            else if (candidate.startsWith(wanted)) prefix.add(item);
+            else if (allowPrefix && candidate.startsWith(wanted)) prefix.add(item);
         }
         List<T> matches = exact.isEmpty() ? prefix : exact;
         if (matches.size() == 1) return Lookup.of(matches.get(0));

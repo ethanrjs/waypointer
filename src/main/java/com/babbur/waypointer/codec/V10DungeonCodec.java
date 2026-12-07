@@ -1,7 +1,6 @@
 package com.babbur.waypointer.codec;
 
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.V10DungeonBodyCodec;
 
 import java.io.IOException;
 import java.util.Collection;

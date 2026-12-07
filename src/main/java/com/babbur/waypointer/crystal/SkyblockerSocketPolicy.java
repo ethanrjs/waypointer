@@ -21,7 +21,7 @@ final class SkyblockerSocketPolicy {
     private long requestedAt;
     private long expiresAt;
     private boolean enabled;
-    private String status = "policy_unavailable";
+    private SocketStatus status = SocketStatus.POLICY_UNAVAILABLE;
 
     SkyblockerSocketPolicy(HttpClient http) {
         this(() -> http.sendAsync(HttpRequest.newBuilder(ENDPOINT)
@@ -45,10 +45,10 @@ final class SkyblockerSocketPolicy {
             try {
                 enabled = Boolean.TRUE.equals(pending.join());
                 expiresAt = requestedAt + MAX_AGE_MILLIS;
-                status = enabled ? "allowed" : "remotely_disabled";
+                status = enabled ? SocketStatus.ALLOWED : SocketStatus.REMOTELY_DISABLED;
             } catch (RuntimeException unavailable) {
                 enabled = false;
-                status = "policy_unavailable";
+                status = SocketStatus.POLICY_UNAVAILABLE;
             }
             pending = null;
         }
@@ -56,7 +56,7 @@ final class SkyblockerSocketPolicy {
             pending.cancel(true);
             pending = null;
             enabled = false;
-            status = "policy_unavailable";
+            status = SocketStatus.POLICY_UNAVAILABLE;
         }
         if (pending == null && now >= nextPoll) {
             requestedAt = now;
@@ -65,7 +65,7 @@ final class SkyblockerSocketPolicy {
                 pending = fetch.get();
             } catch (RuntimeException unavailable) {
                 enabled = false;
-                status = "policy_unavailable";
+                status = SocketStatus.POLICY_UNAVAILABLE;
             }
         }
     }
@@ -74,8 +74,8 @@ final class SkyblockerSocketPolicy {
         return enabled && clock.getAsLong() < expiresAt;
     }
 
-    String status() {
-        return enabled && !allowed() ? "policy_expired" : status;
+    SocketStatus status() {
+        return enabled && !allowed() ? SocketStatus.POLICY_EXPIRED : status;
     }
 
     static boolean parse(String json) {

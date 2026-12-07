@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class ExportImportSliceScreenTest {
 
     @Test
-    void top_level_export_prefers_selected_route_over_visible_routes() {
+    void topLevelExportPrefersSelectedRouteOverVisibleRoutes() {
         WaypointGroup selected = WaypointGroup.create("Selected", "hub");
         WaypointGroup selectedSecond = WaypointGroup.create("Selected 2", "hub");
         WaypointGroup firstVisible = WaypointGroup.create("First", "hub");
@@ -21,17 +21,17 @@ class ExportImportSliceScreenTest {
         List<WaypointGroup> visible = List.of(firstVisible, secondVisible);
 
         assertEquals(List.of(selected),
-                WaypointerScreen.exportGroupsForSelection(List.of(selected), visible));
+                RouteMenuExport.exportGroupsForSelection(List.of(selected), visible));
         assertEquals(List.of(selected, selectedSecond),
-                WaypointerScreen.exportGroupsForSelection(
+                RouteMenuExport.exportGroupsForSelection(
                         List.of(selected, selectedSecond), visible));
-        assertEquals(visible, WaypointerScreen.exportGroupsForSelection(List.of(), visible));
-        assertEquals(visible, WaypointerScreen.exportGroupsForSelection(null, visible));
-        assertEquals(List.of(), WaypointerScreen.exportGroupsForSelection(null, null));
+        assertEquals(visible, RouteMenuExport.exportGroupsForSelection(List.of(), visible));
+        assertEquals(visible, RouteMenuExport.exportGroupsForSelection(null, visible));
+        assertEquals(List.of(), RouteMenuExport.exportGroupsForSelection(null, null));
     }
 
     @Test
-    void route_selection_helper_supports_ctrl_toggle_and_shift_range() {
+    void routeSelectionHelperSupportsCtrlToggleAndShiftRange() {
         List<String> visible = List.of("a", "b", "c", "d");
 
         assertEquals(List.of("c"), List.copyOf(RouteSelectionPolicy.afterClick(
@@ -47,7 +47,7 @@ class ExportImportSliceScreenTest {
     }
 
     @Test
-    void collapsed_folder_selection_stays_scoped_to_the_selected_routes() {
+    void collapsedFolderSelectionStaysScopedToTheSelectedRoutes() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup first = WaypointGroup.create("First", "hub");
         WaypointGroup second = WaypointGroup.create("Second", "hub");
@@ -58,9 +58,9 @@ class ExportImportSliceScreenTest {
         manager.addFolder(folder, List.of(first.id(), second.id()));
         manager.toggleFolderCollapsed(folder.id());
 
-        assertEquals(List.of(second), WaypointerScreen.logicalSelectedGroups(
+        assertEquals(List.of(second), RouteMenuExport.logicalSelectedGroups(
                 manager, "hub", new LinkedHashSet<>(List.of(second.id()))));
-        assertEquals(List.of(first, second), WaypointerScreen.exportFolderGroups(manager, folder));
+        assertEquals(List.of(first, second), RouteMenuExport.exportFolderGroups(manager, folder));
     }
 
 }

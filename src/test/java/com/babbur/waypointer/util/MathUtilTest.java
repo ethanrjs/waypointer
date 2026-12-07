@@ -26,4 +26,9 @@ class MathUtilTest {
         assertEquals(128, MathUtil.clampByte(128));
         assertEquals(255, MathUtil.clampByte(300));
     }
+
+    @Test
+    void notANumberClampsToTheLowerBound() {
+        assertEquals(0.25, MathUtil.clamp(Double.NaN, 0.25, 4.0));
+    }
 }

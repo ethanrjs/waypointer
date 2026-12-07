@@ -13,9 +13,19 @@ public final class ServerTickEstimator {
     private final ArrayDeque<Stall> stalls = new ArrayDeque<>();
     private long lastClientTick = Long.MIN_VALUE;
     private int discontinuities;
-    private String resetReason = "not connected";
+    private ResetReason resetReason = ResetReason.NOT_CONNECTED;
     private float targetTps = 20;
     private boolean frozen;
+
+    /** How much the estimate can be trusted, from the worst problem down. */
+    public enum Quality { UNAVAILABLE, STALE, FROZEN, WARMING_UP, UNCERTAIN, PROVISIONAL, STABLE }
+
+    /** Why the samples were last thrown away. */
+    public enum ResetReason {
+        NOT_CONNECTED, JOINED_SERVER, DISCONNECTED, WORLD_CHANGED, SERVER_RESPAWN,
+        /** The server clock jumped, or nothing was observed for a long time. */
+        CLOCK_DISCONTINUITY
+    }
 
     private record Sample(long ticks, long at) { }
     private record Ping(int millis, long at) { }
@@ -26,10 +36,10 @@ public final class ServerTickEstimator {
     public record Snapshot(Window shortWindow, Window mediumWindow, Window longWindow,
                            int latestPing, double medianPing, double p95Ping, double pingJitter,
                            double pingAgeSeconds, double packetAgeSeconds, double longestPacketGapMillis,
-                           int clientStalls, double longestClientStallMillis, String quality,
-                           int discontinuities, String resetReason, float targetTps, boolean frozen) { }
+                           int clientStalls, double longestClientStallMillis, Quality quality,
+                           int discontinuities, ResetReason resetReason, float targetTps, boolean frozen) { }
 
-    public synchronized void reset(String reason) {
+    public synchronized void reset(ResetReason reason) {
         samples.clear();
         pings.clear();
         stalls.clear();
@@ -61,7 +71,7 @@ public final class ServerTickEstimator {
                     || now - previous.at > 180 * SECOND) {
                 samples.clear();
                 discontinuities++;
-                resetReason = "server clock discontinuity or long observation gap";
+                resetReason = ResetReason.CLOCK_DISCONTINUITY;
             }
         }
         samples.addLast(new Sample(ticks, now));
@@ -117,15 +127,15 @@ public final class ServerTickEstimator {
         boolean deliveryGap = longestGap > Math.max(typicalGap * 2, typicalGap + 500);
         boolean clockAnomaly = medium.observedTps > targetTps * 1.1
                 || Math.abs(medium.observedTps - medium.trendTps) > Math.max(1, targetTps * 0.1);
-        String quality;
-        if (samples.isEmpty()) quality = "Unavailable";
-        else if (packetAge > 5) quality = "Stale";
-        else if (frozen) quality = "Frozen";
-        else if (medium.samples < 5 || medium.seconds < 5) quality = "Warming up";
+        Quality quality;
+        if (samples.isEmpty()) quality = Quality.UNAVAILABLE;
+        else if (packetAge > 5) quality = Quality.STALE;
+        else if (frozen) quality = Quality.FROZEN;
+        else if (medium.samples < 5 || medium.seconds < 5) quality = Quality.WARMING_UP;
         else if (medium.deliveryJitterMillis > 150 || pingJitter > 100 || deliveryGap || clockAnomaly || stallCount > 0) {
-            quality = "Uncertain";
-        } else if (medium.seconds < 20) quality = "Provisional";
-        else quality = "Stable";
+            quality = Quality.UNCERTAIN;
+        } else if (medium.seconds < 20) quality = Quality.PROVISIONAL;
+        else quality = Quality.STABLE;
         return new Snapshot(shortWindow, medium, longWindow,
                 recent.isEmpty() ? -1 : recent.getLast().millis,
                 pingMedian, percentile(pingValues, 0.95), pingJitter, pingAge, packetAge,
@@ -138,13 +148,19 @@ public final class ServerTickEstimator {
         Sample first = points.getFirst(), last = points.getLast();
         double elapsed = (last.at - first.at) / (double) SECOND;
         double observed = (last.ticks - first.ticks) / elapsed;
-        ArrayList<Double> slopes = new ArrayList<>();
+        // Every pair of samples: up to 32,640 slopes a window, so they stay unboxed.
+        double[] slopes = new double[points.size() * (points.size() - 1) / 2];
+        int slopeCount = 0;
         for (int i = 0; i < points.size(); i++) for (int j = i + 1; j < points.size(); j++) {
             Sample a = points.get(i), b = points.get(j);
             double span = (b.at - a.at) / (double) SECOND;
-            if (span >= Math.max(2, elapsed / 2)) slopes.add((b.ticks - a.ticks) / span);
+            if (span >= Math.max(2, elapsed / 2)) slopes[slopeCount++] = (b.ticks - a.ticks) / span;
         }
-        double trend = slopes.isEmpty() ? observed : percentile(slopes.stream().mapToDouble(Double::doubleValue).sorted().toArray(), 0.5);
+        double trend = observed;
+        if (slopeCount > 0) {
+            Arrays.sort(slopes, 0, slopeCount);
+            trend = slopes[(int) Math.round((slopeCount - 1) * 0.5)];
+        }
         double[] residuals = new double[points.size() - 1];
         if (trend > 0) for (int i = 1; i < points.size(); i++) {
             Sample a = points.get(i - 1), b = points.get(i);

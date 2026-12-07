@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -21,6 +20,7 @@ import java.util.TreeSet;
 
 import static com.babbur.waypointer.config.ReachableConfigs.json;
 import static com.babbur.waypointer.config.ReachableConfigs.observe;
+import static com.babbur.waypointer.config.ReachableConfigs.observeStyle;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ConfigInvariantTest {
@@ -216,19 +216,31 @@ class ConfigInvariantTest {
 
     // ---- shareable field set ----
 
-    private static List<Field> persistedFields() {
-        List<Field> out = new ArrayList<>();
-        for (Field field : WaypointerConfig.class.getDeclaredFields()) {
-            int modifiers = field.getModifiers();
-            if (Modifier.isStatic(modifiers) || Modifier.isTransient(modifiers)) continue;
-            field.setAccessible(true);
-            out.add(field);
+    /** One persisted field, read and written raw through the settings table. */
+    record Persisted(ConfigSetting<Object> setting, Class<?> type) {
+        String name() { return setting.name; }
+        Object get(WaypointerConfig config) { return setting.stored(config); }
+        void set(WaypointerConfig config, Object value) { setting.store(config, value); }
+    }
+
+    /** Every setting stored in a field of its own; the table names every persisted field. */
+    @SuppressWarnings("unchecked")
+    static List<Persisted> persistedFields() {
+        List<Persisted> out = new ArrayList<>();
+        for (ConfigSetting<?> setting : WaypointerConfig.SETTINGS) {
+            Field field;
+            try {
+                field = WaypointerConfig.class.getDeclaredField(setting.name);
+            } catch (NoSuchFieldException derived) {
+                continue;
+            }
+            out.add(new Persisted((ConfigSetting<Object>) setting, field.getType()));
         }
         return out;
     }
 
-    private static List<Object> candidates(Field field, Object current) {
-        Class<?> type = field.getType();
+    private static List<Object> candidates(Persisted field, Object current) {
+        Class<?> type = field.type();
         if (type == boolean.class) return List.of(!(Boolean) current);
         if (type == int.class) return List.of((Integer) current + 1, 0, 2, 3, 100, 150, 0x123456, 2000);
         if (type == double.class) return List.of(0.75, 0.5, 2.0, 7.0, 50.0, 1.5);
@@ -245,7 +257,7 @@ class ConfigInvariantTest {
             return List.of(palette);
         }
         if (type == Map.class) {
-            if (field.getName().equals("crystalHollowsDetections")) {
+            if (field.name().equals("crystalHollowsDetections")) {
                 return List.of(new java.util.LinkedHashMap<>(Map.of("jungle_temple", false)));
             }
             return List.of(new java.util.LinkedHashMap<>(Map.of("hub", WaypointStyle.EMPTY.with("labelScale", 2.0))));
@@ -254,7 +266,7 @@ class ConfigInvariantTest {
     }
 
     /** A copy of a fresh config with one field changed so that some getter sees the change, if any can. */
-    private static WaypointerConfig withChanged(Field field) throws Exception {
+    private static WaypointerConfig withChanged(Persisted field) {
         WaypointerConfig base = new WaypointerConfig();
         Map<String, Object> seen = observe(base);
         WaypointerConfig fallback = null;
@@ -272,9 +284,9 @@ class ConfigInvariantTest {
     private static TreeSet<String> carried(Pipeline pipeline) throws Exception {
         TreeSet<String> out = new TreeSet<>();
         WaypointerConfig plain = pipeline.apply(new WaypointerConfig());
-        for (Field field : persistedFields()) {
+        for (Persisted field : persistedFields()) {
             WaypointerConfig through = pipeline.apply(withChanged(field));
-            if (!Objects.deepEquals(field.get(plain), field.get(through))) out.add(field.getName());
+            if (!Objects.deepEquals(field.get(plain), field.get(through))) out.add(field.name());
         }
         return out;
     }
@@ -417,15 +429,16 @@ class ConfigInvariantTest {
                             ReachableConfigs.randomValidStyle(random));
                     default -> ReachableConfigs.applyRandomEdit(base, random);
                 }
-                WaypointerConfig resolved = WaypointStyles.resolve(base, group, point);
+                ResolvedStyle resolved = WaypointStyles.resolve(base, group, point);
                 String where = "run " + run + " step " + step;
-                assertEquals(observe(layeredByHand(base, group, point)), observe(resolved), where);
-                assertEquals(observe(layeredByHand(base, group, null)), observe(WaypointStyles.resolve(base, group, null)), where);
+                assertEquals(observeStyle(layeredByHand(base, group, point)), observeStyle(resolved), where);
+                assertEquals(observeStyle(layeredByHand(base, group, null)),
+                        observeStyle(WaypointStyles.resolve(base, group, null)), where);
                 if (anyLayerSetsColor(base, group, point)) {
                     assertEquals(resolved.defaultWaypointColor(), WaypointStyles.waypointColor(base, group, point), where);
                 }
-                assertEquals(observe(WaypointStyles.resolve(base, group, null)),
-                        observe(AppearanceScope.route(base, group, group::setStyleOverride).effective()), where);
+                assertEquals(observeStyle(WaypointStyles.resolve(base, group, null)),
+                        observeStyle(AppearanceScope.route(base, group, group::setStyleOverride).effective()), where);
             }
         }
     }

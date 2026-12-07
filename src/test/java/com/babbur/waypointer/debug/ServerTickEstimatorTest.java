@@ -18,7 +18,7 @@ class ServerTickEstimatorTest {
             assertEquals(tps, snapshot.mediumWindow().observedTps(), 0.001);
             assertEquals(tps, snapshot.mediumWindow().trendTps(), 0.001);
             assertEquals(800, snapshot.medianPing());
-            assertEquals("Stable", snapshot.quality());
+            assertEquals(ServerTickEstimator.Quality.STABLE, snapshot.quality());
         }
     }
 
@@ -35,17 +35,17 @@ class ServerTickEstimatorTest {
         assertEquals(20, snapshot.mediumWindow().observedTps(), 0.001);
         assertEquals(20, snapshot.mediumWindow().trendTps(), 0.2);
         assertTrue(snapshot.mediumWindow().deliveryJitterMillis() > 250);
-        assertTrue(snapshot.quality().startsWith("Uncertain"));
+        assertEquals(ServerTickEstimator.Quality.UNCERTAIN, snapshot.quality());
         assertEquals(1, snapshot.clientStalls());
         assertEquals(1000, snapshot.longestClientStallMillis());
 
-        estimator.reset("test pause");
+        estimator.reset(ServerTickEstimator.ResetReason.DISCONNECTED);
         for (int i = 0; i <= 30; i++) estimator.recordTime(i * 20, i * SECOND);
         for (int i = 31; i <= 55; i++) estimator.recordTime(i * 20, (i + 5) * SECOND);
         snapshot = estimator.snapshot(60 * SECOND);
         assertEquals(1100.0 / 60, snapshot.mediumWindow().observedTps(), 0.001);
         assertEquals(6000, snapshot.longestPacketGapMillis());
-        assertEquals("Uncertain", snapshot.quality());
+        assertEquals(ServerTickEstimator.Quality.UNCERTAIN, snapshot.quality());
     }
 
     @Test void bundledClockUpdatesUseLatestTickWithoutZeroDurationIntervals() {
@@ -62,7 +62,7 @@ class ServerTickEstimatorTest {
         for (int i = 0; i <= 60; i++) estimator.recordTime(i * 20L + (i >= 30 ? 6000 : 0), i * SECOND);
         estimator.recordPing(200, 0);
         var snapshot = estimator.snapshot(60 * SECOND);
-        assertEquals("Uncertain", snapshot.quality());
+        assertEquals(ServerTickEstimator.Quality.UNCERTAIN, snapshot.quality());
         assertEquals(60, snapshot.pingAgeSeconds());
         assertEquals(-1, estimator.snapshot(61 * SECOND).latestPing());
         assertTrue(Double.isNaN(estimator.snapshot(61 * SECOND).medianPing()));
@@ -73,7 +73,7 @@ class ServerTickEstimatorTest {
         assertTrue(Double.isNaN(estimator.snapshot(0).shortWindow().observedTps()));
         estimator.recordTime(100, 0);
         estimator.recordTime(120, SECOND);
-        assertTrue(estimator.snapshot(8 * SECOND).quality().startsWith("Stale"));
+        assertEquals(ServerTickEstimator.Quality.STALE, estimator.snapshot(8 * SECOND).quality());
         estimator.recordTime(0, 9 * SECOND);
         assertEquals(1, estimator.snapshot(9 * SECOND).discontinuities());
         assertTrue(Double.isNaN(estimator.snapshot(9 * SECOND).shortWindow().observedTps()));
@@ -81,8 +81,8 @@ class ServerTickEstimatorTest {
         assertEquals(1, estimator.snapshot(9 * SECOND).shortWindow().samples());
         estimator.setTickState(10, true);
         assertTrue(estimator.snapshot(9 * SECOND).frozen());
-        estimator.reset("disconnected");
-        assertEquals("disconnected", estimator.snapshot(10 * SECOND).resetReason());
+        estimator.reset(ServerTickEstimator.ResetReason.DISCONNECTED);
+        assertEquals(ServerTickEstimator.ResetReason.DISCONNECTED, estimator.snapshot(10 * SECOND).resetReason());
         assertEquals(-1, estimator.snapshot(10 * SECOND).latestPing());
         assertFalse(estimator.snapshot(10 * SECOND).frozen());
     }

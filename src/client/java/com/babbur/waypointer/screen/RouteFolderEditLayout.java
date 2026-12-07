@@ -1,20 +1,32 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.util.MathUtil;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
 
 final class RouteFolderEditLayout {
     private static final int PANEL_WIDTH = 360;
     private static final int PANEL_HEIGHT = 180;
-    private static final int CANCEL_WIDTH = 60;
-    private static final int SAVE_WIDTH = 64;
-    private static final int DELETE_WIDTH = 64;
+    private static final int DETAIL_SPACE = 17;
+    private static final int LABEL_H = 11;
+    private static final int RESET_MAX_W = 64;
+
+    /** Preferred footer button widths; the screen measures its translated labels into these. */
+    record ActionWidths(int cancel, int save, int delete) {
+        static final ActionWidths DEFAULT = new ActionWidths(60, 64, 64);
+
+        /** Each width grows to fit its measured label, never below the default. */
+        ActionWidths atLeast(int cancelLabel, int saveLabel, int deleteLabel) {
+            return new ActionWidths(Math.max(cancel, cancelLabel), Math.max(save, saveLabel),
+                    Math.max(delete, deleteLabel));
+        }
+    }
 
     private RouteFolderEditLayout() {
     }
@@ -22,9 +34,15 @@ final class RouteFolderEditLayout {
     static Layout calculate(
             int screenWidth, int screenHeight,
             boolean existingFolder, boolean hasSelection) {
+        return calculate(screenWidth, screenHeight, existingFolder, hasSelection, ActionWidths.DEFAULT);
+    }
+
+    static Layout calculate(
+            int screenWidth, int screenHeight,
+            boolean existingFolder, boolean hasSelection, ActionWidths widths) {
         int panelWidth = Math.min(PANEL_WIDTH, Math.max(1, screenWidth - GAP * 2));
         boolean detailVisible = existingFolder || hasSelection;
-        int detailSpace = detailVisible ? 0 : 17;
+        int detailSpace = detailVisible ? 0 : DETAIL_SPACE;
         int panelHeight = Math.min(PANEL_HEIGHT - detailSpace, Math.max(1, screenHeight - GAP * 2));
         int panelX = Math.max(0, (screenWidth - panelWidth) / 2);
         int panelY = Math.max(0, (screenHeight - panelHeight) / 2);
@@ -35,30 +53,30 @@ final class RouteFolderEditLayout {
 
         int footerY = panelY + panelHeight - verticalPadding - BTN_H;
 
-        int oneRowWidth = CANCEL_WIDTH + SAVE_WIDTH + GAP;
-        if (existingFolder) oneRowWidth += DELETE_WIDTH + GAP;
+        int oneRowWidth = widths.cancel() + widths.save() + GAP;
+        if (existingFolder) oneRowWidth += widths.delete() + GAP;
         boolean wrappedActions = existingFolder && oneRowWidth > contentWidth;
 
         List<ActionPlacement> actions = new ArrayList<>(4);
         if (wrappedActions) {
             addPair(actions, contentX, contentWidth, footerY,
-                    Action.CANCEL, CANCEL_WIDTH, Action.SAVE, SAVE_WIDTH);
+                    Action.CANCEL, widths.cancel(), Action.SAVE, widths.save());
             int secondaryY = footerY - GAP - BTN_H;
-            int deleteWidth = Math.min(DELETE_WIDTH, contentWidth);
+            int deleteWidth = Math.min(widths.delete(), contentWidth);
             actions.add(new ActionPlacement(
                     Action.DELETE, contentX + contentWidth - deleteWidth,
                     secondaryY, deleteWidth));
         } else if (existingFolder) {
             int cursor = contentX + contentWidth;
-            cursor -= DELETE_WIDTH;
-            actions.add(new ActionPlacement(Action.DELETE, cursor, footerY, DELETE_WIDTH));
-            cursor -= GAP + SAVE_WIDTH;
-            actions.add(new ActionPlacement(Action.SAVE, cursor, footerY, SAVE_WIDTH));
+            cursor -= widths.delete();
+            actions.add(new ActionPlacement(Action.DELETE, cursor, footerY, widths.delete()));
+            cursor -= GAP + widths.save();
+            actions.add(new ActionPlacement(Action.SAVE, cursor, footerY, widths.save()));
             actions.add(new ActionPlacement(
-                    Action.CANCEL, contentX, footerY, CANCEL_WIDTH));
+                    Action.CANCEL, contentX, footerY, widths.cancel()));
         } else {
             addPair(actions, contentX, contentWidth, footerY,
-                    Action.CANCEL, CANCEL_WIDTH, Action.SAVE, SAVE_WIDTH);
+                    Action.CANCEL, widths.cancel(), Action.SAVE, widths.save());
         }
         actions.sort(Comparator.comparingInt(ActionPlacement::y)
                 .thenComparingInt(ActionPlacement::x));
@@ -71,9 +89,9 @@ final class RouteFolderEditLayout {
         int detailY = titleY + 14;
         int sectionDividerY = detailY + 13 - detailSpace;
         int nameLabelY = sectionDividerY + GAP;
-        int nameFieldY = nameLabelY + 11;
+        int nameFieldY = nameLabelY + LABEL_H;
         int colorLabelY = nameFieldY + BTN_H + GAP;
-        int colorControlY = colorLabelY + 11;
+        int colorControlY = colorLabelY + LABEL_H;
         boolean fieldLabelsVisible = true;
         if (colorControlY + BTN_H + 2 > firstActionY) {
             detailVisible = false;
@@ -89,7 +107,7 @@ final class RouteFolderEditLayout {
 
         int previewSize = BTN_H;
         int previewX = contentX;
-        int resetWidth = Math.max(1, Math.min(64, contentWidth / 4));
+        int resetWidth = MathUtil.clamp(contentWidth / 4, 1, RESET_MAX_W);
         int resetX = contentX + contentWidth - resetWidth;
         int colorFieldX = previewX + previewSize + GAP_TIGHT;
         int colorFieldWidth = Math.max(1, resetX - GAP_TIGHT - colorFieldX);

@@ -13,6 +13,7 @@ from pathlib import Path
 
 API = "https://api.modrinth.com/v2/"
 USER_AGENT = "ethanrjs/waypointer release mirror (github.com/ethanrjs/waypointer)"
+# Modrinth project id of Waypointer (https://modrinth.com/mod/waypointer); MODRINTH_PROJECT overrides it.
 PROJECT = "VsST7Yka"
 BUILT_IN = {"minecraft", "java", "fabricloader", "fabric"}
 
@@ -26,19 +27,27 @@ def call(path, body=None, headers=None, method="GET"):
         raise SystemExit(f"Modrinth {method} {path} failed with {error.code}: "
                          f"{error.read().decode(errors='replace')}")
 
+WILDCARDS = ("x", "X", "*")
+
 def numbers(version):
     core = re.split(r"[-+]", version, maxsplit=1)[0]
     return [int(part) if part.isdigit() else part for part in core.split(".")]
+
+def part_key(part):
+    """Orders a version part by its leading number, then by any text after it ("2" < "2a" < "10")."""
+    if isinstance(part, int):
+        return part, ""
+    match = re.match(r"(\d*)(.*)", part)
+    return (int(match.group(1)) if match.group(1) else -1), match.group(2)
 
 def compare(a, b):
     x, y = numbers(a), numbers(b)
     width = max(len(x), len(y))
     x, y = x + [0] * (width - len(x)), y + [0] * (width - len(y))
     for left, right in zip(x, y):
-        if left in ("x", "X", "*") or right in ("x", "X", "*"):
+        if left in WILDCARDS or right in WILDCARDS:
             return 0
-        if isinstance(left, str) or isinstance(right, str):
-            left, right = str(left), str(right)
+        left, right = part_key(left), part_key(right)
         if left != right:
             return -1 if left < right else 1
     return 0

@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class OdinDungeonWaypointImportTest {
 
     @Test
-    void imports_odin_dungeon_waypoint_config_as_room_scoped_static_groups() {
+    void importsOdinDungeonWaypointConfigAsRoomScopedStaticGroups() {
         String json = """
                 {
                   "Entrance": [],
@@ -65,7 +65,7 @@ class OdinDungeonWaypointImportTest {
     }
 
     @Test
-    void imports_current_odin_rgba_color_with_non_opaque_alpha() {
+    void importsCurrentOdinRgbaColorWithNonOpaqueAlpha() {
         String json = """
                 {
                   "Altar": [
@@ -93,7 +93,7 @@ class OdinDungeonWaypointImportTest {
     }
 
     @Test
-    void odin_import_uses_normalized_zone_id_for_unknown_future_rooms() {
+    void odinImportUsesNormalizedZoneIdForUnknownFutureRooms() {
         String json = """
                 {
                   "Future Room": [
@@ -120,7 +120,7 @@ class OdinDungeonWaypointImportTest {
     }
 
     @Test
-    void odin_import_sanitizes_unknown_room_and_waypoint_names() {
+    void odinImportSanitizesUnknownRoomAndWaypointNames() {
         String json = """
                 {
                   "\\u00A7cFuture\\n Room": [

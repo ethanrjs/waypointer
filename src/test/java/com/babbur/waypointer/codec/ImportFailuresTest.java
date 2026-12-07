@@ -43,11 +43,19 @@ class ImportFailuresTest {
     @Test
     void aCodeThatUnpacksPastTheLimitIsTooLargeWhereverTheCauseSits() {
         java.io.IOException overLimit =
-                new WaypointCodec.InflatedPayloadLimitException(WaypointCodec.MAX_INFLATED_BYTES);
+                new InflatedPayloadLimitException(V9Wire.MAX_INFLATED_BYTES);
 
         assertEquals(ImportFailures.Kind.TOO_LARGE, ImportFailures.classify("WP:abc", overLimit));
         assertEquals(ImportFailures.Kind.TOO_LARGE, ImportFailures.classify("WP:abc",
                 new IllegalArgumentException("wrapped", new IllegalArgumentException("again", overLimit))));
+    }
+
+    @Test
+    void aDamagedRouteLibraryCodeIsDamaged() {
+        String damaged = RouteLibraryCodec.MAGIC + "not a library body";
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class,
+                () -> UniversalShareCodec.decode(damaged));
+        assertEquals(ImportFailures.Kind.DAMAGED, ImportFailures.classify(damaged, failure));
     }
 
     @Test

@@ -2,11 +2,11 @@ package com.babbur.waypointer.screen.settings;
 
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
+import com.babbur.waypointer.util.HexColor;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 
@@ -16,22 +16,11 @@ public final class Setting {
 
     public enum Kind { BOOL, NUMBER, TEXT, COLOR, ENUM, ACTION, HIDDEN }
 
+    /** How much a setting costs in frame time; shown as a translated chip and word. */
     public enum Impact {
-        HIGH("HIGH", "HIGH"),
-        MEDIUM("MEDIUM", "MED"),
-        LOW("LOW", "LOW");
-
-        private final String word;
-        private final String chip;
-
-        Impact(String word, String chip) {
-            this.word = word;
-            this.chip = chip;
-        }
-
-        public String word() { return word; }
-
-        public String chip() { return chip; }
+        HIGH,
+        MEDIUM,
+        LOW;
 
         public String wordTranslationKey() {
             return "waypointer.settings.impact." + name().toLowerCase(Locale.ROOT) + ".word";
@@ -42,16 +31,12 @@ public final class Setting {
         }
     }
 
-    public record EnumOption(String id, String label, Object value) {
+    /** One choice of an enum setting; its text is the translation of {@link #enumOptionTranslationKey}. */
+    public record EnumOption(String id, Object value) {
         public EnumOption {
             if (id == null || id.isBlank()) {
                 throw new IllegalArgumentException("enum option id must not be blank");
             }
-            label = label == null ? "" : label;
-        }
-
-        public EnumOption(String label, Object value) {
-            this(String.valueOf(value).toLowerCase(Locale.ROOT), label, value);
         }
     }
 
@@ -67,54 +52,46 @@ public final class Setting {
     private final String id;
     private final Store store;
     private final Kind kind;
-    private final String label;
-    private final String tooltip;
     private final Getter getter;
     private final Setter setter;
 
     private Impact impact;
     private List<String> aliases = new ArrayList<>();
     private List<EnumOption> enumOptions = List.of();
-    private Map<String, String> buttonLabels = Map.of();
+    private List<String> buttonKeys = List.of();
     private EnabledWhen enabledWhen;
     private boolean localOnly;
-    private String colorPickerTitle = "";
-    private String colorSwatchTooltip = "";
+    private boolean described;
     private double minimum = Double.NEGATIVE_INFINITY;
     private double maximum = Double.POSITIVE_INFINITY;
     private boolean wholeNumber;
     private NumberDisplay numberDisplay;
     private Predicate<String> textValidator;
+    private Getter displayGetter;
+    private boolean affectsOtherSettings;
 
-    private record NumberDisplay(
-            double value, String translationKey, String fallback) {
+    private record NumberDisplay(double value, String translationKey) {
     }
 
-    private Setting(String id, Store store, Kind kind, String label, String tooltip,
-                    Getter getter, Setter setter) {
+    private Setting(String id, Store store, Kind kind, Getter getter, Setter setter) {
         this.id = id;
         this.store = store;
         this.kind = kind;
-        this.label = label == null ? "" : label;
-        this.tooltip = tooltip == null ? "" : tooltip;
         this.getter = getter;
         this.setter = setter;
         aliases(id.replaceAll("([a-z])([A-Z])", "$1 $2"));
     }
 
-    public static Setting bool(String id, Store store, String label, String tooltip,
-                               Getter getter, Setter setter) {
-        return new Setting(id, store, Kind.BOOL, label, tooltip, getter, setter);
+    public static Setting bool(String id, Store store, Getter getter, Setter setter) {
+        return new Setting(id, store, Kind.BOOL, getter, setter);
     }
 
-    public static Setting number(String id, Store store, String label, String tooltip,
-                                 Getter getter, Setter setter) {
-        return new Setting(id, store, Kind.NUMBER, label, tooltip, getter, setter);
+    public static Setting number(String id, Store store, Getter getter, Setter setter) {
+        return new Setting(id, store, Kind.NUMBER, getter, setter);
     }
 
-    public static Setting text(String id, Store store, String label, String tooltip,
-                               Predicate<String> validator, Getter getter, Setter setter) {
-        Setting setting = new Setting(id, store, Kind.TEXT, label, tooltip, getter, setter);
+    public static Setting text(String id, Store store, Predicate<String> validator, Getter getter, Setter setter) {
+        Setting setting = new Setting(id, store, Kind.TEXT, getter, setter);
         setting.textValidator = validator;
         return setting;
     }
@@ -123,33 +100,36 @@ public final class Setting {
         return kind == Kind.TEXT && textValidator.test(value);
     }
 
-    public static Setting color(String id, Store store, String label, String tooltip,
-                                String pickerTitle, String swatchTooltip,
-                                Getter getter, Setter setter) {
-        Setting out = new Setting(id, store, Kind.COLOR, label, tooltip, getter, setter);
-        out.colorPickerTitle = pickerTitle == null ? "" : pickerTitle;
-        out.colorSwatchTooltip = swatchTooltip == null ? "" : swatchTooltip;
-        return out.aliases("color", "colour", "hex");
+    /** A colour; its picker is titled by {@link #colorPickerTitleTranslationKey()}. */
+    public static Setting color(String id, Store store, Getter getter, Setter setter) {
+        return new Setting(id, store, Kind.COLOR, getter, setter).aliases("color", "colour", "hex");
     }
 
-    public static Setting enumCycle(String id, Store store, String label, String tooltip,
-                                    List<EnumOption> options, Getter getter, Setter setter) {
-        Setting out = new Setting(id, store, Kind.ENUM, label, tooltip, getter, setter);
+    public static Setting enumCycle(String id, Store store, List<EnumOption> options, Getter getter, Setter setter) {
+        Setting out = new Setting(id, store, Kind.ENUM, getter, setter);
         out.enumOptions = List.copyOf(options);
         return out;
     }
 
-    public static Setting action(String id, String label, String tooltip) {
-        return new Setting(id, Store.NONE, Kind.ACTION, label, tooltip, null, null);
+    public static Setting action(String id) {
+        return new Setting(id, Store.NONE, Kind.ACTION, null, null);
     }
 
     public static Setting hidden(String id, Getter getter, Setter setter) {
-        return new Setting(id, Store.MAIN, Kind.HIDDEN, id, "", getter, setter);
+        return new Setting(id, Store.MAIN, Kind.HIDDEN, getter, setter);
     }
+
+    /** The setting has a description, the translation of {@link #tooltipTranslationKey()}. */
+    public Setting described() {
+        described = true;
+        return this;
+    }
+
+    public boolean hasTooltip() { return described; }
 
     public Setting impact(Impact impact) {
         this.impact = impact;
-        return aliases("performance", impact.word().toLowerCase(Locale.ROOT));
+        return aliases("performance", impact.name().toLowerCase(Locale.ROOT));
     }
 
     public Setting aliases(String... extra) {
@@ -165,6 +145,23 @@ public final class Setting {
         return this;
     }
 
+    /**
+     * The value the control shows when it differs from the stored one, for example a style that the
+     * renderer substitutes while the stored choice is unavailable.
+     */
+    public Setting displayedAs(Getter display) {
+        this.displayGetter = display;
+        return this;
+    }
+
+    /** Changing this setting changes other settings, so every visible control must redraw. */
+    public Setting affectsOtherSettings() {
+        affectsOtherSettings = true;
+        return this;
+    }
+
+    public boolean affectsOther() { return affectsOtherSettings; }
+
     public Setting localOnly() {
         localOnly = true;
         return this;
@@ -172,8 +169,9 @@ public final class Setting {
 
     public boolean isLocalOnly() { return localOnly; }
 
-    public Setting buttons(Map<String, String> labels) {
-        buttonLabels = Map.copyOf(labels);
+    /** An action's buttons, by the translation keys of their labels, in order. */
+    public Setting buttons(List<String> translationKeys) {
+        buttonKeys = List.copyOf(translationKeys);
         return this;
     }
 
@@ -193,28 +191,23 @@ public final class Setting {
         return this;
     }
 
-    public Setting numberDisplay(
-            double value, String translationKey, String fallback) {
+    /** Shows {@code value} as the translation of {@code translationKey}, for example -1 as "All". */
+    public Setting numberDisplay(double value, String translationKey) {
         if (kind != Kind.NUMBER || !Double.isFinite(value)
                 || translationKey == null || translationKey.isBlank()) {
             throw new IllegalArgumentException("invalid number display for " + id);
         }
-        numberDisplay = new NumberDisplay(
-                value, translationKey, fallback == null ? "" : fallback);
+        numberDisplay = new NumberDisplay(value, translationKey);
         return this;
     }
 
     public String id() { return id; }
     public Store store() { return store; }
     public Kind kind() { return kind; }
-    public String label() { return label; }
-    public String tooltip() { return tooltip; }
     public Impact impact() { return impact; }
     public List<String> aliases() { return List.copyOf(aliases); }
     public List<EnumOption> enumOptions() { return enumOptions; }
-    public Map<String, String> buttonLabels() { return buttonLabels; }
-    public String colorPickerTitle() { return colorPickerTitle; }
-    public String colorSwatchTooltip() { return colorSwatchTooltip; }
+    public List<String> buttonKeys() { return buttonKeys; }
     public double minimum() { return minimum; }
     public double maximum() { return maximum; }
     public boolean requiresWholeNumber() { return wholeNumber; }
@@ -226,10 +219,6 @@ public final class Setting {
 
     public String numberDisplayTranslationKey() {
         return numberDisplay == null ? "" : numberDisplay.translationKey();
-    }
-
-    public String numberDisplayFallback() {
-        return numberDisplay == null ? "" : numberDisplay.fallback();
     }
 
     public Double numberDisplayValue() {
@@ -256,20 +245,20 @@ public final class Setting {
         return "waypointer.settings.setting." + id + ".color_picker_title";
     }
 
-    public String colorSwatchTooltipTranslationKey() {
-        return "waypointer.settings.setting." + id + ".color_swatch_tooltip";
-    }
-
     public String enumOptionTranslationKey(int index) {
         return "waypointer.settings.setting." + id + ".option." + enumOptions.get(index).id();
     }
 
-    public String legacyEnumOptionTranslationKey(int index) {
-        return "waypointer.settings.setting." + id + ".option." + index;
-    }
-
     public Object get(WaypointerConfig config, DungeonConfig dungeon) {
         return getter == null ? null : getter.get(config, dungeon);
+    }
+
+    /**
+     * The value in effect: the stored value unless {@link #displayedAs} says what the mod uses in
+     * its place. Controls and the debug report show this one.
+     */
+    public Object displayed(WaypointerConfig config, DungeonConfig dungeon) {
+        return displayGetter == null ? get(config, dungeon) : displayGetter.get(config, dungeon);
     }
 
     public void set(WaypointerConfig config, DungeonConfig dungeon, Object value) {
@@ -290,20 +279,23 @@ public final class Setting {
         return !Objects.equals(get(live, dungeonLive), get(defaults, dungeonDefaults));
     }
 
+    /**
+     * The value in a language-neutral form for logs and the debug report: numbers, {@code #RRGGBB},
+     * {@code true}/{@code false} and enum option IDs. Screens show {@code SettingsText.localizedValue}.
+     */
     public String formatValue(Object value) {
-        if (hasNumberDisplay(value)) return numberDisplayFallback();
         return formatValue(kind, value, enumOptions);
     }
 
     public static String formatValue(Kind kind, Object value, List<EnumOption> options) {
         if (value == null) return "";
         return switch (kind) {
-            case BOOL -> Boolean.TRUE.equals(value) ? "On" : "Off";
+            case BOOL -> String.valueOf(Boolean.TRUE.equals(value));
             case NUMBER -> stripTrailingZeros(((Number) value).doubleValue());
-            case COLOR -> String.format(Locale.ROOT, "#%06X", ((Number) value).intValue() & 0xFFFFFF);
+            case COLOR -> HexColor.format(((Number) value).intValue());
             case ENUM -> {
                 for (EnumOption option : options) {
-                    if (Objects.equals(option.value(), value)) yield option.label();
+                    if (Objects.equals(option.value(), value)) yield option.id();
                 }
                 yield String.valueOf(value);
             }

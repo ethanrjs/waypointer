@@ -5,7 +5,10 @@ import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.config.WaypointerConfig;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
+
+import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -137,10 +140,33 @@ class WaypointPainterScreenTest {
     }
 
     @Test
-    void imageImportRejectsOversizedMetadataBeforeDecode() {
-        assertTrue(WaypointPainterScreen.acceptsImageDimensions(4096, 2048));
-        assertFalse(WaypointPainterScreen.acceptsImageDimensions(8193, 1));
-        assertFalse(WaypointPainterScreen.acceptsImageDimensions(4096, 2049));
-        assertFalse(WaypointPainterScreen.acceptsImageDimensions(0, 16));
+    void eachRouteOpensWithItsOwnPaletteAndOpeningSavesNothing() {
+        WaypointerConfig config = new WaypointerConfig();
+        WaypointGroup first = WaypointGroup.create("A", "hub");
+        WaypointGroup second = WaypointGroup.create("B", "hub");
+        WaypointPaint firstPaint = WaypointPaint.solid(0x112233);
+        WaypointPaint secondPaint = WaypointPaint.solid(0x445566);
+        first.setPaint(firstPaint);
+        second.setPaint(secondPaint);
+
+        assertEquals(firstPaint, WaypointPainterScreen.initialPaint(config, PaintScope.route(first)));
+        assertEquals(secondPaint, WaypointPainterScreen.initialPaint(config, PaintScope.route(second)),
+                "a palette edited on one route must not recolour another");
+        assertFalse(config.hasWaypointPainterPalette(), "opening the painter must not write the palette");
+
+        int[] remembered = WaypointPaint.defaultPalette(0x00FF00);
+        config.setWaypointPainterPalette(remembered);
+        WaypointGroup blank = WaypointGroup.create("C", "hub");
+        assertEquals(remembered[1], WaypointPainterScreen.initialPaint(config, PaintScope.route(blank))
+                .paletteCopy()[1], "a new paint starts from the last applied palette");
+    }
+
+    @Test
+    void importFailuresAreTranslatedByProblem() {
+        var rejected = new WaypointPaintImageImporter.RejectedImageException(
+                WaypointPaintImageImporter.Problem.GIF);
+        assertEquals("waypointer.screen.painter.status.rejected.gif",
+                ((TranslatableContents) WaypointPainterScreen
+                        .importFailureMessage(new CompletionException(rejected)).getContents()).getKey());
     }
 }

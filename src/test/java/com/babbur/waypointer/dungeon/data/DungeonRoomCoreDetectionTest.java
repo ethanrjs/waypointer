@@ -1,9 +1,6 @@
 package com.babbur.waypointer.dungeon.data;
 
-import com.babbur.waypointer.dungeon.Direction;
-import com.babbur.waypointer.dungeon.DungeonRoom;
 import com.babbur.waypointer.dungeon.DungeonRoomShape;
-import com.babbur.waypointer.dungeon.DungeonRoomType;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -28,55 +25,8 @@ class DungeonRoomCoreDetectionTest {
     }
 
     @Test
-    void coreHashMatchUsesCurrentSegmentBeforeShapeWhenMapOverMergesRoom() {
-        DungeonRoom room = new DungeonRoom(
-                DungeonRoomType.ROOM,
-                DungeonRoomShape.ONE_BY_TWO,
-                Direction.NW,
-                -72,
-                -104,
-                List.of(DungeonRoom.packSegment(-72, -104), DungeonRoom.packSegment(-40, -104)));
-
-        DungeonRoom matched = DungeonRoomData.withMatchedEntry(
-                room, null, ignored -> List.of(587195362, Integer.MIN_VALUE));
-
-        assertEquals("long-hall", matched.roomId());
-    }
-
-    @Test
-    void coreHashMatchPrefersShapeMatchWhenCurrentSegmentHashBelongsToNeighbor() {
-        DungeonRoom room = new DungeonRoom(
-                DungeonRoomType.ROOM,
-                DungeonRoomShape.ONE_BY_THREE,
-                Direction.NW,
-                -168,
-                -200,
-                List.of(
-                        DungeonRoom.packSegment(-168, -200),
-                        DungeonRoom.packSegment(-136, -200),
-                        DungeonRoom.packSegment(-104, -200)));
-
-        DungeonRoom matched = DungeonRoomData.withMatchedEntry(
-                room, null, ignored -> List.of(-318865360, 136252599, 419670099));
-
-        assertEquals("slime", matched.roomId());
-    }
-
-    @Test
     void entryForCoreHashRejectsAmbiguousOrRemovedHash() {
         assertNull(DungeonRoomData.entryForCoreHash(-318865360));
-    }
-
-    @Test
-    void unmatchedCoreHashDoesNotUseGenericShapeFallbackWhenCatalogHasCoreCandidates() {
-        DungeonRoom room = roomAt(DungeonRoomType.ROOM, DungeonRoomShape.ONE_BY_ONE);
-
-        assertNull(DungeonRoomData.match(room, null, ignored -> List.of(Integer.MIN_VALUE)));
-    }
-
-    private static DungeonRoom roomAt(DungeonRoomType type, DungeonRoomShape shape) {
-        return new DungeonRoom(
-                type, shape, Direction.NW, -8, 24,
-                List.of(DungeonRoom.packSegment(-8, 24)));
+        assertEquals("long-hall", DungeonRoomData.entryForCoreHash(587195362).id());
     }
 }

@@ -48,7 +48,7 @@ public final class WorldOverlayCompat {
                                   boolean shadow) {
         context.submitNodeCollector().order(WORLD_OVERLAY_ORDER).submitText(pose, x, y, text, shadow,
                 seeThrough ? Font.DisplayMode.SEE_THROUGH : Font.DisplayMode.NORMAL,
-                FULL_BRIGHT, color, background, 0);
+                RenderHelpers.FULL_BRIGHT_LIGHT, color, background, 0);
     }
 
     /** World-space text in front of everything, the overlay's own boxes included. */
@@ -56,7 +56,7 @@ public final class WorldOverlayCompat {
                                      FormattedCharSequence text, int color, int background, boolean shadow) {
         ((SubmitNodeCollection) context.submitNodeCollector().order(WORLD_OVERLAY_ORDER))
                 .alwaysOnTop.submit(new TextFeatureRenderer.Submit(new Matrix4f(pose.last().pose()), x, y, text,
-                shadow, Font.DisplayMode.SEE_THROUGH, FULL_BRIGHT, color, background, 0));
+                shadow, Font.DisplayMode.SEE_THROUGH, RenderHelpers.FULL_BRIGHT_LIGHT, color, background, 0));
     }
 
     public static void submitTopGeometry(LevelRenderContext context, PoseStack pose, RenderType renderType,
@@ -77,5 +77,4 @@ public final class WorldOverlayCompat {
     public static void flushText(LevelRenderContext context) {
     }
 
-    private static final int FULL_BRIGHT = 0x00F000F0;
 }

@@ -12,6 +12,7 @@ import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.PublisherIdentityStore;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.catalog.CatalogWorker;
 
 import java.nio.file.Files;
 import java.util.List;
@@ -19,7 +20,6 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
-import java.util.concurrent.ForkJoinPool;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -38,6 +38,7 @@ final class CatalogPublishSession {
     private String publishedPayload;
     private Throwable failure;
     private boolean publicationSaveFailed;
+    private boolean responseMismatch;
     private boolean copied;
     private boolean bodySent;
     private long attempt;
@@ -49,7 +50,7 @@ final class CatalogPublishSession {
             CatalogPublicationRegistry publicationRegistry) {
         this(group, client, identityStore, publicationRegistry,
                 MinecraftAccountLinker.production(client, identityStore, publicationRegistry),
-                ForkJoinPool.commonPool());
+                CatalogWorker.executor());
     }
 
     CatalogPublishSession(
@@ -136,30 +137,33 @@ final class CatalogPublishSession {
         notifyListeners(snapshot());
     }
 
+    /**
+     * Moves from LOADING_IDENTITY to PUBLISHING or FAILED in one step, so no outcome of the identity
+     * load (an exception, a null identity) can leave the session stuck loading.
+     */
     private void identityLoaded(
             long token, Draft draft, PublisherIdentity loaded, Throwable loadFailure) {
+        boolean publish;
         synchronized (this) {
             if (token != attempt || phase != Phase.LOADING_IDENTITY) return;
-            if (loadFailure != null) {
+            if (loadFailure != null || loaded == null) {
                 phase = Phase.FAILED;
-                failure = loadFailure;
-                notifyListeners(snapshotLocked());
-                return;
+                failure = loadFailure != null ? loadFailure
+                        : new IllegalStateException("No publisher identity is available");
+                publish = false;
+            } else {
+                identity = loaded;
+                phase = Phase.PUBLISHING;
+                failure = null;
+                bodySent = false;
+                publish = true;
             }
-            identity = Objects.requireNonNull(loaded, "loaded identity");
         }
-        startPublishing(token, draft, loaded);
+        notifyListeners(snapshot());
+        if (publish) startPublishing(token, draft, loaded);
     }
 
     private void startPublishing(long token, Draft draft, PublisherIdentity signer) {
-        synchronized (this) {
-            if (token != attempt) return;
-            phase = Phase.PUBLISHING;
-            failure = null;
-            bodySent = false;
-        }
-        notifyListeners(snapshot());
-
         CompletableFuture.supplyAsync(
                         () -> CatalogProtocol.prepareCatalogPayload(draft.routes()), worker)
                 .thenCompose(prepared -> {
@@ -204,6 +208,9 @@ final class CatalogPublishSession {
             long token, Draft draft, Published published, Throwable publishFailure) {
         synchronized (this) {
             if (token != attempt || !phase.busy() || phase == Phase.LOADING_IDENTITY) return;
+            if (publishFailure == null && (published == null || published.completion() == null)) {
+                publishFailure = new IllegalStateException("The publish finished without a result");
+            }
             if (publishFailure != null) {
                 phase = Phase.FAILED;
                 failure = publishFailure;
@@ -220,6 +227,7 @@ final class CatalogPublishSession {
                 publishedPayload = published.payload();
                 identity = completion.identity();
                 publicationSaveFailed = completion.publicationSaveFailed();
+                responseMismatch = completion.responseMismatch();
             }
         }
         notifyListeners(snapshot());
@@ -251,6 +259,7 @@ final class CatalogPublishSession {
         publishedPayload = null;
         failure = null;
         publicationSaveFailed = false;
+        responseMismatch = false;
         copied = false;
         bodySent = false;
     }
@@ -258,7 +267,7 @@ final class CatalogPublishSession {
     private Snapshot snapshotLocked() {
         return new Snapshot(
                 phase, identity, result, publishedPayload, failure,
-                publicationSaveFailed, copied, bodySent, attempt);
+                publicationSaveFailed, responseMismatch, copied, bodySent, attempt);
     }
 
     private void notifyListeners(Snapshot snapshot) {
@@ -289,6 +298,8 @@ final class CatalogPublishSession {
             String publishedPayload,
             Throwable failure,
             boolean publicationSaveFailed,
+            /** The route is live, but the catalog's answer differs from what was sent. */
+            boolean responseMismatch,
             boolean copied,
             boolean bodySent,
             long attempt) {

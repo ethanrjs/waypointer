@@ -15,16 +15,26 @@ import java.util.Iterator;
 import java.util.Locale;
 
 public final class FeedbackImage {
+    private static final int THUMBNAIL_WIDTH = 160;
+    private static final int THUMBNAIL_HEIGHT = 100;
+    private static final long MAX_PIXELS = 20_000_000;
     private final byte[] bytes;
     private final String mimeType;
     private final int thumbnailWidth;
     private final int thumbnailHeight;
     private final int[] thumbnailPixels;
 
+    /** An image this form does not take; its message is translated and says what to change. */
+    public static final class RejectedImageException extends IOException {
+        RejectedImageException(String message) {
+            super(message);
+        }
+    }
+
     private FeedbackImage(byte[] bytes, String mimeType, BufferedImage image) {
         this.bytes = bytes;
         this.mimeType = mimeType;
-        double scale = Math.min(1.0, Math.min(160.0 / image.getWidth(), 100.0 / image.getHeight()));
+        double scale = Math.min(1.0, Math.min((double) THUMBNAIL_WIDTH / image.getWidth(), (double) THUMBNAIL_HEIGHT / image.getHeight()));
         thumbnailWidth = Math.max(1, (int) Math.round(image.getWidth() * scale));
         thumbnailHeight = Math.max(1, (int) Math.round(image.getHeight() * scale));
         BufferedImage thumbnail = new BufferedImage(thumbnailWidth, thumbnailHeight, BufferedImage.TYPE_INT_ARGB);
@@ -41,34 +51,39 @@ public final class FeedbackImage {
 
     public static FeedbackImage read(Path path) throws IOException {
         if (!Files.isRegularFile(path) || Files.size(path) > FeedbackSubmission.MAX_IMAGE_BYTES)
-            throw new IOException("Choose a PNG or JPEG file of 5 MiB or less.");
+            throw new RejectedImageException(fileSize());
         try (var stream = Files.newInputStream(path)) {
             byte[] source = stream.readNBytes(FeedbackSubmission.MAX_IMAGE_BYTES + 1);
             if (source.length > FeedbackSubmission.MAX_IMAGE_BYTES)
-                throw new IOException("The image is larger than 5 MiB.");
+                throw new RejectedImageException(fileSize());
             try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(source))) {
                 Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
-                if (!readers.hasNext()) throw new IOException("Choose a PNG or JPEG image.");
+                if (!readers.hasNext()) throw new RejectedImageException(FeedbackText.of("image.not_image"));
                 ImageReader reader = readers.next();
                 try {
                     String format = reader.getFormatName().toLowerCase(Locale.ROOT);
                     if (!format.equals("png") && !format.equals("jpeg"))
-                        throw new IOException("Only PNG and JPEG images are supported.");
+                        throw new RejectedImageException(FeedbackText.of("image.format"));
                     reader.setInput(input, true, true);
                     long pixels = (long) reader.getWidth(0) * reader.getHeight(0);
-                    if (pixels <= 0 || pixels > 20_000_000)
-                        throw new IOException("Use an image with no more than 20 million pixels.");
+                    if (pixels <= 0 || pixels > MAX_PIXELS)
+                        throw new RejectedImageException(FeedbackText.of("image.pixels", FeedbackText.number(MAX_PIXELS)));
                     var image = reader.read(0);
                     ByteArrayOutputStream encoded = new ByteArrayOutputStream();
-                    if (!ImageIO.write(image, format, encoded)) throw new IOException("The image could not be read.");
+                    if (!ImageIO.write(image, format, encoded)) throw new RejectedImageException(FeedbackText.of("image.unreadable"));
                     if (encoded.size() > FeedbackSubmission.MAX_IMAGE_BYTES)
-                        throw new IOException("The processed image is larger than 5 MiB. Use a smaller image.");
+                        throw new RejectedImageException(FeedbackText.of("image.processed_size",
+                                FeedbackText.mebibytes(FeedbackSubmission.MAX_IMAGE_BYTES)));
                     return new FeedbackImage(encoded.toByteArray(), "image/" + format, image);
                 } finally {
                     reader.dispose();
                 }
             }
         }
+    }
+
+    private static String fileSize() {
+        return FeedbackText.of("image.file_size", FeedbackText.mebibytes(FeedbackSubmission.MAX_IMAGE_BYTES));
     }
 
     public int size() { return bytes.length; }

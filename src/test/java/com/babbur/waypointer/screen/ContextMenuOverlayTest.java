@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.IntStream;
+import com.babbur.waypointer.screen.ui.Theme;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -14,6 +16,7 @@ import static com.babbur.waypointer.compat.InputCompat.KEY_DOWN;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ESCAPE;
 import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_SHIFT;
+import static com.babbur.waypointer.compat.InputCompat.KEY_TAB;
 import static com.babbur.waypointer.compat.InputCompat.KEY_UP;
 
 class ContextMenuOverlayTest {
@@ -21,7 +24,7 @@ class ContextMenuOverlayTest {
     @Test
     void tallMenusScrollAndKeyboardNavigationRevealsTheLastAction() {
         AtomicInteger picked = new AtomicInteger(-1);
-        List<ContextMenuOverlay.Item> items = java.util.stream.IntStream.range(0, 12)
+        List<ContextMenuOverlay.Item> items = IntStream.range(0, 12)
                 .mapToObj(i -> item("Item " + i, () -> picked.set(i))).toList();
         ContextMenuOverlay menu = new ContextMenuOverlay();
         menu.openMeasured(items, 100, 40, 40, 0, 0, 400, 90);
@@ -53,10 +56,9 @@ class ContextMenuOverlayTest {
 
     @Test
     void menuGeometryClampsWidthAndFlipsAboveWhenClippingTheBottom() {
-        assertEquals(130, ContextMenuOverlay.menuWidth(20));
-        assertEquals(180, ContextMenuOverlay.menuWidth(164));
-        assertEquals(250, ContextMenuOverlay.menuWidth(900));
-        assertEquals(3 * GuiTokens.ROW_H + 2, ContextMenuOverlay.menuHeight(3));
+        assertTrue(ContextMenuOverlay.menuWidth(164) > 164, "items keep their padding");
+        assertEquals(ContextMenuOverlay.menuWidth(900), ContextMenuOverlay.menuWidth(5000), "width is capped");
+        assertEquals(ContextMenuOverlay.menuWidth(1), ContextMenuOverlay.menuWidth(20), "short menus get a minimum width");
 
         assertEquals(16, ContextMenuOverlay.clampedX(16.0, 16, 400, 130));
         assertEquals(270, ContextMenuOverlay.clampedX(390.0, 16, 400, 130));
@@ -86,7 +88,7 @@ class ContextMenuOverlayTest {
                 item("first", ran::incrementAndGet),
                 ContextMenuOverlay.Item.disabled(Component.literal("second"), null)));
 
-        assertTrue(menu.mouseClicked(45, 40 + 1 + GuiTokens.ROW_H + 4));
+        assertTrue(menu.mouseClicked(45, 40 + 1 + Theme.ROW_H + 4));
         assertEquals(0, ran.get(), "disabled rows must not run");
         assertTrue(menu.isOpen(), "disabled rows keep the menu open");
 
@@ -138,7 +140,9 @@ class ContextMenuOverlayTest {
         assertTrue(menu.keyPressed(KEY_LEFT_SHIFT), "a bare modifier is not passed to the screen underneath");
         assertTrue(menu.isOpen(), "a bare modifier keeps the menu open");
         assertTrue(menu.keyPressed(KEY_A), "unhandled keys are not passed to the screen underneath");
-        assertFalse(menu.isOpen(), "unhandled keys dismiss");
+        assertTrue(menu.isOpen(), "unhandled keys keep the menu open");
+        assertTrue(menu.keyPressed(KEY_TAB));
+        assertFalse(menu.isOpen(), "tab leaves the menu");
         assertFalse(menu.keyPressed(KEY_ENTER), "closed menus ignore keys");
     }
 }

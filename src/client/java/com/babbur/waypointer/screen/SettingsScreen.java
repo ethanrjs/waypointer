@@ -1,39 +1,36 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.compat.SafeClipboard;
-import com.babbur.waypointer.compat.InputCompat;
-import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.crystal.CrystalHollowsProjection;
-import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
-import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.config.AppearanceClipboard;
+import com.babbur.waypointer.config.AppearanceReset;
 import com.babbur.waypointer.config.AppearanceScope;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
-import com.babbur.waypointer.config.WaypointerConfigCodec;
 import com.babbur.waypointer.debug.ConfigChangeHistory;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.screen.settings.RecentSettings;
 import com.babbur.waypointer.screen.settings.Setting;
 import com.babbur.waypointer.screen.settings.SettingsCatalog;
-import com.babbur.waypointer.screen.settings.SettingsPresets;
 import com.babbur.waypointer.screen.settings.SettingsSearch;
-import com.babbur.waypointer.update.WaypointerUpdates;
-import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.screen.ui.ScrollState;
+import com.babbur.waypointer.screen.ui.FooterLayout;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.screens.ConfirmLinkScreen;
-import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -42,129 +39,153 @@ import net.minecraft.locale.Language;
 import net.minecraft.network.chat.MutableComponent;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.Predicate;
-import java.util.function.Supplier;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
 import static com.babbur.waypointer.compat.InputCompat.KEY_END;
 import static com.babbur.waypointer.compat.InputCompat.KEY_F;
 import static com.babbur.waypointer.compat.InputCompat.KEY_HOME;
-import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_CONTROL;
 import static com.babbur.waypointer.compat.InputCompat.KEY_PAGE_DOWN;
 import static com.babbur.waypointer.compat.InputCompat.KEY_PAGE_UP;
-import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT_CONTROL;
+import static com.babbur.waypointer.compat.InputCompat.MOUSE_BUTTON_LEFT;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.ROW_H;
+import static com.babbur.waypointer.screen.ui.Theme.SELECTED;
+import static com.babbur.waypointer.screen.GuiTokens.SIDEBAR_W;
+import static com.babbur.waypointer.screen.ui.Theme.SURFACE;
+import static com.babbur.waypointer.screen.ui.Theme.SURFACE_SUBTLE;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
+import static com.babbur.waypointer.screen.GuiTokens.opticalTextY;
+import static com.babbur.waypointer.screen.GuiTokens.styledButton;
+import static com.babbur.waypointer.screen.SettingsRows.BUTTON_TEXT_PADDING;
+import static com.babbur.waypointer.screen.SettingsRows.CHILD_INDENT;
+import static com.babbur.waypointer.screen.SettingsRows.CONTROL_RIGHT_INSET;
+import static com.babbur.waypointer.screen.SettingsRows.MIN_CONTROL_W;
+import static com.babbur.waypointer.screen.SettingsRows.SETTING_ROW_PITCH;
 
 public final class SettingsScreen extends Screen {
 
-    private static final List<PresetOption> PRESET_OPTIONS = List.of(
-            new PresetOption("minimal", "Minimal", ""),
-            new PresetOption("default", "Default", ""),
-            new PresetOption("nothing", "Disable All", "Disable all settings."));
-
-    private static final int SETTING_ROW_PITCH = 24;
-    static final int CHECKBOX_SIZE = 20;
-    private static final int GROUP_CAPTION_H = 18;
-    private static final int CHILD_INDENT = 28;
-    private static final int CONTROL_RIGHT_INSET = 10;
-    private static final int MIN_CONTROL_W = 140;
-    private static final int MIN_SETTING_LABEL_W = 40;
-    private static final int BUTTON_TEXT_PADDING = 16;
     private static final int SCROLL_BOTTOM_SLACK = 8;
-    private static final int SEARCH_W_MAX = 240;
-    private static final int SEARCH_CLEAR_W = 52;
-    private static final int DOT_AREA_W = 14;
     private static final long HIGHLIGHT_MS = 1_500L;
+    /** {@link FocusMemory#slot()} for a row's reset dot. */
+    private static final int DOT_SLOT = -1;
+    private static final long LOOK_STATUS_MS = 3_000L;
+    static final int RAIL_W = Icons.SIZE + GAP * 2 + 4;
+    static final int MIN_MAIN_WITH_FULL_SIDEBAR = 340;
 
     static final String RECENT_ID = "recent";
     static final String CHANGED_ID = "changed";
     static final String UPDATE_ID = "update";
-    static final int UPDATE_GOLD = 0xFFF2C14E;
     static final String SCOPED_SECTION_PREFIX = "appearance.";
     static final String SCOPED_VISIBILITY_ID = "scope.visibility";
 
     private static final int SCOPED_BACKDROP = 0x20000000;
-    private static final int SCOPED_PANEL = 0x800E1014;
+    static final int SCOPED_PANEL = 0x800E1014;
 
     private static final Set<String> STRUCTURAL_IDS = computeStructuralIds();
 
     private static String lastCategoryId;
 
+
     private final Screen parent;
 
     private final WaypointerConfig config;
     private final WaypointerConfig globalConfig;
+    private final ClientServices services;
+    /** The settings code and preset buttons. */
+    private final SettingsBulkActions bulkActions;
+    /** The category list down the left, or its icon rail on narrow screens. */
+    private final SettingsSidebar sidebar;
     private final AppearanceTarget target;
     private final List<SettingsCatalog.Category> categories;
-    private WaypointerConfig inheritedSnapshot;
     private Map<String, Component> zoneOverrideTags = Map.of();
     private Button resetLookButton;
+    private Button resetEverywhereButton;
+    private long everywhereCheckedAt;
+    private boolean everywhereAvailable;
+    private long zoneResetCheckedAt;
+    private String zoneResetCheckedKey;
+    private boolean zoneResetAvailable;
     private Button scopeSwitcher;
     private final ContextMenuOverlay contextMenu = new ContextMenuOverlay();
     private final DungeonConfig dungeonConfig;
-    private final WaypointerConfig defaultsMain = new WaypointerConfig();
-    private final DungeonConfig defaultsDungeon = new DungeonConfig();
-
+    private final SettingsSearchBar search;
+    private final SettingsRows rows;
     private String activeCategoryId;
-    private int scrollOffset;
-    private double scrollRemainder;
-    private int sidebarScrollOffset;
-    private double sidebarScrollRemainder;
+    /** The rows' offset in pixels; its content includes {@link #SCROLL_BOTTOM_SLACK}. */
+    private final ScrollState scroll = new ScrollState();
+    /** Rows, footer and update page need rebuilding; the search box, sidebar and scope switcher stay. */
+    private boolean refreshPending;
+    /** Everything needs rebuilding, because the layout itself changed. */
     private boolean rebuildPending;
-    private final List<Row> rows = new ArrayList<>();
-    private int contentHeight;
-    private int controlWidth = MIN_CONTROL_W;
-    private int actionClusterWidth;
-
-    private EditBox searchBox;
-    private Button searchClearButton;
+    private Layout layout;
+    /** Rows, update page and footer widgets: what {@link #refreshBody()} replaces. */
+    private final List<AbstractWidget> bodyWidgets = new ArrayList<>();
+    /** The controls that scroll with the rows and are clipped to the row viewport. */
+    private final Set<GuiEventListener> rowControls = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final List<FooterButton> footerButtons = new ArrayList<>();
+    private Component headerInfo = Component.empty();
     private ListNavigationWidget sidebarNavigation;
-    private String searchQuery = "";
-    private boolean refocusSearchAfterRebuild;
-    private int pendingSearchCaret = -1;
     private boolean refocusSidebarAfterRebuild;
     private String pendingScrollToSettingId;
     private String highlightSettingId;
     private long highlightUntilMillis;
-    private Map<String, Integer> searchCategoryCounts = Map.of();
     private Component railTooltip;
 
-    private static final int CONFIRM_NONE = 0;
-    private static final int CONFIRM_RESET_LOOK = 3;
-    private static final long CONFIRMATION_WINDOW_MS = 3_000L;
-    private int pendingConfirmationAction = CONFIRM_NONE;
-    private long pendingConfirmationUntilMillis;
 
-    private Component configCodeStatus;
+    private Component lookStatus;
+    private long lookStatusUntil;
 
-    private Button updateButton;
-    private Button updateCancelButton;
+    /** The "Update available" page; created on the first {@link #init()}, when the font is known. */
+    private SettingsUpdatePage updatePage;
     private boolean peeking;
 
-    public SettingsScreen(Screen parent, WaypointerConfig config, DungeonConfig dungeonConfig) {
-        this(parent, config, dungeonConfig, null);
+    // Footer actions are fields so a rebuilt footer can find the same button again.
+    private final Runnable resetLookAction = this::resetLook;
+    private final Runnable resetEverywhereAction = this::resetLookEverywhere;
+    private final Runnable copyLookAction = this::copyLook;
+    private final Runnable pasteLookAction = this::pasteLook;
+    private final Runnable togglePeekAction = this::togglePeek;
+
+    public SettingsScreen(Screen parent, ClientServices services) {
+        this(parent, services, null);
     }
 
-    private SettingsScreen(Screen parent, WaypointerConfig config, DungeonConfig dungeonConfig,
-                           AppearanceTarget target) {
+    private SettingsScreen(Screen parent, ClientServices services, AppearanceTarget target) {
         super(target == null
                 ? Component.translatable("waypointer.screen.settings.title")
                 : Component.translatable("waypointer.screen.appearance.title", target.coloredName()));
         this.parent = parent;
         this.target = target;
-        this.globalConfig = config;
-        this.config = target == null ? config : target.scope().effective();
-        this.dungeonConfig = dungeonConfig;
+        this.services = services;
+        this.globalConfig = services.config();
+        this.config = target == null ? globalConfig : target.scope().effective();
+        this.dungeonConfig = services.dungeonConfig();
+        this.bulkActions = new SettingsBulkActions(this, config, dungeonConfig,
+                this::afterBulkConfigChange, () -> refreshPending = true);
+        Host host = new Host();
+        this.search = new SettingsSearchBar(host);
+        this.rows = new SettingsRows(host, services, config, globalConfig, dungeonConfig, target, bulkActions);
         this.categories = target == null
                 ? SettingsCatalog.categories()
                 : appearanceCategories(target::includes);
+        this.sidebar = new SettingsSidebar(target, categories, this::updatePageAvailable);
         if (target != null) {
             this.activeCategoryId = target.scope().count() > 0 ? CHANGED_ID : categories.getFirst().id();
             return;
@@ -176,43 +197,41 @@ public final class SettingsScreen extends Screen {
                 : categories.getFirst().id();
     }
 
-    static SettingsScreen forAppearance(Screen parent, WaypointerConfig config,
-                                        DungeonConfig dungeonConfig, AppearanceTarget target) {
-        return new SettingsScreen(parent, config, dungeonConfig, Objects.requireNonNull(target));
+    static SettingsScreen forAppearance(Screen parent, ClientServices services, AppearanceTarget target) {
+        return new SettingsScreen(parent, services, Objects.requireNonNull(target));
     }
 
-    public static boolean openRouteAppearance(ActiveGroupManager manager,
-                                              WaypointerConfig config, WaypointGroup route) {
-        AppearanceTarget target = AppearanceTarget.route(manager, config, route, manager::fireDataChanged);
+    public static boolean openRouteAppearance(ClientServices services, WaypointGroup route) {
+        ActiveGroupManager manager = services.manager();
+        AppearanceTarget target = AppearanceTarget.route(manager, services.config(), route, manager::fireDataChanged);
         if (target == null) return false;
         Minecraft client = Minecraft.getInstance();
-        client.execute(() -> MinecraftCompat.setScreen(client,
-                forAppearance(null, config, WaypointerClient.dungeonConfig(), target)));
+        client.execute(() -> MinecraftCompat.setScreen(client, forAppearance(null, services, target)));
         return true;
     }
 
-    public static boolean openWaypointAppearance(ActiveGroupManager manager,
-                                                 WaypointerConfig config, WaypointGroup route, int index) {
-        AppearanceTarget target = AppearanceTarget.waypoint(manager, config, route, index, manager::fireDataChanged);
+    public static boolean openWaypointAppearance(ClientServices services, WaypointGroup route, int index) {
+        ActiveGroupManager manager = services.manager();
+        AppearanceTarget target = AppearanceTarget.waypoint(manager, services.config(), route, index,
+                manager::fireDataChanged);
         if (target == null) return false;
         Minecraft client = Minecraft.getInstance();
-        client.execute(() -> MinecraftCompat.setScreen(client,
-                forAppearance(null, config, WaypointerClient.dungeonConfig(), target)));
+        client.execute(() -> MinecraftCompat.setScreen(client, forAppearance(null, services, target)));
         return true;
     }
 
-    public static void openZoneAppearance(WaypointerConfig config, String zoneKey) {
+    public static void openZoneAppearance(ClientServices services, String zoneKey) {
         Minecraft client = Minecraft.getInstance();
-        client.execute(() -> MinecraftCompat.setScreen(client, forAppearance(null, config,
-                WaypointerClient.dungeonConfig(), AppearanceTarget.zone(config, zoneKey))));
+        client.execute(() -> MinecraftCompat.setScreen(client, forAppearance(null, services,
+                AppearanceTarget.zone(services.config(), zoneKey))));
     }
 
-    public static void openGlobalAppearance(WaypointerConfig config) {
+    public static void openGlobalAppearance(ClientServices services) {
         Minecraft client = Minecraft.getInstance();
         client.execute(() -> {
-            SettingsScreen screen = new SettingsScreen(null, config, WaypointerClient.dungeonConfig());
-            screen.activeCategoryId = "appearance";
-            lastCategoryId = "appearance";
+            SettingsScreen screen = new SettingsScreen(null, services);
+            screen.activeCategoryId = SettingsCatalog.APPEARANCE_CATEGORY;
+            lastCategoryId = SettingsCatalog.APPEARANCE_CATEGORY;
             MinecraftCompat.setScreen(client, screen);
         });
     }
@@ -229,10 +248,9 @@ public final class SettingsScreen extends Screen {
         return AppearanceTarget.zoneLabel(zoneKey);
     }
 
-    public static void open(WaypointerConfig config) {
+    public static void open(ClientServices services) {
         Minecraft client = Minecraft.getInstance();
-        client.execute(() -> MinecraftCompat.setScreen(client,
-                new SettingsScreen(null, config, WaypointerClient.dungeonConfig())));
+        client.execute(() -> MinecraftCompat.setScreen(client, new SettingsScreen(null, services)));
     }
 
     static List<SettingsCatalog.Category> appearanceCategories(Predicate<String> include) {
@@ -244,7 +262,7 @@ public final class SettingsScreen extends Screen {
         List<SettingsCatalog.Category> out = new ArrayList<>();
         List<SettingsCatalog.Group> elsewhere = new ArrayList<>();
         for (SettingsCatalog.Category category : SettingsCatalog.categories()) {
-            if ("appearance".equals(category.id())) {
+            if (SettingsCatalog.APPEARANCE_CATEGORY.equals(category.id())) {
                 for (Section section : sections(category)) {
                     List<SettingsCatalog.Group> groups = new ArrayList<>();
                     for (SettingsCatalog.Group group : section.groups()) {
@@ -252,8 +270,10 @@ public final class SettingsScreen extends Screen {
                         if (kept != null) groups.add(kept);
                     }
                     if (groups.isEmpty()) continue;
-                    String label = section.heading().label() == null
-                            ? category.label() : section.heading().label();
+                    // Translated up front: the scoped sidebar and search show these labels as they are.
+                    String label = section.heading().captioned()
+                            ? SettingsText.groupCaption(category, section.heading())
+                            : SettingsText.categoryLabel(category);
                     out.add(new SettingsCatalog.Category(SCOPED_SECTION_PREFIX + section.id(),
                             label, null, null, List.copyOf(groups)));
                 }
@@ -265,7 +285,8 @@ public final class SettingsScreen extends Screen {
             }
         }
         if (!elsewhere.isEmpty()) {
-            out.add(new SettingsCatalog.Category(SCOPED_VISIBILITY_ID, "Visibility", null, null,
+            out.add(new SettingsCatalog.Category(SCOPED_VISIBILITY_ID, Component.translatable(
+                    "waypointer.screen.appearance.section.visibility").getString(), null, null,
                     List.copyOf(elsewhere)));
         }
         return List.copyOf(out);
@@ -277,14 +298,13 @@ public final class SettingsScreen extends Screen {
         boolean parentKept = group.parentSettingId() != null
                 && settings.getFirst().id().equals(group.parentSettingId());
         return parentKept
-                ? new SettingsCatalog.Group(null, null, group.parentSettingId(),
+                ? new SettingsCatalog.Group(null, group.parentSettingId(),
                         group.childrenVisibleWhen(), settings)
-                : new SettingsCatalog.Group(null, null, null, null, settings);
+                : new SettingsCatalog.Group(null, null, null, settings);
     }
 
-    public static SettingsScreen atSetting(Screen parent, WaypointerConfig config,
-                                           DungeonConfig dungeonConfig, String settingId) {
-        SettingsScreen screen = new SettingsScreen(parent, config, dungeonConfig);
+    public static SettingsScreen atSetting(Screen parent, ClientServices services, String settingId) {
+        SettingsScreen screen = new SettingsScreen(parent, services);
         SettingsCatalog.Category home = screen.categoryOf(settingId);
         if (home != null) {
             screen.activeCategoryId = home.id();
@@ -296,65 +316,182 @@ public final class SettingsScreen extends Screen {
         return screen;
     }
 
+    /** A settings screen that opens on {@code categoryId}, such as {@link #UPDATE_ID}. */
+    static SettingsScreen atCategory(Screen parent, ClientServices services, String categoryId) {
+        SettingsScreen screen = new SettingsScreen(parent, services);
+        screen.activeCategoryId = categoryId;
+        return screen;
+    }
+
+    /** The search box; null until the screen is shown, or when it is too narrow for one. */
+    EditBox searchBox() {
+        return search.box();
+    }
+
+    /** The rows on show, top to bottom. */
+    List<SettingsRows.Row> shownRows() {
+        return rows.all();
+    }
+
+    /** Full rebuilds (resize, return from a child screen, layout change) keep the search caret. */
+    @Override
+    protected void rebuildWidgets() {
+        search.beforeRebuild();
+        super.rebuildWidgets();
+    }
+
     @Override
     protected void init() {
-        pendingSearchCaret = searchBox != null && searchBox.getValue().equals(searchQuery)
-                ? searchBox.getCursorPosition() : -1;
-        rows.clear();
-        searchBox = null;
-        searchClearButton = null;
+        search.detach();
         sidebarNavigation = null;
-        resetLookButton = null;
-        updateButton = null;
-        updateCancelButton = null;
         scopeSwitcher = null;
+        clearBody();
         contextMenu.close();
-        inheritedSnapshot = target == null ? null : target.scope().inherited();
-        zoneOverrideTags = target == null ? zoneOverrideTags(globalConfig) : Map.of();
-        Layout layout = layout();
-        controlWidth = measuredControlWidth(layout);
-        actionClusterWidth = measuredActionClusterWidth(layout);
+        rebuildPending = false;
+        refreshPending = false;
+        if (updatePage == null) updatePage = new SettingsUpdatePage(this, font);
+        pollUpdate();
         peeking &= peekAvailable();
+        List<GuiTokens.ButtonSpec> actions = footerActions();
+        layout = layoutFor(actions);
+        rows.measure(layout);
         if (!peeking) {
-            buildRows(layout);
             addScopeSwitcher(layout);
-            addSearchBox(layout);
+            search.add(layout.mainLeft() + GAP, layout.top() + 4,
+                    scopeSwitcher == null ? layout.mainRight() : scopeSwitcher.getX());
             addSidebarNavigation(layout);
         }
+        buildBody(actions);
+    }
 
-        GuiTokens.ButtonSpec done = doneSpec();
+    /**
+     * Rebuilds the rows, the update page and the footer in place. The search box keeps its caret and
+     * focus; a focused row control or footer button gets focus back after the rebuild.
+     */
+    private void refreshBody() {
+        refreshPending = false;
         List<GuiTokens.ButtonSpec> actions = footerActions();
-        Runnable resetAction = target != null && !peeking ? actions.getFirst().onClick() : null;
-        // layoutFooter builds its buttons in footerPlacements order.
-        List<GuiTokens.FooterPlacement> placements = GuiTokens.footerPlacements(
-                width, height - FOOTER_H, actions, done, font, PAD_OUTER, GAP_SECTION);
-        int[] placed = { 0 };
-        GuiTokens.layoutFooter(width, height - FOOTER_H, actions, done,
-                button -> {
-                    if (placements.get(placed[0]++).spec().onClick() == resetAction) resetLookButton = button;
-                    addRenderableWidget(button);
-                }, font, PAD_OUTER, GAP_SECTION);
+        if (!layoutFor(actions).equals(layout)) {
+            // The footer grew or shrank, so the sidebar and search box move too.
+            rebuildPending = true;
+            return;
+        }
+        FocusMemory focus = rememberFocus();
+        clearBody();
+        buildBody(actions);
+        restoreFocus(focus);
+    }
+
+    private void clearBody() {
+        for (AbstractWidget widget : bodyWidgets) removeWidget(widget);
+        bodyWidgets.clear();
+        rowControls.clear();
+        footerButtons.clear();
+        rows.clear();
+        sidebar.invalidate();
+        resetLookButton = null;
+        resetEverywhereButton = null;
+        everywhereCheckedAt = 0;
+        if (updatePage != null) updatePage.clearWidgets();
+    }
+
+    private void buildBody(List<GuiTokens.ButtonSpec> actions) {
+        rows.setInheritedSnapshot(target == null ? null : target.scope().inherited());
+        zoneOverrideTags = target == null ? zoneOverrideTags(globalConfig) : Map.of();
+        if (!peeking) {
+            buildRows(layout);
+            rows.refreshStates(layout, scroll.offset());
+        }
+        buildFooter(actions);
+    }
+
+    private void buildFooter(List<GuiTokens.ButtonSpec> actions) {
+        for (GuiTokens.FooterPlacement placement : GuiTokens.footerPlacements(
+                width, height - FooterLayout.HEIGHT, actions, doneSpec(), font, PAD_OUTER, GAP_SECTION)) {
+            GuiTokens.ButtonSpec spec = placement.spec();
+            Component label = Component.literal(spec.label());
+            Button button = spec.icon() == null
+                    ? styledButton(placement.x(), placement.y(), placement.width(), BTN_H, label,
+                            b -> spec.onClick().run(), spec.tooltip())
+                    : styledButton(placement.x(), placement.y(), placement.width(), BTN_H, label,
+                            b -> spec.onClick().run(), spec.tooltip(), spec.icon());
+            addBodyWidget(button);
+            footerButtons.add(new FooterButton(spec.onClick(), button));
+            if (spec.onClick() == resetLookAction) resetLookButton = button;
+            if (spec.onClick() == resetEverywhereAction) resetEverywhereButton = button;
+        }
+    }
+
+    private void addBodyWidget(AbstractWidget widget) {
+        addRenderableWidget(widget);
+        bodyWidgets.add(widget);
+    }
+
+    private record FooterButton(Runnable action, Button button) {}
+
+    /** Which control had focus before a rebuild: a row slot by setting id, or a footer button by action. */
+    private record FocusMemory(String settingId, int slot, Runnable footerAction) {}
+
+    private FocusMemory rememberFocus() {
+        GuiEventListener focused = getFocused();
+        if (focused == null) return null;
+        for (SettingsRows.Row row : rows.all()) {
+            if (row.setting == null) continue;
+            for (int i = 0; i < row.widgets.size(); i++) {
+                if (row.widgets.get(i).widget() == focused) return new FocusMemory(row.setting.id(), i, null);
+            }
+            if (row.dot != null && row.dot.widget() == focused) {
+                return new FocusMemory(row.setting.id(), DOT_SLOT, null);
+            }
+        }
+        for (FooterButton button : footerButtons) {
+            if (button.button() == focused) return new FocusMemory(null, 0, button.action());
+        }
+        return null;
+    }
+
+    private void restoreFocus(FocusMemory memory) {
+        if (memory == null) return;
+        AbstractWidget widget = null;
+        if (memory.footerAction() != null) {
+            for (FooterButton button : footerButtons) {
+                if (button.action() == memory.footerAction()) widget = button.button();
+            }
+        } else {
+            SettingsRows.Row row = rows.bySettingId(memory.settingId());
+            if (row != null && !row.widgets.isEmpty()) {
+                boolean dot = memory.slot() == DOT_SLOT && row.dot != null && row.dot.widget().visible;
+                widget = dot ? row.dot.widget()
+                        : row.widgets.get(Math.clamp(memory.slot(), 0, row.widgets.size() - 1)).widget();
+            }
+        }
+        if (widget != null && widget.visible && widget.active) setInitialFocus(widget);
     }
 
     private List<GuiTokens.ButtonSpec> footerActions() {
         List<GuiTokens.ButtonSpec> out = new ArrayList<>();
         if (target != null && !peeking) {
             out.add(new GuiTokens.ButtonSpec(
-                    Component.translatable(confirmationActive(CONFIRM_RESET_LOOK)
-                            ? "waypointer.screen.appearance.reset.confirm"
-                            : "waypointer.screen.appearance.reset", target.name()).getString(),
-                    -1, this::resetLook,
-                    null));
+                    Component.translatable("waypointer.screen.appearance.reset", target.name()).getString(),
+                    -1, resetLookAction,
+                    Tooltip.create(Component.translatable("waypointer.screen.appearance.reset.tooltip",
+                            inheritedFrom()))));
         }
-        if (!peeking && (target != null || "appearance".equals(activeCategoryId) && !searchActive())) {
+        if (target == null && !peeking && appearanceCategoryShown()) {
+            out.add(new GuiTokens.ButtonSpec(
+                    Component.translatable("waypointer.screen.appearance.reset_everywhere").getString(),
+                    -1, resetEverywhereAction,
+                    Tooltip.create(Component.translatable("waypointer.screen.appearance.reset_everywhere.tooltip"))));
+        }
+        if (!peeking && (target != null || appearanceCategoryShown())) {
             out.add(new GuiTokens.ButtonSpec(Component.translatable(
-                    "waypointer.screen.appearance.copy").getString(), -1, this::copyLook,
+                    "waypointer.screen.appearance.copy").getString(), -1, copyLookAction,
                     Tooltip.create(Component.translatable("waypointer.screen.appearance.copy.tooltip",
                             lookName())), Icons.Icon.SHARE));
             AppearanceClipboard.Copied copied = AppearanceClipboard.copied();
             if (copied != null) {
                 out.add(new GuiTokens.ButtonSpec(Component.translatable(
-                        "waypointer.screen.appearance.paste", copied.count()).getString(), -1, this::pasteLook,
+                        "waypointer.screen.appearance.paste", copied.count()).getString(), -1, pasteLookAction,
                         Tooltip.create(Component.translatable("waypointer.screen.appearance.paste.tooltip",
                                 copied.count(), copied.source(), lookName())), Icons.Icon.DOWNLOAD));
             }
@@ -362,18 +499,25 @@ public final class SettingsScreen extends Screen {
         if (peekAvailable()) {
             out.add(new GuiTokens.ButtonSpec(Component.translatable(peeking
                     ? "waypointer.screen.settings.peek.off"
-                    : "waypointer.screen.group_edit.peek").getString(), -1, () -> {
-                peeking = !peeking;
-                contextMenu.close();
-                rebuildWidgets();
-            }).withIcon(peeking ? Icons.Icon.EYE_OFF : Icons.Icon.EYE));
+                    : "waypointer.screen.group_edit.peek").getString(), -1, togglePeekAction)
+                    .withIcon(peeking ? Icons.Icon.EYE_OFF : Icons.Icon.EYE));
         }
         return out;
     }
 
+    private void togglePeek() {
+        peeking = !peeking;
+        contextMenu.close();
+        rebuildWidgets();
+    }
+
+    /** The global appearance category is open and not hidden behind search results. */
+    private boolean appearanceCategoryShown() {
+        return SettingsCatalog.APPEARANCE_CATEGORY.equals(activeCategoryId) && !search.active();
+    }
+
     boolean peekAvailable() {
-        return minecraft != null && minecraft.level != null
-                && (target != null || "appearance".equals(activeCategoryId) && !searchActive());
+        return minecraft.level != null && (target != null || appearanceCategoryShown());
     }
 
     /** The level being edited, as the copy and paste tooltips name it. */
@@ -390,7 +534,7 @@ public final class SettingsScreen extends Screen {
         setLookStatus(copied == 0
                 ? Component.translatable("waypointer.screen.appearance.copy.nothing", lookName())
                 : Component.translatable("waypointer.screen.appearance.copied", copied, lookName()));
-        rebuildPending = true;
+        refreshPending = true;
     }
 
     private void pasteLook() {
@@ -406,15 +550,12 @@ public final class SettingsScreen extends Screen {
         setLookStatus(skipped > 0
                 ? Component.translatable("waypointer.screen.appearance.pasted_some", pasted, lookName(), skipped)
                 : Component.translatable("waypointer.screen.appearance.pasted", pasted, lookName()));
-        rebuildPending = true;
+        refreshPending = true;
     }
-
-    private Component lookStatus;
-    private long lookStatusUntil;
 
     private void setLookStatus(Component status) {
         lookStatus = status;
-        lookStatusUntil = System.currentTimeMillis() + 3000L;
+        lookStatusUntil = System.currentTimeMillis() + LOOK_STATUS_MS;
     }
 
     /** The copy/paste result, shown for a few seconds above the footer. */
@@ -422,13 +563,140 @@ public final class SettingsScreen extends Screen {
         return lookStatus != null && System.currentTimeMillis() < lookStatusUntil ? lookStatus : null;
     }
 
+    /** Clears everything set at this level, after asking, so the look follows its parents again. */
     private void resetLook() {
-        if (target.scope().count() == 0) return;
-        if (!consumeOrArmConfirmation(CONFIRM_RESET_LOOK)) return;
-        clearPendingConfirmation();
-        target.scope().clear();
-        afterScopedWrite();
-        rebuildPending = true;
+        AppearanceTarget resetting = target;
+        if (resetting == null) return;
+        if (resetting.scope().level() == AppearanceScope.Level.ZONE) {
+            resetZoneLook(resetting);
+            return;
+        }
+        int count = resetting.scope().count();
+        if (count == 0) return;
+        ConfirmDialogScreen.askDestructive(this,
+                Component.translatable("waypointer.screen.appearance.reset.title", resetting.name()),
+                Component.translatable("waypointer.screen.appearance.reset.message", count, inheritedFrom()),
+                Component.translatable("waypointer.screen.appearance.reset.action"),
+                () -> {
+                    if (target != resetting) return;
+                    resetting.scope().clear();
+                    afterScopedWrite();
+                    refreshPending = true;
+                });
+    }
+
+    /**
+     * A zone's reset clears everything set inside it too (its rooms or floors, routes and
+     * waypoints), so the zone's look then reaches all of them, as after Reset look everywhere.
+     */
+    private void resetZoneLook(AppearanceTarget resetting) {
+        var manager = services.manager();
+        String zoneKey = resetting.scope().key();
+        AppearanceReset.Counts planned = AppearanceReset.countInZone(globalConfig, manager.allGroupsList(), zoneKey);
+        if (!planned.any()) return;
+        ConfirmDialogScreen.askDestructive(this,
+                Component.translatable("waypointer.screen.appearance.reset.title", resetting.name()),
+                Component.translatable("waypointer.screen.appearance.reset_zone.message",
+                        planned.zones(), planned.routes(), planned.waypoints()),
+                Component.translatable("waypointer.screen.appearance.reset.action"),
+                () -> {
+                    if (target != resetting) return;
+                    AppearanceReset.Counts done = AppearanceReset.applyInZone(globalConfig,
+                            manager.allGroupsList(), zoneKey);
+                    if (zoneKey.equals("crystal_hollows")) CrystalHollowsProjection.refreshStyles(manager, globalConfig);
+                    if (!done.changedRoutes().isEmpty()) manager.fireDataChangedFor(done.changedRoutes());
+                    afterScopedWrite();
+                    refreshPending = true;
+                });
+    }
+
+    /** Whether Reset look has anything to clear; a zone's count covers what is set inside it. */
+    private boolean resetLookAvailable() {
+        if (target == null) return false;
+        if (target.scope().level() != AppearanceScope.Level.ZONE) return target.scope().count() > 0;
+        long now = System.currentTimeMillis();
+        if (now >= zoneResetCheckedAt + 500 || !target.scope().key().equals(zoneResetCheckedKey)) {
+            zoneResetCheckedAt = now;
+            zoneResetCheckedKey = target.scope().key();
+            zoneResetAvailable = AppearanceReset.countInZone(globalConfig, services.manager().allGroupsList(),
+                    zoneResetCheckedKey).any();
+        }
+        return zoneResetAvailable;
+    }
+
+    /** Reset look everywhere is greyed out, saying why, while nothing has its own look. */
+    private void refreshResetEverywhere() {
+        long now = System.currentTimeMillis();
+        if (everywhereCheckedAt != 0 && now < everywhereCheckedAt + 500) return;
+        everywhereCheckedAt = now;
+        boolean available = AppearanceReset.count(globalConfig, services.manager().allGroupsList()).any();
+        if (available == everywhereAvailable && resetEverywhereButton.active == available) return;
+        everywhereAvailable = available;
+        resetEverywhereButton.active = available;
+        resetEverywhereButton.setTooltip(Tooltip.create(Component.translatable(available
+                ? "waypointer.screen.appearance.reset_everywhere.tooltip"
+                : "waypointer.screen.appearance.reset_everywhere.nothing")));
+    }
+
+    /** Clears the look of every zone, route and waypoint, after asking, so all follow Global. */
+    private void resetLookEverywhere() {
+        var manager = services.manager();
+        AppearanceReset.Counts planned = AppearanceReset.count(globalConfig, manager.allGroupsList());
+        if (!planned.any()) {
+            setLookStatus(Component.translatable("waypointer.screen.appearance.reset_everywhere.nothing"));
+            return;
+        }
+        ConfirmDialogScreen.askDestructive(this,
+                Component.translatable("waypointer.screen.appearance.reset_everywhere.title"),
+                Component.translatable("waypointer.screen.appearance.reset_everywhere.message",
+                        planned.zones(), planned.routes(), planned.waypoints()),
+                Component.translatable("waypointer.screen.appearance.reset.action"),
+                () -> {
+                    AppearanceReset.Counts done = AppearanceReset.apply(globalConfig, manager.allGroupsList());
+                    CrystalHollowsProjection.refreshStyles(manager, globalConfig);
+                    if (!done.changedRoutes().isEmpty()) manager.fireDataChangedFor(done.changedRoutes());
+                    sidebar.invalidate();
+                    refreshPending = true;
+                });
+    }
+
+    /**
+     * Whether the look being edited applies where the player is, so the world behind the screen
+     * shows it: the screen then lightens to let it be seen. A zone you are not in, or a route of
+     * another zone, keeps the normal dark background.
+     */
+    private boolean previewsHere() {
+        if (target == null || services == null || services.manager() == null) return false;
+        var manager = services.manager();
+        AppearanceScope scope = target.scope();
+        return switch (scope.level()) {
+            case ZONE -> zoneHere(manager.currentZone(), scope.key()) || zoneHere(manager.locationZone(), scope.key());
+            case ROUTE -> routeHere(manager, scope.key());
+            case WAYPOINT -> routeHere(manager, scope.key().replaceFirst("#\\d+$", ""));
+            default -> true;
+        };
+    }
+
+    private static boolean zoneHere(Zone zone, String zoneKey) {
+        return zone != null && WaypointStyles.zoneKeys(zone.id()).contains(zoneKey);
+    }
+
+    private static boolean routeHere(ActiveGroupManager manager, String groupId) {
+        WaypointGroup group = manager.get(groupId);
+        if (group == null) return false;
+        Zone current = manager.currentZone();
+        Zone location = manager.locationZone();
+        return current != null && Zone.sharesRoutes(group.zoneId(), current.id())
+                || location != null && Zone.sharesRoutes(group.zoneId(), location.id());
+    }
+
+    /** Where this level's look comes from once nothing is set here. */
+    private Component inheritedFrom() {
+        return Component.translatable(switch (target.scope().level()) {
+            case WAYPOINT -> "waypointer.screen.appearance.reset.parent.waypoint";
+            case ROUTE -> "waypointer.screen.appearance.reset.parent.route";
+            default -> "waypointer.screen.appearance.reset.parent.zone";
+        });
     }
 
     private static Map<String, Component> zoneOverrideTags(WaypointerConfig config) {
@@ -445,120 +713,67 @@ public final class SettingsScreen extends Screen {
 
     private void addScopeSwitcher(Layout layout) {
         boolean zoneScope = target != null && target.scope().level() == AppearanceScope.Level.ZONE;
-        boolean globalAppearance = target == null && "appearance".equals(activeCategoryId);
+        boolean globalAppearance = target == null
+                && SettingsCatalog.APPEARANCE_CATEGORY.equals(activeCategoryId);
         if (!zoneScope && !globalAppearance) return;
         Component label = Component.translatable("waypointer.screen.appearance.editing",
                 zoneScope ? target.name()
                         : Component.translatable("waypointer.screen.appearance.everywhere"));
-        int w = Math.max(font.width(label) + BUTTON_TEXT_PADDING + 8,
+        int w = Math.max(GuiTokens.SelectButton.naturalWidth(font, label),
                 ContextMenuOverlay.naturalWidth(font, scopeMenuItems()));
         w = Math.min(w, (layout.mainRight() - layout.mainLeft()) / 2);
-        scopeSwitcher = styledButton(layout.mainRight() - GAP - w, layout.top() + 4, w, BTN_H,
-                Component.literal(font.plainSubstrByWidth(label.getString(), w - BUTTON_TEXT_PADDING) + " \u25be"),
-                b -> openScopeMenu(b), null);
+        scopeSwitcher = new GuiTokens.SelectButton(layout.mainRight() - GAP - w, layout.top() + 4, w, BTN_H,
+                label, this::toggleScopeMenu, contextMenu::isOpen);
         addRenderableWidget(scopeSwitcher);
     }
 
     private List<ContextMenuOverlay.Item> scopeMenuItems() {
         List<ContextMenuOverlay.Item> items = new ArrayList<>();
         boolean zoneScope = target != null;
-        items.add(ContextMenuOverlay.Item.of(
+        ContextMenuOverlay.Item everywhere = ContextMenuOverlay.Item.of(
                 Component.translatable("waypointer.screen.appearance.everywhere"),
-                zoneScope ? null : "\u2713", zoneScope ? this::onClose : () -> { }));
-        var manager = WaypointerClient.manager();
-        List<String> routeZones = manager == null ? List.of() : manager.allGroups().stream()
+                zoneScope ? this::onClose : contextMenu::close);
+        items.add(zoneScope ? everywhere : everywhere.withIcon(Icons.Icon.CHECK));
+        var manager = services.manager();
+        List<String> routeZones = manager.allGroups().stream()
                 .filter(group -> !group.temp() && !group.runtimeOnly())
                 .map(WaypointGroup::zoneId).distinct().toList();
         for (String key : AppearanceTarget.switcherZoneKeys(manager == null ? null : manager.currentZone(),
                 routeZones, globalConfig.zoneStyles().keySet())) {
             boolean current = zoneScope && key.equals(target.scope().key());
             int count = WaypointStyles.setCount(globalConfig.zoneStyle(key));
-            String hint = current ? "\u2713" : count > 0
+            String hint = count > 0
                     ? Component.translatable("waypointer.screen.appearance.set_count", count).getString() : null;
-            items.add(ContextMenuOverlay.Item.of(AppearanceTarget.zoneLabel(key), hint, () -> {
+            ContextMenuOverlay.Item item = ContextMenuOverlay.Item.of(AppearanceTarget.zoneLabel(key), hint, () -> {
+                contextMenu.close();
                 if (current) return;
                 Screen back = zoneScope ? parent : this;
-                MinecraftCompat.setScreen(minecraft, forAppearance(back, globalConfig, dungeonConfig,
+                MinecraftCompat.setScreen(minecraft, forAppearance(back, services,
                         AppearanceTarget.zone(globalConfig, key)));
-            }));
+            });
+            items.add(current ? item.withIcon(Icons.Icon.CHECK) : item);
         }
         return items;
     }
 
-    private void openScopeMenu(Button anchor) {
-        Layout layout = layout();
-        contextMenu.openUnder(font, scopeMenuItems(), anchor.getX(), anchor.getY() + anchor.getHeight(),
-                anchor.getWidth(), layout.mainLeft(), layout.top(), layout.mainRight(), height - FOOTER_H);
+    private void toggleScopeMenu(Button anchor) {
+        if (contextMenu.isOpen()) {
+            contextMenu.close();
+            return;
+        }
+        contextMenu.openUnder(font, scopeMenuItems(), anchor.getX(), anchor.getY() + anchor.getHeight() + GAP_TIGHT,
+                anchor.getWidth(), layout.mainLeft(), layout.top(), layout.mainRight(), height - FooterLayout.HEIGHT);
     }
 
     @Override
     protected void setInitialFocus() {
-        if (refocusSearchAfterRebuild && searchBox != null) {
-            refocusSearchAfterRebuild = false;
-            setInitialFocus(searchBox);
-            if (pendingSearchCaret >= 0) {
-                searchBox.setCursorPosition(pendingSearchCaret);
-                searchBox.setHighlightPos(pendingSearchCaret);
-            }
-            return;
-        }
+        if (search.restoreFocus()) return;
         if (refocusSidebarAfterRebuild && sidebarNavigation != null) {
             refocusSidebarAfterRebuild = false;
             setInitialFocus(sidebarNavigation);
             return;
         }
         super.setInitialFocus();
-    }
-
-    private void addSearchBox(Layout layout) {
-        int x = layout.mainLeft() + GAP;
-        int available = (scopeSwitcher == null ? layout.mainRight() : scopeSwitcher.getX()) - GAP - x;
-        int searchW = Math.min(SEARCH_W_MAX, available - SEARCH_CLEAR_W - GAP_TIGHT);
-        if (searchW < 60) {
-            refocusSearchAfterRebuild = false;
-            return;
-        }
-        searchBox = new EditBox(font, x, layout.top() + 4, searchW, BTN_H,
-                Component.translatable("waypointer.screen.settings.search"));
-        searchBox.setMaxLength(80);
-        searchBox.setValue(searchQuery);
-        searchBox.setHint(Component.translatable("waypointer.screen.settings.search"));
-        searchBox.setTooltip(Tooltip.create(Component.translatable(
-                "waypointer.screen.settings.search.tooltip")));
-        searchBox.setResponder(this::onSearchChanged);
-        addRenderableWidget(searchBox);
-
-        searchClearButton = styledButton(x + searchW + GAP_TIGHT, layout.top() + 4,
-                SEARCH_CLEAR_W, BTN_H, Component.translatable("waypointer.common.clear"),
-                b -> clearSearch(), null);
-        updateClearButton();
-        addRenderableWidget(searchClearButton);
-    }
-
-    private void onSearchChanged(String raw) {
-        String next = raw == null ? "" : raw;
-        if (next.equals(searchQuery)) return;
-        searchQuery = next;
-        rebuildPending = true;
-        refocusSearchAfterRebuild = true;
-        updateClearButton();
-    }
-
-    private void clearSearch() {
-        if (searchBox != null) {
-            searchBox.setValue("");
-        }
-        onSearchChanged("");
-    }
-
-    private void updateClearButton() {
-        if (searchClearButton != null) {
-            searchClearButton.active = SettingsValuePolicy.searchClearActive(searchQuery);
-        }
-    }
-
-    private boolean searchActive() {
-        return !searchQuery.trim().isEmpty();
     }
 
     private GuiTokens.ButtonSpec doneSpec() {
@@ -570,14 +785,9 @@ public final class SettingsScreen extends Screen {
     @Override
     public void tick() {
         super.tick();
-        if (rebuildPending) {
-            rebuildPending = false;
-            rebuildWidgets();
-            return;
-        }
-        if (clearExpiredConfirmation()) {
-            rebuildWidgets();
-        }
+        if (updatePage.pollDue() && pollUpdate()) onUpdateChanged();
+        if (refreshPending) refreshBody();
+        if (rebuildPending) rebuildWidgets();
     }
 
     @Override
@@ -592,19 +802,13 @@ public final class SettingsScreen extends Screen {
 
     @Override
     public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-
-        if ((target != null || peeking) && minecraft != null && minecraft.level != null) return;
-        if (GuiTokens.extractSeeThroughBackground(g, width, height)) return;
+        if ((previewsHere() || peeking) && minecraft.level != null) return;
+        if (Surfaces.seeThroughBackground(g, width, height)) return;
         super.extractBackground(g, mouseX, mouseY, partial);
     }
 
-    @Override
-    public void removed() {
-        super.removed();
-    }
-
-    private Layout layout() {
-        int footerSpace = GuiTokens.footerHeight(width, footerActions(), doneSpec(), font);
+    private Layout layoutFor(List<GuiTokens.ButtonSpec> footerActions) {
+        int footerSpace = GuiTokens.footerHeight(width, footerActions, doneSpec(), font);
         int top = PAD_OUTER + font.lineHeight + GAP;
         int bottom = height - footerSpace - GAP_SECTION;
         int sidebarLeft = PAD_OUTER;
@@ -615,23 +819,21 @@ public final class SettingsScreen extends Screen {
         return new Layout(top, bottom, sidebarLeft, sidebarRight, mainLeft, mainRight, rowsTop);
     }
 
-    private record Layout(int top, int bottom, int sidebarLeft, int sidebarRight,
+    record Layout(int top, int bottom, int sidebarLeft, int sidebarRight,
                           int mainLeft, int mainRight, int rowsTop) {
         boolean rail() {
             return sidebarRight - sidebarLeft < SIDEBAR_W;
         }
     }
 
-    static final int RAIL_W = Icons.SIZE + GAP * 2 + 4;
-    static final int MIN_MAIN_WITH_FULL_SIDEBAR = 340;
-
     static int sidebarWidth(int screenWidth) {
         int mainWithFull = screenWidth - PAD_OUTER * 2 - SIDEBAR_W - GAP;
         return mainWithFull >= MIN_MAIN_WITH_FULL_SIDEBAR ? SIDEBAR_W : RAIL_W;
     }
 
-    static int maxScrollFor(int contentHeight, int viewportHeight) {
-        return Math.max(0, contentHeight - Math.max(0, viewportHeight) + SCROLL_BOTTOM_SLACK);
+    /** What the rows scroll over: their height plus a little room below the last one. */
+    static int scrollContentHeight(int contentHeight) {
+        return Math.max(0, contentHeight) + SCROLL_BOTTOM_SLACK;
     }
 
     static boolean inContentDeadStrip(double mx, double my, int mainLeft, int mainRight,
@@ -641,107 +843,52 @@ public final class SettingsScreen extends Screen {
         return my > bottom && my < footerTop;
     }
 
-    private static final class Row {
-        final Setting setting;
-        final String caption;
-        final boolean header;
-        final boolean expanded;
-        final boolean child;
-        boolean lastChild;
-        final int y;
-        final int height;
-        final List<WidgetSlot> widgets = new ArrayList<>();
-        int controlLeft;
-        String chip;
-        String jumpTargetId;
-        WidgetSlot dot;
-        Supplier<Component> status;
-
-        Row(Setting setting, String caption, boolean header, boolean expanded, boolean child,
-            int y, int height) {
-            this.setting = setting;
-            this.caption = caption;
-            this.header = header;
-            this.expanded = expanded;
-            this.child = child;
-            this.y = y;
-            this.height = height;
-            this.controlLeft = Integer.MAX_VALUE;
-        }
+    /** Where the footer's topmost button row starts; a wrapped footer starts higher. */
+    static int footerTop(int contentBottom) {
+        return contentBottom + GAP_SECTION;
     }
 
-    private record WidgetSlot(AbstractWidget widget, int homeY, Supplier<Boolean> activeWhen) {
-        WidgetSlot(AbstractWidget widget, int homeY) {
-            this(widget, homeY, null);
+    /** Whether a row control at this height is cut off by the row viewport, so it must not take input. */
+    static boolean rowControlsClippedAt(double my, int rowsTop, int bottom) {
+        return my < rowsTop || my >= bottom;
+    }
+
+    /** Row controls are drawn clipped to the row viewport, so they are only hit inside it. */
+    @Override
+    public Optional<GuiEventListener> getChildAt(double mx, double my) {
+        boolean clipped = layout != null && rowControlsClippedAt(my, layout.rowsTop(), layout.bottom());
+        for (GuiEventListener child : children()) {
+            if (clipped && rowControls.contains(child)) continue;
+            if (child.isMouseOver(mx, my)) return Optional.of(child);
         }
+        return Optional.empty();
     }
 
     private void buildRows(Layout layout) {
-        searchCategoryCounts = Map.of();
+        search.clearCounts();
+        headerInfo = Component.empty();
         if (RECENT_ID.equals(activeCategoryId) && RecentSettings.isEmpty()
                 || CHANGED_ID.equals(activeCategoryId) && (target == null || target.scope().count() == 0)
                 || UPDATE_ID.equals(activeCategoryId) && !updatePageAvailable()) {
             activeCategoryId = categories.getFirst().id();
         }
 
-        if (searchActive()) {
-            buildSearchRows(layout);
+        if (search.active()) {
+            List<SettingsSearch.Match> matches = search.results(categories);
+            rows.buildSearch(matches, categories, layout);
+            headerInfo = SettingsSearchBar.matchCount(matches.size());
         } else if (RECENT_ID.equals(activeCategoryId)) {
-            buildRecentRows(layout);
+            rows.buildRecent(categories, layout);
         } else if (CHANGED_ID.equals(activeCategoryId)) {
-            buildChangedRows(layout);
+            rows.buildChanged(categories, layout);
         } else if (UPDATE_ID.equals(activeCategoryId)) {
             buildUpdatePage(layout);
         } else {
-            buildCategoryRows(layout);
+            rows.buildCategory(categoryById(activeCategoryId), layout);
         }
 
+        scroll.setBounds(layout.bottom() - layout.rowsTop(), scrollContentHeight(rows.contentHeight()));
         consumePendingScroll(layout);
-        scrollOffset = MathUtil.clamp(scrollOffset, 0,
-                maxScrollFor(contentHeight, layout.bottom() - layout.rowsTop()));
-    }
-
-    private void buildCategoryRows(Layout layout) {
-        SettingsCatalog.Category category = categoryById(activeCategoryId);
-        if (category == null) return;
-
-        boolean bodyVisible = category.bodyVisibleWhen() == null
-                || category.bodyVisibleWhen().test(config, dungeonConfig);
-
-        int y = 0;
-        boolean first = true;
-        for (SettingsCatalog.Group group : category.groups()) {
-            List<Setting> settings = visibleSettings(category, group, bodyVisible);
-            if (settings.isEmpty()) continue;
-            if (!first) y += GAP_SECTION;
-            first = false;
-
-            if (group.label() != null) {
-                rows.add(new Row(null,
-                        Component.translatableWithFallback(
-                                SettingsCatalog.groupTranslationKey(category, group),
-                                group.label()).getString(),
-                        false, false, false, y, GROUP_CAPTION_H));
-                y += GROUP_CAPTION_H;
-            }
-
-            boolean groupExpanded = group.childrenVisibleWhen() == null
-                    || group.childrenVisibleWhen().test(config, dungeonConfig);
-            for (int i = 0; i < settings.size(); i++) {
-                Setting setting = settings.get(i);
-                boolean isHeader = isHeaderRow(category, group, setting, i);
-                boolean expanded = isHeader && headerExpanded(category, group, setting, bodyVisible, groupExpanded);
-                boolean isChild = !isHeader && group.parentSettingId() != null;
-                Row row = new Row(setting, null, isHeader, expanded, isChild, y, SETTING_ROW_PITCH);
-                row.lastChild = isChild && i == settings.size() - 1;
-                buildRowWidgets(row, layout);
-                buildResetDot(row, layout);
-                rows.add(row);
-                y += SETTING_ROW_PITCH;
-                y = addStatusRowFor(setting, y);
-            }
-        }
-        contentHeight = y;
     }
 
     record Section(String id, SettingsCatalog.Group heading, List<SettingsCatalog.Group> groups) {}
@@ -769,95 +916,17 @@ public final class SettingsScreen extends Screen {
         return null;
     }
 
-    private int addStatusRowFor(Setting setting, int y) {
-        Supplier<Component> status = switch (setting.id()) {
-            case SettingsCatalog.ACTION_CONFIG_CODE -> configCodeStatus == null
-                    ? null
-                    : this::configCodeStatusComponent;
-            default -> null;
-        };
-        if (status == null) return y;
-        Row row = new Row(null, null, false, false, false, y, GROUP_CAPTION_H);
-        row.status = status;
-        rows.add(row);
-        return y + GROUP_CAPTION_H;
-    }
-
-    private void buildSearchRows(Layout layout) {
-        List<SettingsSearch.Match> matches =
-                SettingsSearch.search(searchQuery, categories,
-                        (key, fallback) -> Component.translatableWithFallback(
-                                key, fallback).getString());
-        Map<String, Integer> counts = new HashMap<>();
-        int y = 0;
-        for (SettingsSearch.Match match : matches) {
-            counts.merge(match.categoryId(), 1, Integer::sum);
-            SettingsCatalog.Category category = categoryById(match.categoryId());
-            y = addChippedRow(match.setting(),
-                    category == null ? "" : categoryLabel(category), y, layout);
-        }
-        contentHeight = y;
-        searchCategoryCounts = counts;
-    }
-
-    private void buildChangedRows(Layout layout) {
-        int y = 0;
-        for (SettingsCatalog.Category category : categories) {
-            for (SettingsCatalog.Group group : category.groups()) {
-                for (Setting setting : group.settings()) {
-                    if (target.scope().isSetHere(setting.id())) {
-                        y = addChippedRow(setting, categoryLabel(category), y, layout);
-                    }
-                }
-            }
-        }
-        contentHeight = y;
-    }
-
-    private void buildRecentRows(Layout layout) {
-        int y = 0;
-        for (String id : RecentSettings.mostRecentFirst()) {
-            Setting setting = SettingsCatalog.byId(id);
-            if (setting == null) continue;
-            if (setting.kind() == Setting.Kind.ACTION || setting.kind() == Setting.Kind.HIDDEN) continue;
-            if (setting.store() == Setting.Store.DUNGEON && dungeonConfig == null) continue;
-            SettingsCatalog.Category home = categoryOf(id);
-            y = addChippedRow(setting, home == null ? "" : categoryLabel(home), y, layout);
-        }
-        contentHeight = y;
-    }
-
-    private int addChippedRow(Setting setting, String categoryLabel, int y, Layout layout) {
-        Row row = new Row(setting, null, false, false, false, y, SETTING_ROW_PITCH);
-        row.chip = categoryLabel.isEmpty() ? null : categoryLabel + " >";
-        row.jumpTargetId = setting.id();
-        buildRowWidgets(row, layout);
-        buildResetDot(row, layout);
-        rows.add(row);
-        return y + SETTING_ROW_PITCH;
-    }
-
     private void consumePendingScroll(Layout layout) {
         if (pendingScrollToSettingId == null) return;
-        Row target = rowBySettingId(pendingScrollToSettingId);
+        SettingsRows.Row target = rows.bySettingId(pendingScrollToSettingId);
         if (target == null) {
-            target = rowBySettingId(parentIdOf(pendingScrollToSettingId));
+            target = rows.bySettingId(parentIdOf(pendingScrollToSettingId));
         }
         if (target != null) {
             int viewportH = layout.bottom() - layout.rowsTop();
-            scrollOffset = MathUtil.clamp(
-                    target.y - Math.max(0, (viewportH - target.height) / 3),
-                    0, maxScrollFor(contentHeight, viewportH));
+            scroll.setOffset(target.y - Math.max(0, (viewportH - target.height) / 3));
         }
         pendingScrollToSettingId = null;
-    }
-
-    private Row rowBySettingId(String id) {
-        if (id == null) return null;
-        for (Row row : rows) {
-            if (row.setting != null && row.setting.id().equals(id)) return row;
-        }
-        return null;
     }
 
     private String parentIdOf(String settingId) {
@@ -877,52 +946,11 @@ public final class SettingsScreen extends Screen {
     }
 
     private SettingsCatalog.Category categoryOf(String settingId) {
-        for (SettingsCatalog.Category category : categories) {
-            for (SettingsCatalog.Group group : category.groups()) {
-                for (Setting setting : group.settings()) {
-                    if (setting.id().equals(settingId)) return category;
-                }
-            }
-        }
-        return null;
-    }
-
-    private List<Setting> visibleSettings(SettingsCatalog.Category category,
-                                          SettingsCatalog.Group group, boolean bodyVisible) {
-        List<Setting> out = new ArrayList<>();
-        boolean groupExpanded = group.childrenVisibleWhen() == null
-                || group.childrenVisibleWhen().test(config, dungeonConfig);
-        for (int i = 0; i < group.settings().size(); i++) {
-            Setting setting = group.settings().get(i);
-            if (setting.kind() == Setting.Kind.HIDDEN) continue;
-            if (setting.store() == Setting.Store.DUNGEON && dungeonConfig == null) continue;
-            boolean isMaster = setting.id().equals(category.masterSettingId());
-            if (!bodyVisible && !isMaster) continue;
-            boolean isGroupParent = group.parentSettingId() != null && i == 0;
-            if (!isGroupParent && group.parentSettingId() != null && !groupExpanded) continue;
-            out.add(setting);
-        }
-        return out;
-    }
-
-    private static boolean isHeaderRow(SettingsCatalog.Category category,
-                                       SettingsCatalog.Group group, Setting setting, int index) {
-        if (setting.id().equals(category.masterSettingId())) return true;
-        return group.parentSettingId() != null && index == 0;
-    }
-
-    private boolean headerExpanded(SettingsCatalog.Category category, SettingsCatalog.Group group,
-                                   Setting setting, boolean bodyVisible, boolean groupExpanded) {
-        if (setting.id().equals(category.masterSettingId())) return bodyVisible;
-        return groupExpanded;
+        return SettingsRows.categoryOf(categories, settingId);
     }
 
     private SettingsCatalog.Category categoryById(String id) {
-        if (id == null) return null;
-        for (SettingsCatalog.Category category : categories) {
-            if (category.id().equals(id)) return category;
-        }
-        return null;
+        return SettingsRows.categoryById(categories, id);
     }
 
     private static Set<String> computeStructuralIds() {
@@ -933,351 +961,37 @@ public final class SettingsScreen extends Screen {
                 if (group.parentSettingId() != null) out.add(group.parentSettingId());
             }
         }
-        // Turning stepping back on turns waypoint skipping off, so its row must redraw too.
-        out.add("allowBackwardProgress");
+        for (Setting setting : SettingsCatalog.allSettings()) {
+            if (setting.affectsOther()) out.add(setting.id());
+        }
         return out;
     }
 
-    private String categoryLabel(SettingsCatalog.Category category) {
-        if (target == null) return SettingsText.categoryLabel(category);
-        if (SCOPED_VISIBILITY_ID.equals(category.id())) {
-            return Component.translatable("waypointer.screen.appearance.section.visibility").getString();
-        }
-        return Component.translatableWithFallback(
-                "waypointer.settings.group." + category.id(), category.label()).getString();
-    }
-
-    static int childGuideHeight(int rowHeight, boolean lastChild) {
+    private static int childGuideHeight(int rowHeight, boolean lastChild) {
         return lastChild ? 13 : rowHeight;
-    }
-
-    private int measuredControlWidth(Layout layout) {
-        int measured = MIN_CONTROL_W;
-        measured = Math.max(measured, buttonWidth(
-                Component.translatable("waypointer.screen.settings.color.pick")));
-        for (Setting setting : SettingsCatalog.allSettings()) {
-            for (int i = 0; i < setting.enumOptions().size(); i++) {
-                measured = Math.max(measured, buttonWidth(SettingsText.enumOption(setting, i)));
-            }
-        }
-        for (String key : List.of(
-                "waypointer.screen.settings.action.disable_all",
-                "waypointer.screen.settings.action.reset_defaults",
-                "waypointer.screen.settings.action.confirm_reset")) {
-            measured = Math.max(measured, buttonWidth(Component.translatable(key)));
-        }
-
-        int mainW = layout.mainRight() - CONTROL_RIGHT_INSET - layout.mainLeft() - GAP;
-        int labelRoom = Math.max(MIN_SETTING_LABEL_W, mainW / 2);
-        int available = mainW - DOT_AREA_W - GAP_TIGHT - labelRoom;
-        return Math.min(measured, Math.max(60, available));
-    }
-
-    private int measuredActionClusterWidth(Layout layout) {
-        int twoColumnCell = 60;
-        for (String key : List.of(
-                "waypointer.screen.settings.config.copy",
-                "waypointer.screen.settings.config.import")) {
-            twoColumnCell = Math.max(twoColumnCell, buttonWidth(Component.translatable(key)));
-        }
-
-        int threeColumnCell = 60;
-        for (PresetOption preset : PRESET_OPTIONS) {
-            Component label = Component.translatableWithFallback(
-                    "waypointer.screen.settings.preset." + preset.id(), preset.label());
-            threeColumnCell = Math.max(threeColumnCell, buttonWidth(label));
-        }
-
-        int wanted = snapActionClusterWidthUp(Math.max(
-                twoColumnCell * 2 + GAP,
-                threeColumnCell * 3 + GAP * 2));
-        int available = layout.mainRight() - CONTROL_RIGHT_INSET - layout.mainLeft() - GAP;
-        return Math.min(wanted, snapActionClusterWidthDown(Math.max(64, available)));
-    }
-
-    private int buttonWidth(Component label) {
-        return Math.max(60, font.width(label) + BUTTON_TEXT_PADDING);
-    }
-
-    private static int snapActionClusterWidthUp(int width) {
-        return width + Math.floorMod(4 - width, 6);
-    }
-
-    private static int snapActionClusterWidthDown(int width) {
-        return width - Math.floorMod(width - 4, 6);
-    }
-
-    static int actionGridButtonWidth(int clusterWidth, int columns) {
-        if (columns < 1) throw new IllegalArgumentException("columns must be positive");
-        return (clusterWidth - GAP * (columns - 1)) / columns;
-    }
-
-    static int actionGridButtonX(int controlRight, int clusterWidth, int columns, int column) {
-        return controlRight - clusterWidth
-                + column * (actionGridButtonWidth(clusterWidth, columns) + GAP);
-    }
-
-    private void buildRowWidgets(Row row, Layout layout) {
-        Setting setting = row.setting;
-        int controlRight = layout.mainRight() - CONTROL_RIGHT_INSET;
-        int rowTop = layout.rowsTop() + row.y;
-
-        switch (setting.kind()) {
-            case BOOL -> buildBoolControl(row, setting, controlRight, rowTop);
-            case NUMBER -> buildNumberControl(row, setting, controlRight, rowTop);
-            case TEXT -> buildTextControl(row, setting, controlRight, rowTop);
-            case ENUM -> buildEnumControl(row, setting, controlRight, rowTop);
-            case COLOR -> buildColorControl(row, setting, controlRight, rowTop);
-            case ACTION -> buildActionControls(row, setting, controlRight, rowTop);
-            default -> { }
-        }
-    }
-
-    private void buildActionControls(Row row, Setting setting, int controlRight, int rowTop) {
-        switch (setting.id()) {
-            case SettingsCatalog.ACTION_MINIMAP_EDITOR -> buildDialogActionControl(row, setting,
-                    controlRight, rowTop, "waypointer.screen.settings.action.minimap_editor",
-                    () -> MinecraftCompat.setScreen(minecraft, new CrystalHollowsMinimapEditorScreen(this, config)));
-            case SettingsCatalog.ACTION_WAYPOINT_PAINT -> buildDialogActionControl(row, setting,
-                    controlRight, rowTop, "waypointer.screen.settings.action.open_painter",
-                    this::openWaypointPainter);
-            case SettingsCatalog.ACTION_FEEDBACK -> buildDialogActionControl(row, setting,
-                    controlRight, rowTop, "waypointer.screen.settings.action.feedback",
-                    () -> MinecraftCompat.setScreen(minecraft, new FeedbackScreen(this, config)));
-            case SettingsCatalog.ACTION_CONFIG_CODE -> buildConfigCodeControls(row, setting, controlRight, rowTop);
-            case SettingsCatalog.ACTION_PRESETS -> buildPresetControls(row, setting, controlRight, rowTop);
-            default -> { }
-        }
-    }
-
-    private void openWaypointPainter() {
-        ActiveGroupManager painterManager = WaypointerClient.manager();
-        if (painterManager == null) return;
-        rebuildPending = true;
-        MinecraftCompat.setScreen(minecraft, new WaypointPainterScreen(this, globalConfig,
-                painterManager, PaintScope.of(target, painterManager)));
-    }
-
-    private void buildConfigCodeControls(Row row, Setting setting, int controlRight, int rowTop) {
-        int columns = 2;
-        int buttonW = actionGridButtonWidth(actionClusterWidth, columns);
-        Button copyButton = styledButton(actionGridButtonX(
-                        controlRight, actionClusterWidth, columns, 0), 0, buttonW, BTN_H,
-                Component.translatable("waypointer.screen.settings.config.copy"),
-                this::copyConfigCode, SettingsText.tooltipOrNull(setting));
-        Button importButton = styledButton(actionGridButtonX(
-                        controlRight, actionClusterWidth, columns, 1), 0, buttonW, BTN_H,
-                Component.translatable("waypointer.screen.settings.config.import"),
-                this::importConfigCode, SettingsText.tooltip(setting, Component.translatable(
-                        "waypointer.screen.settings.config.import.tooltip")));
-        registerRowWidget(row, copyButton, rowTop + 2);
-        registerRowWidget(row, importButton, rowTop + 2);
-    }
-
-    private void buildPresetControls(Row row, Setting setting, int controlRight, int rowTop) {
-        int columns = PRESET_OPTIONS.size();
-        int buttonW = actionGridButtonWidth(actionClusterWidth, columns);
-        for (int i = 0; i < columns; i++) {
-            PresetOption preset = PRESET_OPTIONS.get(i);
-            Component label = Component.translatableWithFallback(
-                    "waypointer.screen.settings.preset." + preset.id(), preset.label());
-            Button button = styledButton(actionGridButtonX(
-                            controlRight, actionClusterWidth, columns, i), 0, buttonW, BTN_H, label,
-                    b -> applyPreset(preset.id()), null);
-            registerRowWidget(row, button, rowTop + 2);
-        }
-    }
-
-    private void buildDialogActionControl(Row row, Setting setting, int controlRight, int rowTop,
-                                          String labelKey, Runnable onConfirmFlow) {
-        Button button = styledButton(controlRight - controlWidth, 0, controlWidth, BTN_H,
-                Component.translatable(labelKey), b -> onConfirmFlow.run(), SettingsText.tooltipOrNull(setting));
-        registerRowWidget(row, button, rowTop + 2);
-    }
-
-    private void buildBoolControl(Row row, Setting setting, int controlRight, int rowTop) {
-        GuiTokens.StyledCheckbox checkbox = styledCheckbox(0, 0, CHECKBOX_SIZE,
-                SettingsText.label(setting),
-                Boolean.TRUE.equals(setting.get(config, dungeonConfig)),
-                v -> applySetting(setting, v), SettingsText.tooltipOrNull(setting));
-        checkbox.setX(controlRight - checkbox.getWidth());
-        int homeY = rowTop + (row.height - checkbox.getHeight()) / 2;
-        registerRowWidget(row, checkbox, homeY);
-    }
-
-    private void buildNumberControl(Row row, Setting setting, int controlRight, int rowTop) {
-        boolean[] normalizing = { false };
-        EditBox box = new EditBox(font, controlRight - controlWidth, 0, controlWidth, BTN_H,
-                SettingsText.label(setting)) {
-            @Override
-            public void setFocused(boolean focused) {
-                boolean wasFocused = isFocused();
-                super.setFocused(focused);
-                if (!wasFocused || focused) return;
-                normalizing[0] = true;
-                setValue(SettingsText.localizedValue(
-                        setting, setting.get(config, dungeonConfig)).getString());
-                normalizing[0] = false;
-            }
-        };
-        box.setMaxLength(24);
-        box.setValue(SettingsText.localizedValue(
-                setting, setting.get(config, dungeonConfig)).getString());
-        box.setResponder(v -> {
-            if (normalizing[0]) return;
-            Double value = SettingsValuePolicy.acceptedNumberValue(setting, v);
-            if (value != null) applySetting(setting, value);
-        });
-        box.setTooltip(SettingsText.tooltipOrNull(setting));
-        registerRowWidget(row, box, rowTop + 2);
-    }
-
-    private void buildEnumControl(Row row, Setting setting, int controlRight, int rowTop) {
-        Button button = styledButton(controlRight - controlWidth, 0, controlWidth, BTN_H,
-                enumLabelFor(setting),
-                b -> {
-                    Object next = SettingsValuePolicy.nextEnumValue(
-                            setting, setting.get(config, dungeonConfig));
-                    applySetting(setting, next);
-                    b.setMessage(enumLabelFor(setting));
-                }, SettingsText.tooltipOrNull(setting));
-        registerRowWidget(row, button, rowTop + 2);
-    }
-
-    private void buildTextControl(Row row, Setting setting, int controlRight, int rowTop) {
-        boolean[] normalizing = { false };
-        EditBox box = new EditBox(font, controlRight - controlWidth, 0, controlWidth, BTN_H,
-                SettingsText.label(setting)) {
-            @Override
-            public void setFocused(boolean focused) {
-                boolean wasFocused = isFocused();
-                super.setFocused(focused);
-                if (!wasFocused || focused) return;
-                normalizing[0] = true;
-                setValue(String.valueOf(setting.get(config, dungeonConfig)));
-                normalizing[0] = false;
-            }
-        };
-        box.setMaxLength(256);
-        box.setValue(String.valueOf(setting.get(config, dungeonConfig)));
-        box.setResponder(value -> {
-            boolean valid = setting.acceptsText(value);
-            box.setTextColor(valid ? TEXT : DANGER);
-            if (valid && !normalizing[0]) applySetting(setting, value);
-        });
-        box.setTooltip(SettingsText.tooltipOrNull(setting));
-        registerRowWidget(row, box, rowTop + 2);
-    }
-
-    private Component enumLabelFor(Setting setting) {
-        Object current = setting.id().equals("boxStyle")
-                ? config.effectiveBoxStyle() : setting.get(config, dungeonConfig);
-        for (int i = 0; i < setting.enumOptions().size(); i++) {
-            if (Objects.equals(setting.enumOptions().get(i).value(), current)) {
-                return SettingsText.enumOption(setting, i);
-            }
-        }
-        return Component.literal(String.valueOf(current));
-    }
-
-    private void buildColorControl(Row row, Setting setting, int controlRight, int rowTop) {
-        int currentColor = ((Number) setting.get(config, dungeonConfig)).intValue();
-
-        ColorSwatchButton[] swatchRef = new ColorSwatchButton[1];
-        ColorSwatchButton swatch = new ColorSwatchButton(
-                controlRight - controlWidth, 0, controlWidth, BTN_H,
-                "",
-                currentColor,
-                () -> {
-                    int pickerColor = swatchRef[0] == null ? currentColor : swatchRef[0].getColor();
-                    ColorPickerScreen.open(this,
-                            Component.translatable(setting.colorPickerTitleTranslationKey()),
-                            pickerColor,
-                            picked -> {
-                                applySetting(setting, picked);
-                                if (swatchRef[0] != null) swatchRef[0].setColor(picked);
-                            });
-                });
-        swatchRef[0] = swatch;
-        swatch.setTooltip(setting.colorSwatchTooltip().isBlank()
-                ? SettingsText.tooltipOrNull(setting)
-                : SettingsText.tooltip(setting, Component.translatableWithFallback(
-                        setting.colorSwatchTooltipTranslationKey(), setting.colorSwatchTooltip())));
-
-        registerRowWidget(row, swatch, rowTop + 2);
-    }
-
-    private void registerRowWidget(Row row, AbstractWidget widget, int homeY) {
-        registerRowWidget(row, widget, homeY, null);
-    }
-
-    private void registerRowWidget(Row row, AbstractWidget widget, int homeY, Supplier<Boolean> activeWhen) {
-        widget.visible = false;
-        row.widgets.add(new WidgetSlot(widget, homeY, activeWhen));
-        row.controlLeft = Math.min(row.controlLeft, widget.getX());
-        addWidget(widget);
-    }
-
-    private void buildResetDot(Row row, Layout layout) {
-        Setting setting = row.setting;
-        if (setting == null || setting.store() == Setting.Store.NONE) return;
-        if (row.controlLeft == Integer.MAX_VALUE) return;
-        if (target != null) {
-            buildInheritDot(row, layout);
-            return;
-        }
-
-        Object defaultValue = setting.defaultValue(defaultsMain, defaultsDungeon);
-        ResetDotButton dot = new ResetDotButton(row.controlLeft - DOT_AREA_W, 0, 12, BTN_H,
-                b -> {
-                    applySetting(setting, defaultValue);
-                    rebuildPending = true;
-                });
-        dot.setTooltip(SettingsText.tooltip(setting, Component.translatable(
-                "waypointer.screen.settings.reset.tooltip",
-                SettingsText.localizedValue(setting, defaultValue))));
-        dot.visible = false;
-        row.dot = new WidgetSlot(dot, layout.rowsTop() + row.y + 2);
-        addWidget(dot);
-    }
-
-    private void buildInheritDot(Row row, Layout layout) {
-        Setting setting = row.setting;
-        Object inherited = setting.get(inheritedSnapshot, dungeonConfig);
-        ResetDotButton dot = new ResetDotButton(row.controlLeft - DOT_AREA_W, 0, 12, BTN_H,
-                b -> inherit(setting));
-        dot.setMessage(Component.translatable("waypointer.screen.appearance.inherit"));
-        dot.setTooltip(SettingsText.tooltip(setting, Component.translatable(
-                "waypointer.screen.appearance.inherit.tooltip",
-                SettingsText.localizedValue(setting, inherited),
-                target.sourceLabel(target.scope().source(setting.id())))));
-        dot.visible = false;
-        row.dot = new WidgetSlot(dot, layout.rowsTop() + row.y + 2);
-        addWidget(dot);
     }
 
     private void inherit(Setting setting) {
         target.scope().inherit(setting.id());
         afterScopedWrite();
-        rebuildPending = true;
+        refreshPending = true;
     }
 
     private void afterScopedWrite() {
         WaypointStyles.applyTo(config, WaypointStyles.capture(target.scope().effective()));
         target.afterWrite().run();
-    }
-
-    private record PresetOption(String id, String label, String description) {
+        sidebar.invalidate();
     }
 
     private void applySetting(Setting setting, Object value) {
+        sidebar.invalidate();
         if (target != null) {
             setting.set(config, dungeonConfig, value);
             target.scope().capture(config, setting.id());
             target.afterWrite().run();
             if (STRUCTURAL_IDS.contains(setting.id())
                     || CHANGED_ID.equals(activeCategoryId) && !target.scope().isSetHere(setting.id())) {
-                rebuildPending = true;
+                refreshPending = true;
             }
             return;
         }
@@ -1287,198 +1001,15 @@ public final class SettingsScreen extends Screen {
         ConfigChangeHistory.recordSetting(setting.id(), before, after);
         RecentSettings.record(setting.id());
         if (STRUCTURAL_IDS.contains(setting.id())) {
-            rebuildPending = true;
+            refreshPending = true;
         }
     }
 
     private void afterBulkConfigChange() {
-        CrystalHollowsProjection.refreshStyles(WaypointerClient.manager(), config);
+        CrystalHollowsProjection.refreshStyles(services.manager(), config);
         RecentSettings.clear();
-        searchQuery = "";
-        clearPendingConfirmation();
-        rebuildPending = true;
-    }
-
-    private boolean consumeOrArmConfirmation(int action) {
-        long now = System.currentTimeMillis();
-        if (pendingConfirmationAction == action && now <= pendingConfirmationUntilMillis) {
-            return true;
-        }
-        pendingConfirmationAction = action;
-        pendingConfirmationUntilMillis = now + CONFIRMATION_WINDOW_MS;
-        rebuildPending = true;
-        return false;
-    }
-
-    private boolean confirmationActive(int action) {
-        return pendingConfirmationAction == action
-                && System.currentTimeMillis() <= pendingConfirmationUntilMillis;
-    }
-
-    private boolean clearExpiredConfirmation() {
-        if (pendingConfirmationAction == CONFIRM_NONE) return false;
-        if (System.currentTimeMillis() <= pendingConfirmationUntilMillis) return false;
-        clearPendingConfirmation();
-        return true;
-    }
-
-    private void clearPendingConfirmation() {
-        pendingConfirmationAction = CONFIRM_NONE;
-        pendingConfirmationUntilMillis = 0L;
-    }
-
-    private void confirmedResetDefaults() {
-        config.resetToDefaults();
-        dungeonConfig.resetToDefaults();
-        ConfigChangeHistory.recordBulk("Reset settings to defaults");
-        afterBulkConfigChange();
-    }
-
-    private void copyConfigCode(Button b) {
-        try {
-            String code = UniversalShareCodec.encodeConfig(config);
-            if (!SafeClipboard.set(code)) throw new IllegalStateException("Clipboard write failed");
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.copied"), GuiTokens.SUCCESS));
-        } catch (RuntimeException t) {
-            Waypointer.LOGGER.warn("Could not copy the settings code", t);
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.copy_failed"), GuiTokens.DANGER));
-        }
-    }
-
-    private void importConfigCode(Button b) {
-        String text;
-        try {
-            text = minecraft.keyboardHandler.getClipboard();
-        } catch (RuntimeException t) {
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.clipboard_failed"), GuiTokens.DANGER));
-            return;
-        }
-        if (text == null || text.isBlank()) {
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.clipboard_empty"), GuiTokens.DANGER));
-            return;
-        }
-
-        try {
-            UniversalShareCodec.Decoded share = UniversalShareCodec.decode(text);
-            if (!(share instanceof UniversalShareCodec.Configuration configuration)) {
-                throw new IllegalArgumentException("clipboard share is not a configuration");
-            }
-            WaypointerConfig decoded = configuration.config();
-            showImportConfigConfirmation(decoded);
-        } catch (RuntimeException e) {
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.invalid"), GuiTokens.DANGER));
-        }
-    }
-
-    private void showImportConfigConfirmation(WaypointerConfig decoded) {
-        if (decoded == null) {
-            setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                    "waypointer.screen.settings.config.invalid"), GuiTokens.DANGER));
-            return;
-        }
-
-        ConfigImportConfirmation.open(this, config, decoded, outcome -> {
-                    if (outcome.confirmed()) {
-                        applyConfirmedConfigImport(outcome.changedSettings());
-                    } else {
-                        setConfigCodeStatus(GuiTokens.colored(Component.translatable(
-                                "waypointer.screen.settings.config.cancelled"),
-                                GuiTokens.TEXT_DIM));
-                    }
-                });
-    }
-
-    private void applyConfirmedConfigImport(int changedSettings) {
-        ConfigChangeHistory.recordBulk("Imported config code (" + changedSettings + " changed)");
-        afterBulkConfigChange();
-        setConfigCodeStatus(GuiTokens.colored(Component.translatable(changedSettings == 1
-                ? "waypointer.screen.settings.config.imported.one"
-                : "waypointer.screen.settings.config.imported.many", changedSettings),
-                GuiTokens.SUCCESS));
-    }
-
-    private void setConfigCodeStatus(Component status) {
-        configCodeStatus = status;
-        rebuildPending = true;
-    }
-
-    private Component configCodeStatusComponent() {
-        return configCodeStatus == null
-                ? Component.empty()
-                : configCodeStatus;
-    }
-
-    private void applyPreset(String presetId) {
-        if ("nothing".equals(presetId)) {
-            WaypointerConfig preview = WaypointerConfigCodec.decode(
-                    WaypointerConfigCodec.encode(config));
-            preview.disableAllSettings();
-            int changed = SettingsCatalog.countChangedSettings(config, preview)
-                    + changedDungeonSettingsWhenDisabled(dungeonConfig);
-            confirmPreset("waypointer.screen.settings.preset.nothing", changed, confirmed -> {
-                if (confirmed) {
-                    SettingsPresets.applyDisableAll(config, dungeonConfig);
-                    ConfigChangeHistory.recordBulk("Applied disable-all preset");
-                    afterBulkConfigChange();
-                }
-            });
-            return;
-        }
-        if ("default".equals(presetId)) {
-            WaypointerConfig defaultMain = new WaypointerConfig();
-            DungeonConfig defaultDungeon = new DungeonConfig();
-            int changed = SettingsCatalog.countChangedSettings(
-                    config, dungeonConfig, defaultMain, defaultDungeon);
-            confirmPreset("waypointer.screen.settings.preset.default", changed, confirmed -> {
-                if (confirmed) confirmedResetDefaults();
-            });
-            return;
-        }
-        if (!"minimal".equals(presetId)) return;
-        WaypointerConfig preset = SettingsPresets.minimal(config);
-        String nameKey = "waypointer.screen.settings.preset.minimal";
-        confirmPreset(nameKey, SettingsCatalog.countImportedSettings(config, preset), confirmed -> {
-            if (confirmed) {
-                config.replaceWith(preset);
-                ConfigChangeHistory.recordBulk("Applied " + presetId + " preset");
-                afterBulkConfigChange();
-            }
-        });
-    }
-
-    static int changedDungeonSettingsWhenDisabled(DungeonConfig dungeonConfig) {
-        if (dungeonConfig == null) return 0;
-        int changed = 0;
-        if (dungeonConfig.enabled()) changed++;
-        if (dungeonConfig.debugLogRoomChanges()) changed++;
-        if (dungeonConfig.hideCompletedRooms()) changed++;
-        if (dungeonConfig.showDungeonRouteLines()) changed++;
-        if (dungeonConfig.showDungeonTracers()) changed++;
-        if (dungeonConfig.secretCompletionSound()) changed++;
-        if (dungeonConfig.roomTimes()) changed++;
-        return changed;
-    }
-
-    private void confirmPreset(String nameKey, int changed,
-                               Consumer<Boolean> onResult) {
-        ConfirmScreen confirmScreen = new ConfirmScreen(
-                confirmed -> {
-                    onResult.accept(confirmed);
-                    MinecraftCompat.setScreen(minecraft, this);
-                },
-                Component.translatable("waypointer.screen.settings.preset.confirm.title",
-                        Component.translatable(nameKey)),
-                Component.translatable(changed == 1
-                        ? "waypointer.screen.settings.changed.one"
-                        : "waypointer.screen.settings.changed.many", changed),
-                Component.translatable("waypointer.screen.settings.preset.apply"),
-                Component.translatable("gui.cancel"));
-        MinecraftCompat.setScreen(minecraft, confirmScreen);
+        search.reset();
+        refreshPending = true;
     }
 
     @Override
@@ -1487,16 +1018,16 @@ public final class SettingsScreen extends Screen {
             super.extractRenderState(g, mouseX, mouseY, partial);
             return;
         }
-        Layout layout = layout();
-        refreshRowStates(layout);
+        rows.refreshStates(layout, scroll.offset());
 
         boolean menuOpen = contextMenu.isOpen();
         int widgetMouseX = menuOpen ? -1 : mouseX;
         int widgetMouseY = menuOpen ? -1 : mouseY;
-        g.fill(0, 0, width, height, GuiTokens.panel(target == null ? SURFACE : SCOPED_BACKDROP));
-        if (target != null) {
-            g.fill(0, 0, width, layout.top(), GuiTokens.panel(SCOPED_PANEL));
-            g.fill(0, layout.bottom(), width, height, GuiTokens.panel(SCOPED_PANEL));
+        boolean preview = previewsHere();
+        g.fill(0, 0, width, height, Surfaces.translucent(preview ? SCOPED_BACKDROP : SURFACE));
+        if (preview) {
+            g.fill(0, 0, width, layout.top(), Surfaces.translucent(SCOPED_PANEL));
+            g.fill(0, layout.bottom(), width, height, Surfaces.translucent(SCOPED_PANEL));
         }
         int titleW;
         if (target == null) {
@@ -1512,26 +1043,30 @@ public final class SettingsScreen extends Screen {
         g.text(font, Language.getInstance().getVisualOrder(hintText),
                 width - PAD_OUTER - font.width(hintText), PAD_OUTER, status != null ? TEXT : TEXT_DIM, false);
 
-        railTooltip = null;
-        renderSidebar(g, layout, widgetMouseX, widgetMouseY);
+        railTooltip = sidebar.render(g, font, layout, widgetMouseX, widgetMouseY, activeCategoryId, search.active(),
+                search.categoryCounts());
 
         g.fill(layout.mainLeft(), layout.top(), layout.mainRight(), layout.bottom(),
-                GuiTokens.panel(target == null ? SURFACE_SUBTLE : SCOPED_PANEL));
+                Surfaces.translucent(preview ? SCOPED_PANEL : SURFACE_SUBTLE));
         Component headerTooltip = renderHeaderStrip(g, layout, widgetMouseX, widgetMouseY);
-        if (resetLookButton != null) resetLookButton.active = target.scope().count() > 0;
+        if (resetLookButton != null) resetLookButton.active = resetLookAvailable();
+        if (resetEverywhereButton != null) refreshResetEverywhere();
 
         super.extractRenderState(g, widgetMouseX, widgetMouseY, partial);
 
         g.enableScissor(layout.mainLeft(), layout.rowsTop(), layout.mainRight(), layout.bottom());
-        for (Row row : rows) {
-            int rowTop = layout.rowsTop() + row.y - scrollOffset;
+        for (SettingsRows.Row row : rows.all()) {
+            int rowTop = layout.rowsTop() + row.y - scroll.offset();
             if (rowTop + row.height <= layout.rowsTop() || rowTop >= layout.bottom()) continue;
             renderRow(g, row, rowTop, layout, widgetMouseX, widgetMouseY, partial);
         }
-        if (updateButton != null && !searchActive()) renderUpdatePage(g, layout);
+        if (updatePage.built() && !search.active()) {
+            updatePage.render(g, layout.mainLeft() + GAP_SECTION, layout.rowsTop(), layout.bottom(), scroll.offset());
+        }
         g.disableScissor();
 
-        renderScrollbar(g, layout.mainRight() - 4, layout.rowsTop(), layout.bottom());
+        scroll.drawBar(g, layout.mainRight() - 2, layout.rowsTop(), layout.bottom() - layout.rowsTop(),
+                !menuOpen && scroll.overBar(mouseX, mouseY));
         if (menuOpen) {
             contextMenu.render(g, font, mouseX, mouseY);
         } else if (railTooltip != null) {
@@ -1557,7 +1092,7 @@ public final class SettingsScreen extends Screen {
         String label = room == null ? target.name().getString()
                 : room.getString() + " \u00b7 " + target.name().getString();
         String plain = ChatFormatting.stripFormatting(label);
-        String name = font.plainSubstrByWidth(plain == null ? "" : plain,
+        String name = TextFit.ellipsize(font, plain == null ? "" : plain,
                 Math.max(20, PAD_OUTER + maxWidth - textX - 6));
         int right = textX + font.width(name) + 5;
         int top = PAD_OUTER - 4, bottom = PAD_OUTER + 12;
@@ -1581,51 +1116,19 @@ public final class SettingsScreen extends Screen {
         return out;
     }
 
-    private void refreshRowStates(Layout layout) {
-        for (Row row : rows) {
-            int rowTop = layout.rowsTop() + row.y - scrollOffset;
-            boolean inViewport = rowTop + row.height > layout.rowsTop() && rowTop < layout.bottom();
-            boolean enabled = row.setting == null
-                    || row.setting.isEnabled(config, dungeonConfig);
-            for (WidgetSlot slot : row.widgets) {
-                slot.widget().setY(slot.homeY() - scrollOffset);
-                slot.widget().visible = inViewport;
-                slot.widget().active = slot.activeWhen() != null ? slot.activeWhen().get() : enabled;
-            }
-            if (row.dot != null) {
-                row.dot.widget().setY(row.dot.homeY() - scrollOffset);
-                row.dot.widget().visible = inViewport && (target != null
-                        ? target.scope().isSetHere(row.setting.id())
-                        : row.setting.isModified(config, dungeonConfig, defaultsMain, defaultsDungeon));
-            }
-        }
-    }
-
     private Component renderHeaderStrip(GuiGraphicsExtractor g, Layout layout, int mouseX, int mouseY) {
-        Component info;
-        if (searchActive()) {
-            int matches = rows.size();
-            info = Component.translatable(matches == 0
-                    ? "waypointer.screen.settings.matches.none"
-                    : matches == 1
-                    ? "waypointer.screen.settings.matches.one"
-                    : "waypointer.screen.settings.matches.many", matches);
-        } else if (target != null) {
-            info = Component.empty();
-        } else {
-            info = Component.empty();
-        }
+        Component info = headerInfo;
         int infoRight = (scopeSwitcher == null ? layout.mainRight() : scopeSwitcher.getX()) - GAP;
-        int infoLeft = searchClearButton == null ? layout.mainLeft() + GAP
-                : searchClearButton.getX() + searchClearButton.getWidth() + GAP;
-        String infoText = GuiTokens.ellipsize(font, info.getString(), Math.max(0, infoRight - infoLeft));
+        Button clear = search.clearButton();
+        int infoLeft = clear == null ? layout.mainLeft() + GAP : clear.getX() + clear.getWidth() + GAP;
+        String infoText = TextFit.ellipsize(font, info.getString(), Math.max(0, infoRight - infoLeft));
         int infoX = infoRight - font.width(infoText);
         g.text(font, infoText, infoX, layout.top() + 10, target != null ? TEXT : TEXT_DIM, false);
         boolean clipped = !infoText.equals(info.getString());
         Component tooltip = clipped && mouseX >= infoX && mouseX <= infoRight
                 && mouseY >= layout.top() + 6 && mouseY <= layout.top() + 20 ? info : null;
 
-        if (rows.isEmpty() && searchActive()) {
+        if (rows.isEmpty() && search.active()) {
             int textX = layout.mainLeft() + GAP;
             g.text(font, Component.translatable("waypointer.screen.settings.empty"),
                     textX, layout.rowsTop() + 8, TEXT, false);
@@ -1633,57 +1136,52 @@ public final class SettingsScreen extends Screen {
         return tooltip;
     }
 
-    private List<SidebarEntry> sidebarEntries() {
-        List<SidebarEntry> out = new ArrayList<>();
-        if (target != null) {
-            int count = target.scope().count();
-            if (count > 0) {
-                out.add(new SidebarEntry(CHANGED_ID, Component.translatable(
-                        "waypointer.screen.appearance.changed_here", count).getString()));
-            }
-            for (SettingsCatalog.Category category : categories) {
-                out.add(new SidebarEntry(category.id(), categoryLabel(category)));
-            }
-            return out;
-        }
-        if (!RecentSettings.isEmpty()) {
-            out.add(new SidebarEntry(RECENT_ID,
-                    Component.translatable("waypointer.screen.settings.recent").getString()));
-        }
-        for (SettingsCatalog.Category category : categories) {
-            out.add(new SidebarEntry(category.id(), categoryLabel(category)));
-        }
-        if (updatePageAvailable()) {
-            out.add(new SidebarEntry(UPDATE_ID,
-                    Component.translatable("waypointer.screen.settings.update").getString()));
-        }
-        return out;
-    }
-
-    private record SidebarEntry(String id, String label) {}
-
     private void addSidebarNavigation(Layout layout) {
-        int rowsTop = sidebarRowsTop(layout.top());
+        int rowsTop = SettingsSidebar.rowsTop(layout.top());
         int rowsBottom = layout.bottom() - GAP_TIGHT;
         if (rowsBottom <= rowsTop) return;
+        int viewport = rowsBottom - rowsTop;
         sidebarNavigation = new ListNavigationWidget(
-                layout.sidebarLeft(), rowsTop,
-                layout.sidebarRight() - layout.sidebarLeft(), rowsBottom - rowsTop,
-                0, ROW_H, ROW_H,
-                () -> sidebarEntries().size(), this::activeSidebarIndex,
-                index -> {
-                    List<SidebarEntry> entries = sidebarEntries();
-                    return index >= 0 && index < entries.size()
-                            ? Component.literal(entries.get(index).label())
-                            : Component.empty();
-                },
-                this::selectSidebarEntry, () -> sidebarScrollOffset,
-                index -> revealSidebarEntry(index, rowsBottom - rowsTop));
+                layout.sidebarLeft(), rowsTop, layout.sidebarRight() - layout.sidebarLeft(), viewport,
+                new ListNavigationWidget.Metrics(0, ROW_H, ROW_H), new ListNavigationWidget.Rows() {
+                    @Override
+                    public int count() {
+                        return sidebar.entries().size();
+                    }
+
+                    @Override
+                    public int initialIndex() {
+                        return activeSidebarIndex();
+                    }
+
+                    @Override
+                    public Component narration(int index) {
+                        List<SettingsSidebar.Entry> entries = sidebar.entries();
+                        return index >= 0 && index < entries.size()
+                                ? Component.literal(entries.get(index).label())
+                                : Component.empty();
+                    }
+
+                    @Override
+                    public void activate(int index) {
+                        selectSidebarEntry(index);
+                    }
+
+                    @Override
+                    public int scrollOffset() {
+                        return sidebar.scroll().offset();
+                    }
+
+                    @Override
+                    public void reveal(int index) {
+                        sidebar.reveal(index, viewport);
+                    }
+                });
         addRenderableWidget(sidebarNavigation);
     }
 
     private int activeSidebarIndex() {
-        List<SidebarEntry> entries = sidebarEntries();
+        List<SettingsSidebar.Entry> entries = sidebar.entries();
         for (int i = 0; i < entries.size(); i++) {
             if (entries.get(i).id().equals(activeCategoryId)) return i;
         }
@@ -1691,240 +1189,52 @@ public final class SettingsScreen extends Screen {
     }
 
     private void selectSidebarEntry(int index) {
-        List<SidebarEntry> entries = sidebarEntries();
+        List<SettingsSidebar.Entry> entries = sidebar.entries();
         if (index < 0 || index >= entries.size()) return;
         String categoryId = entries.get(index).id();
-        refocusSidebarAfterRebuild = !categoryId.equals(activeCategoryId) || searchActive();
+        refocusSidebarAfterRebuild = !categoryId.equals(activeCategoryId) || search.active();
         selectCategory(categoryId);
     }
 
-    private void revealSidebarEntry(int index, int viewportHeight) {
-        int rowTop = index * ROW_H;
-        int rowBottom = rowTop + ROW_H;
-        if (rowTop < sidebarScrollOffset) {
-            sidebarScrollOffset = rowTop;
-        } else if (rowBottom > sidebarScrollOffset + viewportHeight) {
-            sidebarScrollOffset = rowBottom - viewportHeight;
-        }
-        sidebarScrollOffset = MathUtil.clamp(sidebarScrollOffset, 0,
-                maxSidebarScroll(sidebarEntries().size(), viewportHeight));
-    }
-
-    private void renderSidebar(GuiGraphicsExtractor g, Layout layout, int mouseX, int mouseY) {
-        int x1 = layout.sidebarLeft();
-        int x2 = layout.sidebarRight();
-        g.fill(x1, layout.top(), x2, layout.bottom(), GuiTokens.panel(target == null ? SURFACE : SCOPED_PANEL));
-        g.fill(x2, layout.top(), x2 + 1, layout.bottom(), BORDER);
-        boolean rail = layout.rail();
-        if (!rail) {
-            g.text(font, Component.translatable(target == null
-                            ? "waypointer.screen.settings.categories"
-                            : "waypointer.screen.appearance.sections"),
-                    x1 + GAP, layout.top() + 10, TEXT_DIM, false);
-        }
-
-        int rowsTop = sidebarRowsTop(layout.top());
-        int rowsBottom = layout.bottom() - GAP_TIGHT;
-        if (rowsBottom <= rowsTop) return;
-
-        List<SidebarEntry> entries = sidebarEntries();
-        boolean searching = searchActive();
-        sidebarScrollOffset = MathUtil.clamp(sidebarScrollOffset, 0,
-                maxSidebarScroll(entries.size(), rowsBottom - rowsTop));
-        g.enableScissor(x1, rowsTop, x2, rowsBottom);
-        for (int i = 0; i < entries.size(); i++) {
-            int rowY = rowsTop - sidebarScrollOffset + i * ROW_H;
-            if (rowY + ROW_H <= rowsTop) continue;
-            if (rowY >= rowsBottom) break;
-            SidebarEntry entry = entries.get(i);
-            boolean selected = !searching && entry.id().equals(activeCategoryId);
-            boolean hovered = mouseX >= x1 && mouseX <= x2
-                    && mouseY >= rowY && mouseY <= Math.min(rowsBottom, rowY + ROW_H);
-            if (hovered) g.requestCursor(CursorTypes.POINTING_HAND);
-
-            int bg = selected ? SELECTED : hovered ? HOVER : 0;
-            if (bg != 0) g.fill(x1, rowY, x2, rowY + ROW_H, bg);
-            boolean gold = UPDATE_ID.equals(entry.id());
-            if (selected) g.fill(x1, rowY, x1 + 2, rowY + ROW_H, gold ? UPDATE_GOLD : ACCENT);
-
-            Icons.Icon icon = sidebarIcon(entry.id());
-            if (rail) {
-                boolean empty = searching && searchCategoryCounts.getOrDefault(entry.id(), 0) == 0;
-                int tint = gold ? UPDATE_GOLD
-                        : selected ? ACCENT : hovered ? TEXT : empty ? 0x60FFFFFF : TEXT_MUTED;
-                if (icon != null) {
-                    Icons.drawCentered(g, icon, x1 + 2, rowY, x2 - x1 - 2, ROW_H, tint);
-                } else {
-                    String initial = entry.label().isEmpty() ? "?" : entry.label().substring(0, 1);
-                    g.text(font, initial, x1 + (x2 - x1 - font.width(initial)) / 2, rowY + 7, tint, false);
-                }
-                if (hovered) railTooltip = Component.literal(entry.label());
-                continue;
-            }
-            int labelX = x1 + GAP + 2;
-            if (icon != null) {
-                Icons.draw(g, icon, labelX, rowY + (ROW_H - Icons.SIZE) / 2,
-                        gold ? UPDATE_GOLD : selected ? ACCENT : hovered ? TEXT : TEXT_MUTED);
-                labelX += Icons.SIZE + GAP_TIGHT;
-            }
-            int labelMaxW = x2 - GAP - labelX;
-            if (searching) {
-                Integer count = searchCategoryCounts.get(entry.id());
-                if (count != null && count > 0) {
-                    String countStr = Integer.toString(count);
-                    int countX = x2 - GAP - font.width(countStr);
-                    g.text(font, countStr, countX, rowY + 7, TEXT_MUTED, false);
-                    labelMaxW = countX - GAP_TIGHT - labelX;
-                }
-            }
-            String clipped = font.plainSubstrByWidth(entry.label(), Math.max(12, labelMaxW));
-            g.text(font, clipped, labelX, rowY + 7, gold ? UPDATE_GOLD : selected ? TEXT : TEXT_DIM, false);
-        }
-        g.disableScissor();
-    }
-
     private boolean updatePageAvailable() {
-        return target == null && WaypointerUpdates.snapshot().isPresent();
+        return updatePage != null && updatePage.available();
     }
 
-    private static final int UPDATE_TITLE_Y = 12;
-    private static final int UPDATE_BUTTONS_Y = 46;
-    private static final int UPDATE_NOTES_Y = 82;
+    /** Re-reads the updater's state; returns whether the page changed. */
+    private boolean pollUpdate() {
+        boolean wasAvailable = updatePageAvailable();
+        boolean changed = updatePage.poll(target == null);
+        if (wasAvailable != updatePageAvailable()) sidebar.invalidate();
+        return changed;
+    }
+
+    private void onUpdateChanged() {
+        boolean onUpdatePage = UPDATE_ID.equals(activeCategoryId) && !search.active();
+        if (!onUpdatePage) return;
+        if (updatePage.needsRebuild()) {
+            refreshPending = true;
+        } else {
+            updatePage.refreshButtons();
+        }
+    }
+
+    private void startInstall() {
+        updatePage.startInstall();
+        if (pollUpdate()) onUpdateChanged();
+    }
+
+    private void cancelInstall() {
+        updatePage.cancelInstall();
+        if (pollUpdate()) onUpdateChanged();
+    }
 
     private void buildUpdatePage(Layout layout) {
-        WaypointerUpdates.Snapshot update = WaypointerUpdates.snapshot().orElse(null);
         int x = layout.mainLeft() + GAP_SECTION;
-        contentHeight = UPDATE_NOTES_Y + (update == null ? 0 : layoutUpdateNotes(null, update.changelog(),
-                x, Math.max(80, layout.mainRight() - GAP_SECTION - x), 0, 0, 0));
-        int y = layout.rowsTop() + UPDATE_BUTTONS_Y;
-        int updateW = Math.max(MIN_CONTROL_W, GuiTokens.iconButtonWidth(font,
-                Component.translatable("waypointer.screen.settings.update.restart"), Icons.Icon.CHECK));
-        updateButton = GuiTokens.styledButton(x, y, updateW, BTN_H,
-                Component.translatable("waypointer.screen.settings.update.install"),
-                b -> WaypointerUpdates.startInstall(), null, Icons.Icon.DOWNLOAD);
-        addRenderableWidget(updateButton);
-        Component modrinth = Component.translatable("waypointer.screen.settings.update.modrinth");
-        int linkX = x + updateW + GAP_TIGHT;
-        int linkW = GuiTokens.iconButtonWidth(font, modrinth, Icons.Icon.GLOBE);
-        addRenderableWidget(GuiTokens.styledButton(linkX, y, linkW, BTN_H, modrinth,
-                b -> ConfirmLinkScreen.confirmLinkNow(this, WaypointerUpdates.releasePage()),
-                null, Icons.Icon.GLOBE));
-        Component cancel = Component.translatable("waypointer.screen.settings.update.cancel");
-        updateCancelButton = GuiTokens.styledButton(linkX + linkW + GAP_TIGHT, y,
-                font.width(cancel) + BUTTON_TEXT_PADDING, BTN_H, cancel,
-                b -> WaypointerUpdates.cancelInstall(), null);
-        addRenderableWidget(updateCancelButton);
-        refreshUpdateButtons(update);
+        rows.setContentHeight(updatePage.build(x, layout.mainRight() - GAP_SECTION, layout.rowsTop(),
+                MIN_CONTROL_W, BUTTON_TEXT_PADDING, this::startInstall, this::cancelInstall, this::addBodyWidget));
     }
 
-    private void refreshUpdateButtons(WaypointerUpdates.Snapshot update) {
-        if (updateButton == null || update == null) return;
-        WaypointerUpdates.Phase phase = update.phase();
-        Component label = switch (phase) {
-            case DOWNLOADING -> Component.translatable("waypointer.screen.settings.update.downloading",
-                    Math.round(update.progress() * 100));
-            case STAGED -> Component.translatable("waypointer.screen.settings.update.restart");
-            case FAILED -> Component.translatable("waypointer.screen.settings.update.retry");
-            default -> Component.translatable("waypointer.screen.settings.update.install");
-        };
-        updateButton.setMessage(label);
-        if (updateButton instanceof GuiTokens.StyledButton styled) {
-            styled.icon(phase == WaypointerUpdates.Phase.STAGED ? Icons.Icon.CHECK : Icons.Icon.DOWNLOAD);
-        }
-        updateButton.active = WaypointerUpdates.canInstall();
-        updateButton.setTooltip(phase == WaypointerUpdates.Phase.UNAVAILABLE
-                ? Tooltip.create(Component.translatable("waypointer.screen.settings.update.unavailable"))
-                : null);
-        updateCancelButton.visible = phase == WaypointerUpdates.Phase.STAGED
-                || phase == WaypointerUpdates.Phase.DOWNLOADING;
-    }
-
-    private void renderUpdatePage(GuiGraphicsExtractor g, Layout layout) {
-        Optional<WaypointerUpdates.Snapshot> current = WaypointerUpdates.snapshot();
-        if (current.isEmpty()) return;
-        WaypointerUpdates.Snapshot update = current.get();
-        refreshUpdateButtons(update);
-        int x = layout.mainLeft() + GAP_SECTION;
-        int y = layout.rowsTop() + UPDATE_TITLE_Y;
-        Icons.draw(g, Icons.Icon.STAR, x, y - 2, UPDATE_GOLD);
-        g.text(font, Component.translatable("waypointer.screen.settings.update.title", update.latestVersion()),
-                x + Icons.SIZE + GAP_TIGHT, y, UPDATE_GOLD, false);
-        g.text(font, Component.translatable("waypointer.screen.settings.update.installed",
-                update.installedVersion()), x, y + 16, TEXT_MUTED, false);
-
-        int noteWidth = Math.max(80, layout.mainRight() - GAP_SECTION - x);
-        int notesTop = layout.rowsTop() + UPDATE_NOTES_Y;
-        if (update.phase() == WaypointerUpdates.Phase.FAILED && update.failure() != null) {
-            for (var line : font.split(Component.literal(update.failure()), noteWidth)) {
-                g.text(font, line, x, layout.rowsTop() + UPDATE_BUTTONS_Y + BTN_H + 6, DANGER, false);
-                break;
-            }
-        }
-        layoutUpdateNotes(g, update.changelog(), x, noteWidth,
-                notesTop - scrollOffset, notesTop, layout.bottom());
-    }
-
-    /** Lays the changelog out from {@code top} and returns its height; draws it when {@code g} is given. */
-    private int layoutUpdateNotes(GuiGraphicsExtractor g, List<String> changelog, int x, int noteWidth,
-                                  int top, int clipTop, int clipBottom) {
-        int lineY = top;
-        for (String note : changelog) {
-            if (g != null && lineY >= clipBottom) break;
-            boolean heading = note.startsWith("#");
-            boolean bullet = note.startsWith("- ");
-            String text = heading ? note.substring(1) : bullet ? note.substring(2) : note;
-            if (heading && lineY > top) lineY += 6;
-            int indent = bullet ? 10 : 0;
-            if (bullet && g != null && lineY >= clipTop) {
-                g.text(font, "\u2022", x + 2, lineY, TEXT_MUTED, false);
-            }
-            for (var line : font.split(Component.literal(text), noteWidth - indent)) {
-                if (g != null && lineY >= clipTop) {
-                    g.text(font, line, x + indent, lineY, heading ? TEXT : TEXT_DIM, false);
-                }
-                lineY += 11;
-            }
-            if (heading) lineY += 2;
-        }
-        return lineY - top;
-    }
-
-    static Icons.Icon sidebarIcon(String id) {
-        return switch (id) {
-            case RECENT_ID -> Icons.Icon.CLOCK;
-            case CHANGED_ID -> Icons.Icon.SPARKLE;
-            case UPDATE_ID -> Icons.Icon.STAR;
-            case SCOPED_VISIBILITY_ID -> Icons.Icon.EYE;
-            case "waypoints" -> Icons.Icon.PIN;
-            case "appearance" -> Icons.Icon.BRUSH;
-            case "routes" -> Icons.Icon.ROUTE;
-            case "dungeons" -> Icons.Icon.SKULL;
-            case "mining" -> Icons.Icon.DUNGEON_BREAKER;
-            case "chat" -> Icons.Icon.CHAT;
-            case "sharing" -> Icons.Icon.SHARE;
-            case "system" -> Icons.Icon.GEAR;
-            case "feedback" -> Icons.Icon.MAIL;
-            case SCOPED_SECTION_PREFIX + "waypoint_marker" -> Icons.Icon.MARKER;
-            case SCOPED_SECTION_PREFIX + "sequenced" -> Icons.Icon.PREV_NEXT;
-            case SCOPED_SECTION_PREFIX + "etherwarp" -> Icons.Icon.DUNGEON_ETHERWARP;
-            case SCOPED_SECTION_PREFIX + "labels" -> Icons.Icon.TAG;
-            case SCOPED_SECTION_PREFIX + "tracers" -> Icons.Icon.TRACER;
-            case SCOPED_SECTION_PREFIX + "beacon_beams" -> Icons.Icon.BEACON;
-            case SCOPED_SECTION_PREFIX + "route_lines" -> Icons.Icon.ROUTE;
-            default -> null;
-        };
-    }
-
-    static int sidebarRowsTop(int panelTop) {
-
-        return panelTop + 4 + BTN_H + GAP;
-    }
-
-    static int maxSidebarScroll(int categoryCount, int viewportHeight) {
-        return Math.max(0, categoryCount * ROW_H - Math.max(0, viewportHeight));
-    }
-
-    private void renderRow(GuiGraphicsExtractor g, Row row, int rowTop, Layout layout,
+    private void renderRow(GuiGraphicsExtractor g, SettingsRows.Row row, int rowTop, Layout layout,
                            int mouseX, int mouseY, float partial) {
         int labelX = layout.mainLeft() + GAP + (row.child ? CHILD_INDENT : 0);
 
@@ -1934,7 +1244,7 @@ public final class SettingsScreen extends Screen {
             if (font.width(status) <= maxW) {
                 g.text(font, status, labelX, rowTop + 5, TEXT_DIM, false);
             } else {
-                g.text(font, font.plainSubstrByWidth(status.getString(), maxW),
+                g.text(font, TextFit.ellipsize(font, status.getString(), maxW),
                         labelX, rowTop + 5, TEXT_DIM, false);
             }
             return;
@@ -1948,7 +1258,7 @@ public final class SettingsScreen extends Screen {
 
         Setting setting = row.setting;
         if (setting == null) {
-            for (WidgetSlot slot : row.widgets) slot.widget().extractRenderState(g, mouseX, mouseY, partial);
+            for (SettingsRows.WidgetSlot slot : row.widgets) slot.widget().extractRenderState(g, mouseX, mouseY, partial);
             return;
         }
         boolean enabled = setting.isEnabled(config, dungeonConfig);
@@ -1966,7 +1276,7 @@ public final class SettingsScreen extends Screen {
         }
 
         boolean jumpHovered = row.jumpTargetId != null
-                && mouseX >= labelX && mouseX < labelLimit(row, layout)
+                && mouseX >= labelX && mouseX < SettingsRows.labelLimit(row, layout)
                 && mouseY >= rowTop && mouseY < rowTop + row.height
                 && mouseY >= layout.rowsTop() && mouseY < layout.bottom();
         if (jumpHovered) g.requestCursor(CursorTypes.POINTING_HAND);
@@ -1990,11 +1300,11 @@ public final class SettingsScreen extends Screen {
             g.fill(guideX, rowTop + 12, labelX - 6, rowTop + 13, BORDER);
         }
 
-        int labelMaxW = labelLimit(row, layout) - labelX;
+        int labelMaxW = SettingsRows.labelLimit(row, layout) - labelX;
         Component tag = sourceTag(row);
         if (tag != null) {
-            String tagText = font.plainSubstrByWidth(tag.getString(), Math.max(0, labelMaxW / 2));
-            int tagX = labelLimit(row, layout) - font.width(tagText);
+            String tagText = TextFit.ellipsize(font, tag.getString(), Math.max(0, labelMaxW / 2));
+            int tagX = SettingsRows.labelLimit(row, layout) - font.width(tagText);
             g.text(font, tagText, tagX, rowTop + 8, TEXT_MUTED, false);
             labelMaxW = tagX - GAP_TIGHT - labelX;
         }
@@ -2008,7 +1318,7 @@ public final class SettingsScreen extends Screen {
                         ? opticalTextY(row.widgets.getFirst().widget().getY(), row.widgets.getFirst().widget().getHeight())
                         : rowTop + 8, labelColor, false);
 
-        for (WidgetSlot slot : row.widgets) {
+        for (SettingsRows.WidgetSlot slot : row.widgets) {
             slot.widget().extractRenderState(g, mouseX, mouseY, partial);
         }
         if (row.dot != null) {
@@ -2016,7 +1326,7 @@ public final class SettingsScreen extends Screen {
         }
     }
 
-    private Component sourceTag(Row row) {
+    private Component sourceTag(SettingsRows.Row row) {
         if (row.chip != null) return null;
         String id = row.setting.id();
         if (target == null) return zoneOverrideTags.get(id);
@@ -2031,61 +1341,42 @@ public final class SettingsScreen extends Screen {
                 && System.currentTimeMillis() < highlightUntilMillis;
     }
 
-    private int labelLimit(Row row, Layout layout) {
-        int controlLeft = row.controlLeft == Integer.MAX_VALUE
-                ? layout.mainRight() - CONTROL_RIGHT_INSET
-                : row.controlLeft;
-        return controlLeft - GAP_TIGHT - DOT_AREA_W;
-    }
-
-    private void renderScrollbar(GuiGraphicsExtractor g, int x, int y1, int y2) {
-        int viewportHeight = y2 - y1;
-        if (viewportHeight <= 0 || contentHeight <= viewportHeight) return;
-
-        int thumbHeight = Math.max(12, viewportHeight * viewportHeight / contentHeight);
-        int maxScroll = maxScrollFor(contentHeight, viewportHeight);
-        int travel = viewportHeight - thumbHeight;
-        if (maxScroll <= 0 || travel <= 0) return;
-
-        int thumbY = y1 + MathUtil.clamp(scrollOffset, 0, maxScroll) * travel / maxScroll;
-        g.fill(x, y1, x + 2, y2, BORDER);
-        g.fill(x, thumbY, x + 2, thumbY + thumbHeight, TEXT_MUTED);
-    }
-
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         if (peeking) return super.mouseClicked(event, doubleClick);
         double mx = event.x();
         double my = event.y();
-        Layout layout = layout();
         if (contextMenu.isOpen() && contextMenu.mouseClicked(mx, my)) return true;
 
+        EditBox searchBox = search.box();
         if (searchBox != null && searchBox.isMouseOver(mx, my)) {
             setFocused(searchBox);
             searchBox.setFocused(true);
             return searchBox.mouseClicked(event, doubleClick);
         }
-        if (searchClearButton != null && searchClearButton.isMouseOver(mx, my)) {
-            return searchClearButton.mouseClicked(event, doubleClick);
+        Button searchClear = search.clearButton();
+        if (searchClear != null && searchClear.isMouseOver(mx, my)) {
+            return searchClear.mouseClicked(event, doubleClick);
         }
         if (scopeSwitcher != null && scopeSwitcher.isMouseOver(mx, my)) {
             return scopeSwitcher.mouseClicked(event, doubleClick);
         }
 
         if (inContentDeadStrip(mx, my, layout.mainLeft(), layout.mainRight(),
-                layout.top(), layout.rowsTop(), layout.bottom(), height - FOOTER_H)) {
+                layout.top(), layout.rowsTop(), layout.bottom(), footerTop(layout.bottom()))) {
             return true;
         }
+        if (event.button() == MOUSE_BUTTON_LEFT && scroll.pressBar(mx, my)) return true;
 
         if (super.mouseClicked(event, doubleClick)) return true;
 
         if (mx >= layout.sidebarLeft() && mx <= layout.sidebarRight()
                 && my >= layout.top() && my <= layout.bottom()) {
-            int rowsTop = sidebarRowsTop(layout.top());
+            int rowsTop = SettingsSidebar.rowsTop(layout.top());
             int rowsBottom = layout.bottom() - GAP_TIGHT;
             if (my >= rowsTop && my < rowsBottom) {
-                List<SidebarEntry> entries = sidebarEntries();
-                int index = (int) ((my - rowsTop + sidebarScrollOffset) / ROW_H);
+                List<SettingsSidebar.Entry> entries = sidebar.entries();
+                int index = (int) ((my - rowsTop + sidebar.scroll().offset()) / ROW_H);
                 if (index >= 0 && index < entries.size()) {
                     if (sidebarNavigation != null) {
                         sidebarNavigation.setCursor(index);
@@ -2099,8 +1390,8 @@ public final class SettingsScreen extends Screen {
 
         if (mx >= layout.mainLeft() && mx <= layout.mainRight()
                 && my >= layout.rowsTop() && my <= layout.bottom()) {
-            Row row = rowAt(my, layout);
-            if (row != null && row.jumpTargetId != null && mx < labelLimit(row, layout)) {
+            SettingsRows.Row row = rows.at(my, layout, scroll.offset());
+            if (row != null && row.jumpTargetId != null && mx < SettingsRows.labelLimit(row, layout)) {
                 jumpToSetting(row.jumpTargetId);
                 return true;
             }
@@ -2108,12 +1399,16 @@ public final class SettingsScreen extends Screen {
         return false;
     }
 
-    private Row rowAt(double my, Layout layout) {
-        for (Row row : rows) {
-            int rowTop = layout.rowsTop() + row.y - scrollOffset;
-            if (my >= rowTop && my < rowTop + row.height) return row;
-        }
-        return null;
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (scroll.dragBar(event.y())) return true;
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (scroll.releaseBar()) return true;
+        return super.mouseReleased(event);
     }
 
     private void jumpToSetting(String settingId) {
@@ -2121,7 +1416,7 @@ public final class SettingsScreen extends Screen {
         if (home == null) return;
         activeCategoryId = home.id();
         if (target == null) lastCategoryId = home.id();
-        searchQuery = "";
+        search.forget();
         pendingScrollToSettingId = settingId;
         highlightSettingId = settingId;
         highlightUntilMillis = System.currentTimeMillis() + HIGHLIGHT_MS;
@@ -2129,11 +1424,11 @@ public final class SettingsScreen extends Screen {
     }
 
     private void selectCategory(String categoryId) {
-        if (categoryId.equals(activeCategoryId) && !searchActive()) return;
+        if (categoryId.equals(activeCategoryId) && !search.active()) return;
         activeCategoryId = categoryId;
         if (target == null && !RECENT_ID.equals(categoryId)) lastCategoryId = categoryId;
-        searchQuery = "";
-        scrollOffset = 0;
+        search.forget();
+        scroll.reset();
         rebuildWidgets();
     }
 
@@ -2141,32 +1436,31 @@ public final class SettingsScreen extends Screen {
     public boolean keyPressed(KeyEvent event) {
         if (peeking) return super.keyPressed(event);
         if (contextMenu.keyPressed(event.key())) return true;
-        if (event.key() == KEY_F && controlDown() && searchBox != null) {
+        EditBox searchBox = search.box();
+        if (event.key() == KEY_F && event.hasControlDown() && searchBox != null) {
             setFocused(searchBox);
             searchBox.setFocused(true);
             return true;
         }
         if (super.keyPressed(event)) return true;
 
-        Layout layout = layout();
         int viewportH = layout.bottom() - layout.rowsTop();
-        int maxScroll = maxScrollFor(contentHeight, viewportH);
         int page = Math.max(SETTING_ROW_PITCH, viewportH - SETTING_ROW_PITCH);
         switch (event.key()) {
             case KEY_PAGE_UP -> {
-                scrollOffset = MathUtil.clamp(scrollOffset - page, 0, maxScroll);
+                scroll.setOffset(scroll.offset() - page);
                 return true;
             }
             case KEY_PAGE_DOWN -> {
-                scrollOffset = MathUtil.clamp(scrollOffset + page, 0, maxScroll);
+                scroll.setOffset(scroll.offset() + page);
                 return true;
             }
             case KEY_HOME -> {
-                scrollOffset = 0;
+                scroll.setOffset(0);
                 return true;
             }
             case KEY_END -> {
-                scrollOffset = maxScroll;
+                scroll.setOffset(scroll.maxOffset());
                 return true;
             }
             default -> {
@@ -2175,52 +1469,79 @@ public final class SettingsScreen extends Screen {
         }
     }
 
-    private static boolean controlDown() {
-        var win = Minecraft.getInstance().getWindow();
-        return InputCompat.isKeyDown(win, InputConstants.KEY_LCONTROL)
-                || InputCompat.isKeyDown(win, InputConstants.KEY_RCONTROL);
+    /** What the rows and the search box may do to this screen. */
+    private final class Host implements SettingsScreenHost {
+        @Override
+        public Font font() {
+            return font;
+        }
+
+        @Override
+        public Screen screen() {
+            return SettingsScreen.this;
+        }
+
+        @Override
+        public void open(Screen screen) {
+            MinecraftCompat.setScreen(minecraft, screen);
+        }
+
+        @Override
+        public void addRowWidget(AbstractWidget widget) {
+            addWidget(widget);
+            bodyWidgets.add(widget);
+            rowControls.add(widget);
+        }
+
+        @Override
+        public void addFixedWidget(AbstractWidget widget) {
+            addRenderableWidget(widget);
+        }
+
+        @Override
+        public void focusInitially(AbstractWidget widget) {
+            setInitialFocus(widget);
+        }
+
+        @Override
+        public void applySetting(Setting setting, Object value) {
+            SettingsScreen.this.applySetting(setting, value);
+        }
+
+        @Override
+        public void inherit(Setting setting) {
+            SettingsScreen.this.inherit(setting);
+        }
+
+        @Override
+        public void requestRefresh() {
+            refreshPending = true;
+        }
+
+        @Override
+        public void searchChanged() {
+            scroll.reset();
+            refreshBody();
+        }
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horiz, double vert) {
         if (peeking) return false;
         if (contextMenu.mouseScrolled(vert)) return true;
-        Layout layout = layout();
         if (mouseX >= layout.sidebarLeft() && mouseX <= layout.sidebarRight()
                 && mouseY >= layout.top() && mouseY <= layout.bottom()) {
-            int rowsTop = sidebarRowsTop(layout.top());
-            int listHeight = layout.bottom() - GAP_TIGHT - rowsTop;
-            int maxScroll = maxSidebarScroll(sidebarEntries().size(), listHeight);
-            double delta = vert * ROW_H + sidebarScrollRemainder;
-            int step = (int) delta;
-            sidebarScrollRemainder = delta - step;
-            sidebarScrollOffset = MathUtil.clamp(sidebarScrollOffset - step, 0, maxScroll);
+            int rowsTop = SettingsSidebar.rowsTop(layout.top());
+            sidebar.scroll().setBounds(layout.bottom() - GAP_TIGHT - rowsTop, sidebar.entries().size() * ROW_H);
+            sidebar.scroll().scroll(vert, ROW_H);
             return true;
         }
         if (mouseX >= layout.mainLeft() && mouseX <= layout.mainRight()
                 && mouseY >= layout.top() && mouseY <= layout.bottom()) {
-            int maxScroll = maxScrollFor(contentHeight, layout.bottom() - layout.rowsTop());
-            double delta = vert * SETTING_ROW_PITCH + scrollRemainder;
-            int step = (int) delta;
-            scrollRemainder = delta - step;
-            scrollOffset = MathUtil.clamp(scrollOffset - step, 0, maxScroll);
+            scroll.scroll(vert, SETTING_ROW_PITCH);
             return true;
         }
         return false;
     }
 
-    private static final class ResetDotButton extends Button {
-        private ResetDotButton(int x, int y, int width, int height, OnPress onPress) {
-            super(x, y, width, height,
-                    Component.translatable("waypointer.screen.settings.reset"),
-                    onPress, DEFAULT_NARRATION);
-        }
-
-        @Override
-        protected void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-            int cx = getX() + getWidth() / 2;
-            int cy = getY() + getHeight() / 2;
-            g.fill(cx - 2, cy - 2, cx + 2, cy + 2, isHoveredOrFocused() ? TEXT : ACCENT);
-        }
-    }
 }

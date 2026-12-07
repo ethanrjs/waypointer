@@ -68,7 +68,7 @@ class SkysoftWaypointImporterTest {
 
     @Test
     void importsActualPrivateIslandShareWithoutChangingAnyCoordinateOrOrder() throws Exception {
-        String share = Files.readString(Path.of(
+        String share = Files.readString(Path.of(System.getProperty("waypointer.projectDir", "."),
                 "src/test/resources/fixtures/skysoft-private-island-share.txt")).strip();
         int[][] coordinates = {
                 {11, 30}, {10, 36}, {8, 43}, {-1, 48}, {-10, 50}, {-15, 47},

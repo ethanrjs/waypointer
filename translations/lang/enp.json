@@ -47,7 +47,6 @@
   "waypointer.screen.appearance.waypoint_number": "Wayord #%s",
   "waypointer.screen.appearance.inherit.tooltip": "Set here. Click to brook %1$s from %2$s.",
   "waypointer.screen.appearance.reset": "Set Look Back",
-  "waypointer.screen.appearance.reset.confirm": "Click again to set it back",
   "waypointer.screen.appearance.editing": "Tweaking: %s",
   "waypointer.screen.appearance.zones_override": "%s lands change this",
   "waypointer.screen.settings.categories": "Kinds",

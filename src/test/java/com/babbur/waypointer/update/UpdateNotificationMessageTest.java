@@ -10,6 +10,7 @@ import java.time.Instant;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -44,15 +45,17 @@ class UpdateNotificationMessageTest {
                 TranslatableContents.class, currentLine.getContents());
         assertEquals("waypointer.update.your_version", currentText.getKey());
         assertEquals("1.8.7", ((Component) currentText.getArgs()[0]).getString());
-        assertEquals("(Aug 10, 2026)", ((Component) currentText.getArgs()[1]).getString());
+        String currentDate = ((Component) currentText.getArgs()[1]).getString();
+        assertTrue(currentDate.contains("2026"), currentDate);
 
         Component latestLine = hover.getSiblings().get(2);
         TranslatableContents latestText = assertInstanceOf(
                 TranslatableContents.class, latestLine.getContents());
         assertEquals("waypointer.update.latest_version", latestText.getKey());
         assertEquals("1.9.0", ((Component) latestText.getArgs()[0]).getString());
-        Component latestDate = (Component) latestText.getArgs()[1];
-        assertEquals("(Dec 19, 2026)", latestDate.getString());
+        String latestDate = ((Component) latestText.getArgs()[1]).getString();
+        assertTrue(latestDate.contains("2026"), latestDate);
+        assertNotEquals(currentDate, latestDate, "each line shows its own release date");
 
         Component behindLine = hover.getSiblings().get(4);
         TranslatableContents behindText = assertInstanceOf(

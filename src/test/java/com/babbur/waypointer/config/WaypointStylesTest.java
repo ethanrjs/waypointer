@@ -1,5 +1,6 @@
 package com.babbur.waypointer.config;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
@@ -28,7 +29,7 @@ class WaypointStylesTest {
         route.setStylePresetId("Small");
         route.setStyleOverride(WaypointStyle.EMPTY.with("labelOpacity", 0.4));
         point = point.withStyleOverride(WaypointStyle.EMPTY.with("labelScale", 3));
-        WaypointerConfig resolved = WaypointStyles.resolve(config, route, point);
+        ResolvedStyle resolved = WaypointStyles.resolve(config, route, point);
         assertEquals(3, resolved.labelScale());
         assertEquals(0.4, resolved.labelOpacity());
         assertEquals(1, config.labelScale());
@@ -70,7 +71,7 @@ class WaypointStylesTest {
         config.setZoneStyle("crystal_hollows", WaypointStyle.EMPTY.with("showWaypointNames", false));
         assertEquals(List.of("mineshaft", "mineshaft_crystal"), WaypointStyles.zoneKeys("mineshaft_crystal"));
         assertEquals(List.of("crystal_hollows"), WaypointStyles.zoneKeys("crystal_hollows"));
-        WaypointerConfig resolvedShaft = WaypointStyles.resolve(config, shaft, null);
+        ResolvedStyle resolvedShaft = WaypointStyles.resolve(config, shaft, null);
         assertTrue(resolvedShaft.showTracer());
         assertEquals(3, resolvedShaft.labelScale(), "the exact zone beats its family");
         assertFalse(WaypointStyles.resolve(config, hollows, null).showWaypointNames());
@@ -103,10 +104,10 @@ class WaypointStylesTest {
         WaypointStyle style = WaypointStyle.EMPTY.with("waypointIcon", "STAR");
         Waypoint original = Waypoint.at(1, 2, 3).withStyleOverride(style);
         assertEquals(style, original.withName("A").withColor(5).withFlags(1).withRadius(2)
-                .withPos(4, 5, 6).withPreciseSixteenths(8, 9, 10).withTemp(1, 20).styleOverride());
+                .withPos(4, 5, 6).withPreciseSixteenths(8, 9, 10).withTemp(TempMode.TIME, 20).styleOverride());
         WaypointGroup group = WaypointGroup.create("Test", "hub");
         group.setStylePresetId("Personal");
-        group.setStyleOverride(WaypointStyle.EMPTY.with("routeLineWidth", 4));
+        group.setStyleOverride(WaypointStyle.EMPTY.with("routeLineWidth", 4.0));
         group.add(original);
         WaypointGroup restored = Storage.groupFromJson(Storage.groupToJson(group));
         assertEquals("Personal", restored.stylePresetId());
@@ -122,7 +123,7 @@ class WaypointStylesTest {
         assertEquals(1, loaded.routeLineOpacity());
         assertEquals(1, loaded.beaconMotionSpeed());
         assertEquals("NONE", loaded.waypointIcon());
-        assertDoesNotThrow(() -> WaypointStyles.apply(loaded, WaypointStyle.EMPTY));
+        assertDoesNotThrow(() -> WaypointStyles.preview(loaded, WaypointStyle.EMPTY));
     }
 
     @Test void corruptOptionalStyleEntriesDoNotDiscardValidConfig() {

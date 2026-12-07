@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointCodecV10BareRoutePackTest {
 
     @Test
-    void product_all_off_export_round_trips_exact_group_boundaries_order_and_coordinates()
+    void productAllOffExportRoundTripsExactGroupBoundariesOrderAndCoordinates()
             throws Exception {
         WaypointGroup first = WaypointGroup.create("ignored\u0000first", "mining_3");
         first.add(new Waypoint(11, 64, -5, "discarded waypoint name",
@@ -73,12 +73,12 @@ class WaypointCodecV10BareRoutePackTest {
         }
         assertTrue(debug.groups().stream().allMatch(group ->
                 group.coordMode().startsWith("V10_BARE_PACK_")));
-        assertTrue(WaypointCodec.isValidCodec(encoded));
+        assertTrue(ShareCodes.decodesToWaypoints(encoded));
         assertTrue(CodecScanner.scan("routes: " + encoded).getFirst().valid());
     }
 
     @Test
-    void single_bare_remains_kind2_multi_bare_is_kind6_and_catalog_stays_v9()
+    void singleBareRemainsKind2MultiBareIsKind6AndCatalogStaysV9()
             throws Exception {
         WaypointGroup first = route("first", new int[][] {{1, 70, 2}, {2, 70, 3}});
         WaypointGroup second = route("second", new int[][] {{20, 80, -2}, {22, 80, -4}});
@@ -135,7 +135,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void all_off_regular_selector_and_product_facades_use_kind6_without_marking_builder_bare()
+    void allOffRegularSelectorAndProductFacadesUseKind6WithoutMarkingBuilderBare()
             throws Exception {
         List<WaypointGroup> routes = List.of(
                 route("a", new int[][] {{1, 2, 3}}),
@@ -184,7 +184,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void committed_kind6_rejects_noncanonical_truncated_and_malformed_children_terminally()
+    void committedKind6RejectsNoncanonicalTruncatedAndMalformedChildrenTerminally()
             throws Exception {
 
         assertTerminalFailure(new byte[] {0x6A, 0x01},
@@ -227,7 +227,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void aggregate_waypoint_limit_is_checked_before_decoding_the_over_limit_child()
+    void aggregateWaypointLimitIsCheckedBeforeDecodingTheOverLimitChild()
             throws Exception {
         WaypointGroup maxRoute = WaypointGroup.create("ignored", "unknown");
         int pointsPerRoute = (V10BareRoutePackCodec.MAX_TOTAL_WAYPOINTS / 3) + 1;
@@ -250,7 +250,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void universal_dispatch_commits_known_kind6_without_legacy_repair_or_dungeon_fallback() {
+    void universalDispatchCommitsKnownKind6WithoutLegacyRepairOrDungeonFallback() {
         byte[] malformed = {0x6A, 0x00, 0x02, 0x00};
         String code = committedCode(malformed);
 
@@ -264,7 +264,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void deflate_mode_keeps_crc_outside_the_raw_stream() throws Exception {
+    void deflateModeKeepsCrcOutsideTheRawStream() throws Exception {
         List<WaypointGroup> routes = new ArrayList<>();
         for (int routeIndex = 0; routeIndex < 16; routeIndex++) {
             WaypointGroup group = WaypointGroup.create("ignored " + routeIndex, "unknown");
@@ -300,7 +300,7 @@ class WaypointCodecV10BareRoutePackTest {
     }
 
     @Test
-    void direct_children_select_one_canonical_rice_or_quotient_body_and_enforce_cap()
+    void directChildrenSelectOneCanonicalRiceOrQuotientBodyAndEnforceCap()
             throws Exception {
         JsonArray fixture;
         try (var stream = WaypointCodecV10BareRoutePackTest.class.getResourceAsStream(
@@ -345,7 +345,7 @@ class WaypointCodecV10BareRoutePackTest {
 
         int[][] overCap = new int[V10BareEntropyCodec.MAX_QUOTIENT_WAYPOINTS + 1][3];
         ByteArrayOutputStream overCapSemantic = V10BareRouteCodec.semanticPrefix(overCap);
-        V10BareRouteCodec.RiceBitWriter marker = new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter marker = new BitIO.LsbWriter();
         marker.writeBits(3, 2);
         marker.writeBits(7, 3);
         marker.writeBits(1, 5);

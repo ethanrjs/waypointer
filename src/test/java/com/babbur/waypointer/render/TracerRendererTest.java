@@ -8,13 +8,14 @@ import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Waypoint;
+import com.babbur.waypointer.core.WaypointStyle;
 import com.babbur.waypointer.core.Zone;
-import com.babbur.waypointer.crystal.CompassMarkerState;
+import com.babbur.waypointer.crystal.CompassMarks;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureFolder;
 import com.babbur.waypointer.crystal.CrystalHollowsTracker;
 import com.babbur.waypointer.crystal.MetalDetectorController;
+import com.babbur.waypointer.progression.ProgressRules;
 import com.babbur.waypointer.progression.ProximityTracker;
-import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
@@ -37,15 +38,6 @@ class TracerRendererTest {
     }
 
     @Test
-    void routeDistanceRulesKeepInclusiveBoundsAndUnlimitedDefault() {
-        assertTrue(TracerRenderer.withinRouteDistance(3, 4, 0, 5, 5));
-        assertFalse(TracerRenderer.withinRouteDistance(3, 4, 0, 6, 0));
-        assertFalse(TracerRenderer.withinRouteDistance(3, 4, 0, 0, 4));
-        assertTrue(TracerRenderer.withinRouteDistance(100000, 0, 0, 0, 0));
-        assertFalse(TracerRenderer.withinRouteDistance(Double.NaN, 0, 0, 0, 0));
-    }
-
-    @Test
     void crystalHollowsTracerSwitchLeavesUserRoutesAndOtherTemporaryMarkersAlone() throws Exception {
         var config = new WaypointerConfig();
         config.setShowTracer(true);
@@ -60,10 +52,7 @@ class TracerRendererTest {
         generated.setRuntimeOnly(false);
         assertTrue(TracerRenderer.tracersEnabled(generated, config, null));
         var marker = Waypoint.at(100, 80, 100);
-        var markTarget = CompassMarkerState.class
-                .getDeclaredMethod("markTarget", Waypoint.class);
-        markTarget.setAccessible(true);
-        markTarget.invoke(null, marker);
+        CompassMarks.markTarget(marker);
         assertTrue(TracerRenderer.crystalHollowsTracerAllowed(generated, marker, config));
         config.setCrystalHollowsCompassTracers(false);
         assertFalse(TracerRenderer.crystalHollowsTracerAllowed(generated, marker, config));
@@ -87,14 +76,10 @@ class TracerRendererTest {
         var tracker = new CrystalHollowsTracker(manager, config, null);
         tracker.defocus();
         var renderer = new TracerRenderer(manager, config);
-        var select = TracerRenderer.class.getDeclaredMethod("straightTracerTarget",
-                WaypointGroup.class, boolean.class, LocalPlayer.class,
-                Vec3.class, boolean.class, boolean.class);
-        select.setAccessible(true);
-        org.junit.jupiter.api.Assertions.assertNull(select.invoke(renderer, group, false, null,
+        org.junit.jupiter.api.Assertions.assertNull(renderer.straightTracerTarget(group, false, null,
                 Vec3.ZERO, false, false));
         manager.focusTempWaypoint(group, 0);
-        org.junit.jupiter.api.Assertions.assertSame(group.get(0), select.invoke(renderer, group, true, null,
+        org.junit.jupiter.api.Assertions.assertSame(group.get(0), renderer.straightTracerTarget(group, true, null,
                 Vec3.ZERO, false, false));
     }
 
@@ -105,17 +90,30 @@ class TracerRendererTest {
         var group = new WaypointGroup("temp", "Temporary", "crystal_hollows");
         group.add(Waypoint.at(300, 100, 300));
         var marker = group.get(0);
-        var markExited = CompassMarkerState.class
-                .getDeclaredMethod("markRegionExited", Waypoint.class);
-        markExited.setAccessible(true);
-        markExited.invoke(null, marker);
+        CompassMarks.markRegionExited(marker);
         var renderer = new TracerRenderer(new ActiveGroupManager(), config);
-        var select = TracerRenderer.class.getDeclaredMethod("straightTracerTarget",
-                WaypointGroup.class, boolean.class, LocalPlayer.class,
-                Vec3.class, boolean.class, boolean.class);
-        select.setAccessible(true);
-        org.junit.jupiter.api.Assertions.assertNull(select.invoke(renderer, group, true, null,
+        org.junit.jupiter.api.Assertions.assertNull(renderer.straightTracerTarget(group, true, null,
                 Vec3.ZERO, false, false));
+    }
+
+    @Test
+    void staticRouteWithPointStylesIsSearchedOnlyWhenSomeStyleDrawsATracer() {
+        var config = new WaypointerConfig();
+        config.setShowTracer(false);
+        config.setHideTracerOnStaticRoutes(false);
+        var group = new WaypointGroup("route", "Route", "hub");
+        group.setLoadMode(WaypointGroup.LoadMode.STATIC);
+        group.add(Waypoint.at(0, 64, 0).withStyleOverride(WaypointStyle.EMPTY.with("beaconOpacity", 1)));
+        group.add(Waypoint.at(5, 64, 0));
+        var renderer = new TracerRenderer(new ActiveGroupManager(), config);
+        assertFalse(renderer.anyPointDrawsStaticTracer(group));
+
+        group.set(1, group.get(1).withStyleOverride(WaypointStyle.EMPTY.with("showTracer", true)));
+        assertTrue(renderer.anyPointDrawsStaticTracer(group));
+
+        group.set(1, group.get(1).withStyleOverride(WaypointStyle.EMPTY
+                .with("showTracer", true).with("hideTracerOnStaticRoutes", true)));
+        assertFalse(renderer.anyPointDrawsStaticTracer(group));
     }
 
     @Test
@@ -127,16 +125,12 @@ class TracerRendererTest {
         var group = new WaypointGroup("route", "Route", "crystal_hollows");
         group.add(Waypoint.at(0, 0, 0));
         var renderer = new TracerRenderer(new ActiveGroupManager(), config);
-        var select = TracerRenderer.class.getDeclaredMethod("straightTracerTarget",
-                WaypointGroup.class, boolean.class, LocalPlayer.class,
-                Vec3.class, boolean.class, boolean.class);
-        select.setAccessible(true);
         var target = group.current();
         for (double distance : new double[]{4, 5, 10, 11}) {
             var camera = new Vec3(
                     target.centerX() + distance, target.centerY(), target.centerZ());
             assertEquals(distance >= 5 && distance <= 10 ? target : null,
-                    select.invoke(renderer, group, true, null, camera, false, false));
+                    renderer.straightTracerTarget(group, true, null, camera, false, false));
         }
     }
 
@@ -152,8 +146,8 @@ class TracerRendererTest {
         assertFalse(TracerRenderer.tracersEnabled(group, config, null));
         group.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         assertTrue(TracerRenderer.tracersEnabled(group, config, null));
-        assertFalse(ProximityTracker.updateGroupProgress(
-                group, 10.5, 80.5, 20.5, false, true, true));
+        assertFalse(ProximityTracker.updateGroupProgress(group, 10.5, 80.5, 20.5,
+                ProgressRules.DEFAULT.withHideReachedStatic(true)));
         assertEquals(0, group.currentIndex());
         config.setShowTracer(false);
         assertFalse(TracerRenderer.tracersEnabled(group, config, null));

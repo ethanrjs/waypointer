@@ -15,7 +15,8 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.crystal.CrystalHollowsProjection;
 import com.babbur.waypointer.crystal.CrystalHollowsStructure;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
+import com.babbur.waypointer.screen.ui.Theme;
 import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
@@ -27,6 +28,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -78,24 +80,15 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void importsWithoutAnAreaUseTheTargetAndPreserveExplicitAreas() {
-        WaypointGroup unknown = WaypointGroup.create("Unknown", Zone.UNKNOWN.id());
-        WaypointGroup hub = WaypointGroup.create("Hub", "hub");
-        WaypointerZoneCatalog.retargetUnknownImportedGroups(List.of(unknown, hub), "crimson_isle");
-        assertEquals("crimson_isle", unknown.zoneId());
-        assertEquals("hub", hub.zoneId());
-    }
-
-    @Test
     void actualSkysoftShareActivatesOnlyOnPrivateIsland() throws IOException {
-        String share = Files.readString(Path.of(
+        String share = Files.readString(Path.of(System.getProperty("waypointer.projectDir", "."),
                 "src/test/resources/fixtures/skysoft-private-island-share.txt"));
-        var outcome = WaypointerScreen.decodeClipboardImport(share, "Imported Route");
+        var outcome = RouteMenuImport.decodeClipboardImport(share, "Imported Route");
         assertNull(outcome.error());
         assertNotNull(outcome.waypoints());
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(Zone.fromId("hub"));
-        WaypointerScreen.installImportedWaypointGroups(manager, new WaypointerConfig(),
+        RouteMenuImport.installImportedWaypointGroups(manager, new WaypointerConfig(),
                 outcome.waypoints(), "hub");
         var route = manager.allGroupsList().getFirst();
         assertEquals("test", route.name());
@@ -117,7 +110,7 @@ class WaypointerScreenTest {
                 {"name":"First","x":-12.5,"y":70,"z":30.25},
                 {"name":"Second","x":18,"y":72.5,"z":-40,"color":11259375}]}]}
                 """;
-        var outcome = WaypointerScreen.decodeClipboardImport(json, "Imported Route");
+        var outcome = RouteMenuImport.decodeClipboardImport(json, "Imported Route");
         assertNull(outcome.error());
         assertNotNull(outcome.waypoints());
         assertEquals(WaypointImporter.Source.SKYSOFT, outcome.waypoints().source());
@@ -126,7 +119,7 @@ class WaypointerScreenTest {
         WaypointerConfig config = new WaypointerConfig();
         config.setImportedRouteColorMode(WaypointGroup.GradientMode.MANUAL);
 
-        WaypointerScreen.installImportedWaypointGroups(manager, config, outcome.waypoints(), "the_end");
+        RouteMenuImport.installImportedWaypointGroups(manager, config, outcome.waypoints(), "the_end");
 
         WaypointGroup route = manager.allGroupsList().getFirst();
         assertTrue(manager.activeGroups().contains(route));
@@ -166,8 +159,8 @@ class WaypointerScreenTest {
         for (String payload : List.of(
                 "```text\n" + UniversalShareCodec.encodeDungeon(List.of(route)) + "\n```",
                 DungeonRoomShareCodec.encode(List.of(route)))) {
-            WaypointerScreen.ClipboardImportOutcome outcome =
-                    WaypointerScreen.decodeClipboardImport(payload, "Localized Import");
+            RouteMenuImport.ClipboardImportOutcome outcome =
+                    RouteMenuImport.decodeClipboardImport(payload, "Localized Import");
 
             assertNull(outcome.error());
             assertNull(outcome.waypoints());
@@ -185,8 +178,8 @@ class WaypointerScreenTest {
     void clipboardImportKeepsWaypointPathAndHandsConfigToTheReviewGate() {
         WaypointGroup route = WaypointGroup.create("Mining Route", "hub");
         route.add(Waypoint.at(1, 2, 3));
-        WaypointerScreen.ClipboardImportOutcome waypoint =
-                WaypointerScreen.decodeClipboardImport(
+        RouteMenuImport.ClipboardImportOutcome waypoint =
+                RouteMenuImport.decodeClipboardImport(
                         WaypointCodec.encode(List.of(route)), "Localized Import");
 
         assertNull(waypoint.error());
@@ -194,8 +187,8 @@ class WaypointerScreenTest {
         assertNotNull(waypoint.waypoints());
         assertEquals("Mining Route", waypoint.waypoints().groups().getFirst().name());
 
-        WaypointerScreen.ClipboardImportOutcome unnamed =
-                WaypointerScreen.decodeClipboardImport(
+        RouteMenuImport.ClipboardImportOutcome unnamed =
+                RouteMenuImport.decodeClipboardImport(
                         "[{\"x\":1,\"y\":2,\"z\":3}]",
                         "Localized Import");
         assertNull(unnamed.error());
@@ -207,8 +200,8 @@ class WaypointerScreenTest {
         for (String configPayload : List.of(
                 UniversalShareCodec.encodeConfig(sourceConfig),
                 WaypointerConfigCodec.encode(sourceConfig))) {
-            WaypointerScreen.ClipboardImportOutcome config =
-                    WaypointerScreen.decodeClipboardImport(configPayload, "Localized Import");
+            RouteMenuImport.ClipboardImportOutcome config =
+                    RouteMenuImport.decodeClipboardImport(configPayload, "Localized Import");
             assertNull(config.waypoints());
             assertNull(config.dungeonRoutes());
             assertNull(config.error());
@@ -241,7 +234,7 @@ class WaypointerScreenTest {
         config.setImportedRouteDefaultColor(0x00FF00);
         ActiveGroupManager target = new ActiveGroupManager();
 
-        WaypointerScreen.installImportedWaypointGroups(
+        RouteMenuImport.installImportedWaypointGroups(
                 target, config, imported, "hub");
 
         WaypointGroup installed = target.allGroupsList().getFirst();
@@ -364,17 +357,6 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void roomHeaderSubtitleShowsInstalledSecretsSoImportsDoNotReadAsEmpty() {
-        assertEquals("0 routes", RouteListPresentation.roomHeaderSubtitle(0, 0, false, false));
-        assertEquals("0 routes  3 secrets",
-                RouteListPresentation.roomHeaderSubtitle(0, 3, false, false));
-        assertEquals("1 route  1 secret  current",
-                RouteListPresentation.roomHeaderSubtitle(1, 1, true, false));
-        assertEquals("2 routes  5 secrets  current  search",
-                RouteListPresentation.roomHeaderSubtitle(2, 5, true, true));
-    }
-
-    @Test
     void installedSecretRowDisappearsAfterConversionToARegularRoute() {
         WaypointGroup editable = WaypointGroup.create("Secret Route", "room");
         editable.add(Waypoint.at(1, 70, 1));
@@ -401,29 +383,14 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void dropdownScrollClampsToVisibleZoneContent() {
-        int rowHeight = GuiTokens.ROW_H;
-        int viewportHeight = rowHeight * 3;
-
-        assertEquals(0, WaypointerScreen.maxDropdownScroll(3, viewportHeight));
-        assertEquals(rowHeight * 2, WaypointerScreen.maxDropdownScroll(5, viewportHeight));
-        assertEquals(rowHeight * 2,
-                WaypointerScreen.dropdownScrollAfterWheel(rowHeight * 2, -1, 5, viewportHeight));
-        assertEquals(rowHeight,
-                WaypointerScreen.dropdownScrollAfterWheel(rowHeight * 2, 1, 5, viewportHeight));
-        assertEquals(0,
-                WaypointerScreen.dropdownScrollAfterWheel(0, 1, 5, viewportHeight));
-    }
-
-    @Test
     void dropdownHitTestingAccountsForScrollOffset() {
         int rowsTop = 40;
-        int rowsBottom = rowsTop + GuiTokens.ROW_H * 3;
-        int scrollOffset = GuiTokens.ROW_H * 2;
+        int rowsBottom = rowsTop + Theme.ROW_H * 3;
+        int scrollOffset = Theme.ROW_H * 2;
 
         assertEquals(2, WaypointerScreen.dropdownRowIndexAt(rowsTop, rowsTop, rowsBottom,
                 scrollOffset, 8));
-        assertEquals(4, WaypointerScreen.dropdownRowIndexAt(rowsTop + GuiTokens.ROW_H * 2 + 1,
+        assertEquals(4, WaypointerScreen.dropdownRowIndexAt(rowsTop + Theme.ROW_H * 2 + 1,
                 rowsTop, rowsBottom, scrollOffset, 8));
         assertEquals(-1, WaypointerScreen.dropdownRowIndexAt(rowsBottom, rowsTop, rowsBottom,
                 scrollOffset, 8));
@@ -457,8 +424,7 @@ class WaypointerScreenTest {
     void dungeonRoomRouteRowsIndentUnderRoomHeader() {
         int rowLeft = 24;
 
-        assertEquals(rowLeft + GuiTokens.GAP + 2,
-                RouteListPresentation.routeRowTextX(rowLeft, false, false));
+        assertTrue(RouteListPresentation.routeRowTextX(rowLeft, false, false) > rowLeft);
         assertTrue(RouteListPresentation.routeRowTextX(rowLeft, true, false)
                 > RouteListPresentation.routeRowTextX(rowLeft, false, false));
         assertTrue(RouteListPresentation.routeRowTextX(rowLeft, true, true)
@@ -470,9 +436,9 @@ class WaypointerScreenTest {
         int rowLeft = 24;
         int rowRight = 500;
         int editLeft = RouteListPresentation.folderEditControlX(rowRight);
-        int editRight = rowRight - GuiTokens.GAP;
+        int editRight = rowRight - Theme.GAP;
         int selectLeft = RouteListPresentation.folderSelectControlX(rowRight);
-        int selectRight = editLeft - GuiTokens.GAP;
+        int selectRight = editLeft - Theme.GAP;
 
         assertEquals(rowLeft, RouteListPresentation.routeRowBandLeft(rowLeft, false));
         assertTrue(RouteListPresentation.routeRowBandLeft(rowLeft, true) > rowLeft);
@@ -526,16 +492,21 @@ class WaypointerScreenTest {
     }
 
     @Test
-    void hideRoutesOnlyChangesEnabledRoutes() {
+    void hideAllChangesOnlyShownRoutesWithOneDataEvent() {
+        ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup shown = WaypointGroup.create("Shown", "hub");
         WaypointGroup alreadyHidden = WaypointGroup.create("Hidden", "hub");
         alreadyHidden.setEnabled(false);
+        manager.addAll(List.of(shown, alreadyHidden));
+        AtomicInteger changes = new AtomicInteger();
+        manager.addDataListener(changes::incrementAndGet);
 
-        assertEquals(1, RouteListPresentation.hideRoutes(List.of(shown, alreadyHidden)));
+        assertEquals(1, RouteVisibility.setAll(manager, null, List.of(shown, alreadyHidden), false));
         assertFalse(shown.enabled());
         assertFalse(alreadyHidden.enabled());
-        assertEquals(0, RouteListPresentation.hideRoutes(List.of(shown, alreadyHidden)));
-        assertEquals(0, RouteListPresentation.hideRoutes(null));
+        assertEquals(1, changes.get());
+        assertEquals(0, RouteVisibility.setAll(manager, null, List.of(shown, alreadyHidden), false));
+        assertEquals(1, changes.get(), "nothing changed, so no event");
     }
 
     @Test
@@ -550,8 +521,8 @@ class WaypointerScreenTest {
         manager.addDataListener(allChanges::incrementAndGet);
         manager.addPersistentDataListener(persistentChanges::incrementAndGet);
 
-        WaypointerScreen.toggleRouteEnabled(manager, runtime);
-        WaypointerScreen.toggleRouteEnabled(manager, saved);
+        RouteVisibility.toggle(manager, null, runtime);
+        RouteVisibility.toggle(manager, null, saved);
 
         assertFalse(runtime.enabled());
         assertFalse(saved.enabled());
@@ -575,7 +546,7 @@ class WaypointerScreenTest {
         manager.addDataListener(allChanges::incrementAndGet);
         manager.addPersistentDataListener(persistentChanges::incrementAndGet);
 
-        WaypointerScreen.toggleRouteEnabled(manager, mirror);
+        RouteVisibility.toggle(manager, null, mirror);
 
         assertFalse(mirror.enabled());
         assertFalse(saved.enabled());
@@ -789,7 +760,7 @@ class WaypointerScreenTest {
 
     @Test
     void roomFocusScrollOnlyMovesWhenTheTargetIsOutsideTheViewport() {
-        int pitch = GuiTokens.ROW_H + 4;
+        int pitch = Theme.ROW_H + 4;
         int viewport = pitch * 3;
 
         assertEquals(pitch * 2, WaypointerRouteList.scrollOffsetToRevealRow(
@@ -798,7 +769,7 @@ class WaypointerScreenTest {
 
         int revealed = WaypointerRouteList.scrollOffsetToRevealRow(0, 7, 10, viewport);
         int rowTop = 7 * pitch;
-        int rowBottom = rowTop + GuiTokens.ROW_H + 2;
+        int rowBottom = rowTop + Theme.ROW_H + 2;
         assertTrue(rowTop >= revealed);
         assertTrue(rowBottom <= revealed + viewport);
 
@@ -814,11 +785,6 @@ class WaypointerScreenTest {
         assertTrue(RouteListPresentation.roomHeaderBackground(false, false, true) != 0,
                 "current room stays highlighted when a child route owns selection");
         assertEquals(0, RouteListPresentation.roomHeaderBackground(false, false, false));
-    }
-
-    @Test
-    void compactFooterFitsOnOneLineAtFiveHundredTwelvePixels() {
-        assertTrue(WaypointerScreen.footerRequiredWidth() <= 512);
     }
 
     @Test
@@ -845,7 +811,7 @@ class WaypointerScreenTest {
             WaypointGroup temp = WaypointGroup.create("Temp", "waterfall");
             temp.setTemp(true);
 
-            List<WaypointGroup> out = WaypointerScreen.dungeonRouteGroupsForExport(
+            List<WaypointGroup> out = RouteMenuExport.dungeonRouteGroupsForExport(
                     List.of(), List.of(hidden, normal, shown, temp));
 
             assertEquals(List.of(shown), out);
@@ -861,7 +827,7 @@ class WaypointerScreenTest {
             WaypointGroup shown = WaypointGroup.create("Shown", "doors");
             shown.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
 
-            List<WaypointGroup> out = WaypointerScreen.dungeonRouteGroupsForExport(
+            List<WaypointGroup> out = RouteMenuExport.dungeonRouteGroupsForExport(
                     List.of(selected), List.of(shown));
 
             assertEquals(List.of(selected), out);
@@ -962,7 +928,7 @@ class WaypointerScreenTest {
         first.add(Waypoint.at(1, 64, 2));
         second.add(Waypoint.at(3, 65, 4));
         manager.addAll(List.of(first, second, runtime));
-        List<WaypointGroup> selected = WaypointerScreen.logicalSelectedGroups(manager,
+        List<WaypointGroup> selected = RouteMenuExport.logicalSelectedGroups(manager,
                 WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID, Set.of("first", "second", "runtime"));
         assertEquals(List.of(first, second), selected);
         assertTrue(CatalogPublishFormModel.eligibleBundle(selected));
@@ -970,6 +936,20 @@ class WaypointerScreenTest {
         assertTrue(draft.addGroups(selected));
         assertEquals("dungeon", draft.zoneId());
         assertEquals(2, draft.groups().size());
+    }
+
+    @Test
+    void routeSearchMatchesTheProgressTextTheMenuShows() {
+        WaypointGroup route = WaypointGroup.create("Gemstone loop", "crystal_hollows");
+        route.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
+        for (int i = 0; i < 3; i++) route.add(Waypoint.at(i * 10, 64, 0));
+        assertEquals("", RouteListPresentation.progressText(route), "no progress before the first waypoint");
+
+        route.advancePast(2);
+        String shown = RouteListPresentation.progressText(route);
+        assertFalse(shown.isEmpty());
+        assertTrue(routeMatches(route, shown));
+        assertFalse(routeMatches(route, "no such text"));
     }
 
     @Test
@@ -995,14 +975,14 @@ class WaypointerScreenTest {
     void importFailuresKeepTheCodecReasonAndOnlyGenericOnesFallBack() {
         String unrecognized = Component.translatable(
                 "waypointer.import.error.unrecognized").getString();
-        assertEquals(unrecognized, WaypointerScreen.importFailureText(null));
-        assertEquals(unrecognized, WaypointerScreen.importFailureText(
+        assertEquals(unrecognized, RouteMenuImport.importFailureText(null));
+        assertEquals(unrecognized, RouteMenuImport.importFailureText(
                 new IllegalArgumentException("  ")));
-        assertEquals(unrecognized, WaypointerScreen.importFailureText(
-                new IllegalArgumentException(
-                        "unrecognized waypoint payload (tried Waypointer, Skyblocker)")));
+        RuntimeException notACode = assertThrows(RuntimeException.class,
+                () -> UniversalShareCodec.decode("hello"));
+        assertEquals(unrecognized, RouteMenuImport.importFailureText(notACode));
         assertEquals("group \"a\" has too many waypoints",
-                WaypointerScreen.importFailureText(new IllegalArgumentException(
+                RouteMenuImport.importFailureText(new IllegalArgumentException(
                         "group \"a\" has too many waypoints")));
     }
 

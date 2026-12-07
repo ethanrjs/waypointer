@@ -1,20 +1,34 @@
 package com.babbur.waypointer.dungeon;
 
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
 import com.babbur.waypointer.crystal.StructurePlacement;
 import net.minecraft.network.chat.Component;
 
+import java.util.function.Supplier;
+
 public final class DungeonRoomWaypointPlacement {
+
+    /** The dungeon room the player is in; set once by the client from its dungeon tracker. */
+    private static volatile Supplier<DungeonRoom> currentRoom = () -> null;
+
+    /** Rooms come from {@code roomSource} (the dungeon tracker's current room) from now on. */
+    public static void useRoomsFrom(Supplier<DungeonRoom> roomSource) {
+        currentRoom = roomSource == null ? () -> null : roomSource;
+    }
+
+    /** The room the player is in, or null outside a known room. */
+    public static DungeonRoom currentRoom() {
+        return currentRoom.get();
+    }
 
     private DungeonRoomWaypointPlacement() {}
 
     public static Waypoint toStoredWaypoint(WaypointGroup group, Waypoint actualWaypoint) {
         if (CrystalHollowsStructureRoutes.isStructureRoute(group)) {
             StructurePlacement placement = CrystalHollowsStructureRoutes.placementForEdit(group);
-            return placement == null ? null : placement.toLocal(actualWaypoint);
+            return placement == null ? null : actualWaypoint.withPreciseTransform(placement::toLocalPrecise);
         }
         DungeonRoom room = currentRoomFor(group);
         if (!canPlaceInRoom(group, room)) return null;
@@ -31,7 +45,8 @@ public final class DungeonRoomWaypointPlacement {
     public static Waypoint editorDefaultWaypoint(WaypointGroup group, Waypoint playerWaypoint) {
         if (CrystalHollowsStructureRoutes.isStructureRoute(group)) {
             StructurePlacement placement = CrystalHollowsStructureRoutes.placementForEdit(group);
-            return placement == null ? playerWaypoint.withPos(0, 0, 0) : placement.toLocal(playerWaypoint);
+            return placement == null ? playerWaypoint.withPos(0, 0, 0)
+                    : playerWaypoint.withPreciseTransform(placement::toLocalPrecise);
         }
         return toStoredWaypoint(group, playerWaypoint);
     }
@@ -48,8 +63,7 @@ public final class DungeonRoomWaypointPlacement {
     }
 
     public static Component unavailableMessage() {
-        return Component.translatableWithFallback("waypointer.dungeon.edit.requires_room",
-                "Enter this route's dungeon room to add or move waypoints.");
+        return Component.translatable("waypointer.dungeon.edit.requires_room");
     }
 
     public static Waypoint toStoredWaypoint(DungeonRoom room, Waypoint actualWaypoint) {
@@ -59,7 +73,7 @@ public final class DungeonRoomWaypointPlacement {
     public static Waypoint toActualWaypoint(WaypointGroup group, Waypoint storedWaypoint) {
         if (CrystalHollowsStructureRoutes.isStructureRoute(group)) {
             StructurePlacement placement = CrystalHollowsStructureRoutes.placementFor(group);
-            return placement == null ? storedWaypoint : placement.toWorld(storedWaypoint);
+            return placement == null ? storedWaypoint : storedWaypoint.withPreciseTransform(placement::toWorldPrecise);
         }
         DungeonRoom room = currentRoomFor(group);
         return toActualWaypoint(room, storedWaypoint);
@@ -151,8 +165,7 @@ public final class DungeonRoomWaypointPlacement {
         if (group == null || group.temp() || group.runtimeOnly()) return null;
         if (group.routeKind() != WaypointGroup.RouteKind.DUNGEON) return null;
 
-        DungeonStateTracker tracker = WaypointerClient.dungeonTracker();
-        DungeonRoom room = tracker == null ? null : tracker.currentRoom();
+        DungeonRoom room = currentRoom.get();
         if (room == null || !room.hasRoomId()) return null;
         return group.zoneId().equals(room.roomId()) ? room : null;
     }

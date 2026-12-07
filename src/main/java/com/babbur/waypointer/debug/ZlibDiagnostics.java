@@ -29,8 +29,31 @@ public final class ZlibDiagnostics {
 
     private ZlibDiagnostics() {}
 
-    public record Report(String fingerprint, boolean classic, String libraries, String preload,
-                         boolean sameCatalogText, String classicRouteCheck, String ownRouteCheck) {}
+    /** Whether a catalog route decoded; {@code failure} says why not. */
+    public record RouteCheck(boolean accepted, String failure) {
+        static final RouteCheck ACCEPTED = new RouteCheck(true, "");
+    }
+
+    /** How far the zlib libraries the process loaded could be read. */
+    public enum LibraryScan {
+        /** Only Linux lists them ({@code /proc/self/maps}). */
+        NOT_LINUX,
+        UNREADABLE,
+        LISTED
+    }
+
+    /** The zlib libraries loaded, by file name; empty when Java uses its own copy. */
+    public record Libraries(LibraryScan scan, List<String> names) {
+        public Libraries {
+            names = List.copyOf(names);
+        }
+    }
+
+    /** {@code LD_PRELOAD}, which can swap in another zlib. */
+    public enum Preload { NOT_SET, WITH_ZLIB, WITHOUT_ZLIB }
+
+    public record Report(String fingerprint, boolean classic, Libraries libraries, Preload preload,
+                         boolean sameCatalogText, RouteCheck classicRouteCheck, RouteCheck ownRouteCheck) {}
 
     public static Report report() {
         String fingerprint = fingerprint();
@@ -79,27 +102,27 @@ public final class ZlibDiagnostics {
         return group;
     }
 
-    private static String check(String code) {
+    private static RouteCheck check(String code) {
         try {
             WaypointCodec.decodeCanonicalV9(code);
-            return "accepted";
+            return RouteCheck.ACCEPTED;
         } catch (RuntimeException failure) {
-            return "rejected: " + failure.getMessage();
+            return new RouteCheck(false, String.valueOf(failure.getMessage()));
         }
     }
 
     /** File names only; the folders could name the player. */
-    private static String loadedLibraries() {
+    private static Libraries loadedLibraries() {
         if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux")) {
-            return "not readable on this system";
+            return new Libraries(LibraryScan.NOT_LINUX, List.of());
         }
         try (var lines = Files.lines(Path.of("/proc/self/maps"))) {
             TreeSet<String> names = new TreeSet<>();
             lines.map(ZlibDiagnostics::zlibPath).filter(path -> path != null).distinct()
                     .forEach(path -> names.add(realName(path)));
-            return names.isEmpty() ? "none loaded (Java's own copy)" : String.join(", ", names);
+            return new Libraries(LibraryScan.LISTED, List.copyOf(names));
         } catch (IOException | RuntimeException failure) {
-            return "unreadable";
+            return new Libraries(LibraryScan.UNREADABLE, List.of());
         }
     }
 
@@ -119,9 +142,9 @@ public final class ZlibDiagnostics {
         }
     }
 
-    private static String preload() {
+    private static Preload preload() {
         String preload = System.getenv("LD_PRELOAD");
-        if (preload == null || preload.isBlank()) return "not set";
-        return preload.contains("libz") ? "set, includes a zlib" : "set, no zlib";
+        if (preload == null || preload.isBlank()) return Preload.NOT_SET;
+        return preload.contains("libz") ? Preload.WITH_ZLIB : Preload.WITHOUT_ZLIB;
     }
 }

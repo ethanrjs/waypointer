@@ -14,78 +14,122 @@ import java.util.Locale;
 
 final class GroupEditPolicy {
 
-    static final int SUBWAY_STYLE_ACTION_NONE = 0;
-    static final int SUBWAY_STYLE_ACTION_SMALL = 1;
-    static final int SUBWAY_STYLE_ACTION_FILLED = 2;
-    static final int SUBWAY_STYLE_ACTION_HIDE_AFTER_PARENT = 3;
+    /** Separator between the parts of a row's control summary. */
+    static final String SUMMARY_SEPARATOR = " \u00b7 ";
 
-    static final int WAYPOINT_CONTROL_ACTION_NONE = 0;
-    static final int WAYPOINT_CONTROL_ACTION_STAND_SKIP = 1;
-    static final int WAYPOINT_CONTROL_ACTION_INTERACT_SKIP = 2;
-    static final int WAYPOINT_CONTROL_ACTION_MINE_SKIP = 3;
-    static final int WAYPOINT_CONTROL_ACTION_DEPTH_CHECK = 4;
+    /**
+     * The per-waypoint toggles shown on the selected row, numbered right to left from the
+     * depth check. Skip triggers only exist on dungeon-step routes.
+     */
+    enum WaypointControl {
+        DEPTH_CHECK(Waypoint.FLAG_DEPTH_CHECKED, false, 0, Icons.Icon.DEPTH_CHECK,
+                "waypointer.screen.group_edit.control.los.tooltip"),
+        MINE_SKIP(Waypoint.FLAG_SKIP_ON_MINE, true, 1, Icons.Icon.SKIP_MINE,
+                "waypointer.screen.group_edit.control.mine.tooltip"),
+        INTERACT_SKIP(Waypoint.FLAG_SKIP_ON_INTERACT, true, 2, Icons.Icon.SKIP_INTERACT,
+                "waypointer.screen.group_edit.control.interact.tooltip"),
+        STAND_SKIP(Waypoint.FLAG_SKIP_ON_STAND, true, 3, Icons.Icon.SKIP_STAND,
+                "waypointer.screen.group_edit.control.stand.tooltip");
+
+        final int flag;
+        final boolean dungeonOnly;
+        final int slotFromRight;
+        final Icons.Icon icon;
+        final String tooltipKey;
+
+        WaypointControl(int flag, boolean dungeonOnly, int slotFromRight, Icons.Icon icon, String tooltipKey) {
+            this.flag = flag;
+            this.dungeonOnly = dungeonOnly;
+            this.slotFromRight = slotFromRight;
+            this.icon = icon;
+            this.tooltipKey = tooltipKey;
+        }
+
+        boolean availableFor(boolean dungeonControls) {
+            return dungeonControls || !dungeonOnly;
+        }
+
+        /** The flag this control toggles, or 0 when it does not apply to the route. */
+        int flagFor(boolean dungeonControls) {
+            return availableFor(dungeonControls) ? flag : 0;
+        }
+    }
+
+    /** The subwaypoint look toggles, left to right. */
+    enum SubwaypointStyle {
+        SMALL(Waypoint.FLAG_SMALL_SUBWAYPOINT, Icons.Icon.SUB_SMALL,
+                "waypointer.screen.group_edit.control.subwaypoint.tiny"),
+        FILLED(Waypoint.FLAG_FILLED_SUBWAYPOINT, Icons.Icon.SUB_FILLED,
+                "waypointer.screen.group_edit.control.subwaypoint.filled"),
+        HIDE_AFTER_PARENT(Waypoint.FLAG_HIDE_SUBWAYPOINT_WHEN_PARENT_REACHED, Icons.Icon.SUB_HIDE_AFTER_PARENT,
+                "waypointer.screen.group_edit.control.subwaypoint.hide_after_parent");
+
+        final int flag;
+        final Icons.Icon icon;
+        final String tooltipKey;
+
+        SubwaypointStyle(int flag, Icons.Icon icon, String tooltipKey) {
+            this.flag = flag;
+            this.icon = icon;
+            this.tooltipKey = tooltipKey;
+        }
+    }
 
     private static final List<Component> ROUTE_INFO_LABELS = List.of(
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.click.label", "Click"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.double_click_selected.label",
-                    "Double-click selected"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.right_click.label", "Right-click"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.middle_click.label", "Middle-click"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.shift_left_click.label", "Shift-left-click"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.shift_right_click.label", "Shift-right-click"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.color_swatch.label", "Color swatch"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.click.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.double_click_selected.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.right_click.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.middle_click.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.shift_left_click.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.shift_right_click.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.color_swatch.label"),
             Component.literal("{distance}"),
             Component.literal("{index}"),
             Component.literal("{total}"),
             Component.literal("{route}"));
     private static final List<Component> ROUTE_INFO_DESCRIPTIONS = List.of(
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.click.description", "Select a waypoint row"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.double_click_selected.description",
-                    "Rename that waypoint"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.right_click.description",
-                    "Open the waypoint menu"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.middle_click.description",
-                    "Enable or disable the waypoint"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.shift_left_click.description", "Move in world"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.shift_right_click.description",
-                    "Toggle subwaypoint"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.color_swatch.description",
-                    "Edit color; Shift-click unlocks"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.placeholder.distance", "Name: distance to waypoint"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.placeholder.index", "Name: waypoint number"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.placeholder.total", "Name: total main waypoints"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.placeholder.route", "Name: route name"));
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.click.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.double_click_selected.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.right_click.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.middle_click.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.shift_left_click.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.shift_right_click.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.color_swatch.description"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.placeholder.distance"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.placeholder.index"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.placeholder.total"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.placeholder.route"));
     private static final List<Component> DUNGEON_ROUTE_INFO_LABELS = List.of(
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.types.label", "Types"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.no_trigger.label", "No trigger"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.stand.label", "Stand"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.interact.label", "Interact"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.mine.label", "Mine"),
-            Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.info.dungeon.skip_ahead.label", "Skip Ahead"));
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.types.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.no_trigger.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.stand.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.interact.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.mine.label"),
+            Component.translatable(
+                    "waypointer.screen.group_edit.info.dungeon.skip_ahead.label"));
     private GroupEditPolicy() {}
 
     static RouteColorMode routeColorMode(WaypointGroup.GradientMode mode, boolean paintActive) {
@@ -120,33 +164,44 @@ final class GroupEditPolicy {
 
     private static List<Component> dungeonRouteInfoDescriptions() {
         return List.of(
-                Component.translatableWithFallback(
-                        "waypointer.screen.group_edit.info.dungeon.types.description",
-                        "Label the selected dungeon waypoint"),
-                Component.translatableWithFallback(
-                        "waypointer.screen.group_edit.info.dungeon.no_trigger.description",
-                        "Skip when near"),
-                Component.translatableWithFallback(
+                Component.translatable(
+                        "waypointer.screen.group_edit.info.dungeon.types.description"),
+                Component.translatable(
+                        "waypointer.screen.group_edit.info.dungeon.no_trigger.description"),
+                Component.translatable(
                         "waypointer.screen.group_edit.info.dungeon.stand.description",
-                        "Skip when standing for %1$s seconds",
                         LocalizedNumberFormatter.active().oneDecimal(0.5)),
-                Component.translatableWithFallback(
-                        "waypointer.screen.group_edit.info.dungeon.interact.description",
-                        "Right-click to skip"),
-                Component.translatableWithFallback(
-                        "waypointer.screen.group_edit.info.dungeon.mine.description",
-                        "Break to skip"),
-                Component.translatableWithFallback(
-                        "waypointer.screen.group_edit.info.dungeon.skip_ahead.description",
-                        "Waypoints can be skipped"));
+                Component.translatable(
+                        "waypointer.screen.group_edit.info.dungeon.interact.description"),
+                Component.translatable(
+                        "waypointer.screen.group_edit.info.dungeon.mine.description"),
+                Component.translatable(
+                        "waypointer.screen.group_edit.info.dungeon.skip_ahead.description"));
     }
 
     static List<ConnectorSegment> connectorSegments(WaypointGroup group) {
+        return group == null ? List.of() : connectorSegments(group, 0, group.size() - 1);
+    }
+
+    /**
+     * The segments that touch rows {@code firstRow..lastRow}, in the order of the whole list: the
+     * spine first, then the branches. The list draws from this, so a long route costs what is on
+     * screen, not its length.
+     */
+    static List<ConnectorSegment> connectorSegments(WaypointGroup group, int firstRow, int lastRow) {
         if (group == null || group.size() < 2) return List.of();
+        int lastIndex = group.size() - 1;
+        int from = Math.max(0, firstRow);
+        int to = Math.min(lastIndex, lastRow);
+        if (from > to) return List.of();
+        // The spine piece that arrives at the first row starts at the main waypoint above it.
+        int start = Math.max(0, from - 1);
+        while (start > 0 && group.isSubwaypoint(start)) start--;
         List<ConnectorSegment> segments = new ArrayList<>();
         List<ConnectorSegment> branches = new ArrayList<>();
         int previousMain = -1;
-        for (int i = 0; i < group.size(); i++) {
+        boolean reachedEnd = true;
+        for (int i = start; i <= lastIndex; i++) {
             if (group.isSubwaypoint(i)) continue;
             if (previousMain >= 0) {
                 int previousColor = group.get(previousMain).color();
@@ -162,9 +217,13 @@ final class GroupEditPolicy {
                 }
             }
             previousMain = i;
+            if (i > to) {
+                // Every later piece starts below the last row.
+                reachedEnd = false;
+                break;
+            }
         }
-        int lastIndex = group.size() - 1;
-        if (previousMain >= 0 && previousMain < lastIndex) {
+        if (reachedEnd && previousMain >= 0 && previousMain < lastIndex) {
             int spineColor = group.get(previousMain).color();
             segments.add(new ConnectorSegment(false, previousMain, lastIndex,
                     spineColor, spineColor));
@@ -214,106 +273,63 @@ final class GroupEditPolicy {
                     .toList());
         }
         if (subwaypoint && waypoint.hasFlag(Waypoint.FLAG_SMALL_SUBWAYPOINT)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.subwaypoint.tiny", "Tiny").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.subwaypoint.tiny").getString());
         }
         if (subwaypoint && waypoint.hasFlag(Waypoint.FLAG_FILLED_SUBWAYPOINT)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.subwaypoint.filled", "Filled").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.subwaypoint.filled").getString());
         }
         if (subwaypoint && waypoint.hasFlag(Waypoint.FLAG_HIDE_SUBWAYPOINT_WHEN_PARENT_REACHED)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.subwaypoint.hide", "Hide").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.subwaypoint.hide").getString());
         }
         if (dungeonRoomGroup && waypoint.hasFlag(Waypoint.FLAG_SKIP_ON_STAND)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.stand.label", "Stand").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.stand.label").getString());
         }
         if (dungeonRoomGroup && waypoint.hasFlag(Waypoint.FLAG_SKIP_ON_INTERACT)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.interact.label", "Interact").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.interact.label").getString());
         }
         if (dungeonRoomGroup && waypoint.hasFlag(Waypoint.FLAG_SKIP_ON_MINE)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.mine.label", "Mine").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.mine.label").getString());
         }
         if (waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED)) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.los.label", "LOS").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.los.label").getString());
         }
         if (WaypointStyles.setCount(waypoint.styleOverride()) > 0) {
-            active.add(Component.translatableWithFallback(
-                    "waypointer.screen.group_edit.control.own_look", "\u25c6 Own look").getString());
+            active.add(Component.translatable(
+                    "waypointer.screen.group_edit.control.own_look").getString());
         }
-        return String.join(" \u00b7 ", active);
+        return String.join(SUMMARY_SEPARATOR, active);
     }
 
     static boolean shouldShowWaypointControls(int rowIndex, int selectedIndex) {
         return rowIndex >= 0 && rowIndex == selectedIndex;
     }
 
-    static boolean shouldStartRenameFromRowClick(boolean doubleClick, boolean wasAlreadySelected) {
-        return doubleClick && wasAlreadySelected;
-    }
-
-    static String dungeonStandSkipTooltipText() {
-        return Component.translatableWithFallback(
-                "waypointer.screen.group_edit.control.stand.tooltip", "Stand to skip").getString();
-    }
-
-    static String dungeonInteractSkipTooltipText() {
-        return Component.translatableWithFallback(
-                "waypointer.screen.group_edit.control.interact.tooltip",
-                "Interact to skip").getString();
-    }
-
-    static String dungeonMineSkipTooltipText() {
-        return Component.translatableWithFallback(
-                "waypointer.screen.group_edit.control.mine.tooltip", "Mine to skip").getString();
-    }
-
     static String dungeonWaypointTypeLabel(DungeonWaypointType type) {
         if (type == null) return "";
         return switch (type) {
-            case SECRET -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.secret", "Secret").getString();
-            case ETHERWARP -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.etherwarp", "Etherwarp").getString();
-            case DUNGEONBREAKER -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.dungeonbreaker", "Dungeonbreaker").getString();
-            case SUPERBOOM -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.superboom", "Superboom").getString();
-            case PEARL -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.pearl", "Pearl").getString();
-            case PEARL_TARGET -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.pearl_target", "Pearl target").getString();
-            case ITEM -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.item", "Item").getString();
-            case BAT -> Component.translatableWithFallback(
-                    "waypointer.dungeon.waypoint_type.bat", "Bat").getString();
-        };
-    }
-
-    static int waypointControlFlagForAction(int action, boolean dungeonRoomGroup) {
-        if (action == WAYPOINT_CONTROL_ACTION_STAND_SKIP && dungeonRoomGroup) {
-            return Waypoint.FLAG_SKIP_ON_STAND;
-        }
-        if (action == WAYPOINT_CONTROL_ACTION_INTERACT_SKIP && dungeonRoomGroup) {
-            return Waypoint.FLAG_SKIP_ON_INTERACT;
-        }
-        if (action == WAYPOINT_CONTROL_ACTION_MINE_SKIP && dungeonRoomGroup) {
-            return Waypoint.FLAG_SKIP_ON_MINE;
-        }
-        return action == WAYPOINT_CONTROL_ACTION_DEPTH_CHECK ? Waypoint.FLAG_DEPTH_CHECKED : 0;
-    }
-
-    static int subwaypointStyleFlagForAction(int action) {
-        return switch (action) {
-            case SUBWAY_STYLE_ACTION_SMALL -> Waypoint.FLAG_SMALL_SUBWAYPOINT;
-            case SUBWAY_STYLE_ACTION_FILLED -> Waypoint.FLAG_FILLED_SUBWAYPOINT;
-            case SUBWAY_STYLE_ACTION_HIDE_AFTER_PARENT ->
-                    Waypoint.FLAG_HIDE_SUBWAYPOINT_WHEN_PARENT_REACHED;
-            default -> 0;
+            case SECRET -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.secret").getString();
+            case ETHERWARP -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.etherwarp").getString();
+            case DUNGEONBREAKER -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.dungeonbreaker").getString();
+            case SUPERBOOM -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.superboom").getString();
+            case PEARL -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.pearl").getString();
+            case PEARL_TARGET -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.pearl_target").getString();
+            case ITEM -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.item").getString();
+            case BAT -> Component.translatable(
+                    "waypointer.dungeon.waypoint_type.bat").getString();
         };
     }
 

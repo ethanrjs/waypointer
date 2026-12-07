@@ -1,6 +1,10 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.core.*;
+import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.Waypoint;
+import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.WaypointPaint;
+import com.babbur.waypointer.core.WaypointStyle;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -39,6 +43,51 @@ class EditHistoryTest {
         history.record(100);
         assertFalse(history.canRedo());
         assertEquals(21, history.undo());
+    }
+
+    @Test void typingInOneFieldIsOneUndoStepAndKeepsEarlierEdits() {
+        EditHistory<String> history = new EditHistory<>("start");
+        history.record("moved");
+        for (String typed : new String[]{"moved N", "moved Na", "moved Nam", "moved Name"}) {
+            history.recordContinuing("name", typed);
+        }
+        assertEquals("moved", history.undo());
+        assertEquals("start", history.undo());
+        assertFalse(history.canUndo());
+        assertEquals("moved", history.redo());
+        assertEquals("moved Name", history.redo());
+    }
+
+    @Test void aDifferentFieldOrAnotherEditStartsANewStep() {
+        EditHistory<String> history = new EditHistory<>("");
+        history.recordContinuing("x", "x1");
+        history.recordContinuing("x", "x12");
+        history.recordContinuing("y", "x12 y3");
+        history.record("x12 y3 moved");
+        history.recordContinuing("y", "x12 y34 moved");
+        assertEquals("x12 y3 moved", history.undo());
+        assertEquals("x12 y3", history.undo());
+        assertEquals("x12", history.undo());
+        assertEquals("", history.undo());
+    }
+
+    @Test void typingAfterUndoDoesNotRewriteTheStepUndoneTo() {
+        EditHistory<String> history = new EditHistory<>("");
+        history.recordContinuing("name", "a");
+        history.recordContinuing("name", "ab");
+        history.record("ab moved");
+        assertEquals("ab", history.undo());
+        history.recordContinuing("name", "abc");
+        assertEquals("ab", history.undo());
+        assertEquals("", history.undo());
+    }
+
+    @Test void typingBackToTheStartLeavesNothingToUndo() {
+        EditHistory<String> history = new EditHistory<>("name");
+        history.recordContinuing("name", "name!");
+        history.recordContinuing("name", "name");
+        assertFalse(history.canUndo());
+        assertFalse(history.canRedo());
     }
 
     @Test void restoresCompleteRouteEditsWithoutReplacingTheGroupOrUsingACodec() {

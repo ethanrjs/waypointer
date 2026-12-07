@@ -7,14 +7,11 @@ import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
@@ -63,11 +60,36 @@ public final class PublisherIdentityStore {
 
     public static PublisherIdentityStore defaultLocation() {
         Path configDir = FabricLoader.getInstance().getConfigDir();
-        Path shared = sharedIdentityFile(
+        Path shared = defaultSharedFile();
+        return forProfile(moveOutOfConfig(legacyConfigFile(configDir),
+                profileIdentityFile(shared, configDir)), shared);
+    }
+
+    /**
+     * {@link #inspect} for the default location. A report only looks: an identity still in the
+     * config folder is inspected where it is and moves when publishing next needs it.
+     */
+    public static Diagnostics inspectDefaultLocation() {
+        Path configDir = FabricLoader.getInstance().getConfigDir();
+        Path shared = defaultSharedFile();
+        return forProfile(inspectedProfileFile(legacyConfigFile(configDir),
+                profileIdentityFile(shared, configDir)), shared).inspect();
+    }
+
+    /** The file {@link #moveOutOfConfig} would leave in use, without moving anything. */
+    static Path inspectedProfileFile(Path inConfig, Path file) {
+        return Files.isRegularFile(inConfig, LinkOption.NOFOLLOW_LINKS)
+                && !Files.exists(file, LinkOption.NOFOLLOW_LINKS) ? inConfig : file;
+    }
+
+    private static Path defaultSharedFile() {
+        return sharedIdentityFile(
                 System.getProperty("os.name", ""), Path.of(System.getProperty("user.home")),
                 System.getenv("APPDATA"), System.getenv("XDG_CONFIG_HOME"));
-        Path inConfig = configDir.resolve(Waypointer.MOD_ID).resolve("publisher").resolve("identity.json");
-        return forProfile(moveOutOfConfig(inConfig, profileIdentityFile(shared, configDir)), shared);
+    }
+
+    private static Path legacyConfigFile(Path configDir) {
+        return configDir.resolve(Waypointer.MOD_ID).resolve("publisher").resolve("identity.json");
     }
 
     /**
@@ -100,7 +122,11 @@ public final class PublisherIdentityStore {
                     Files.move(inConfig, target, StandardCopyOption.REPLACE_EXISTING,
                             StandardCopyOption.ATOMIC_MOVE);
                 } catch (IOException acrossDrives) {
-                    Files.copy(inConfig, target, StandardCopyOption.REPLACE_EXISTING);
+                    // Owner-only from its first byte; a plain copy would hold the key under
+                    // inherited permissions until tightened, or for good if the delete failed.
+                    if (Files.size(inConfig) > MAX_FILE_BYTES) throw acrossDrives;
+                    CatalogAtomicFile.replace(target, Files.readAllBytes(inConfig), "identity-",
+                            PublisherIdentityStore::setOwnerOnlyPermissions);
                     Files.delete(inConfig);
                 }
                 setOwnerOnlyPermissions(target);
@@ -140,36 +166,46 @@ public final class PublisherIdentityStore {
         return file;
     }
 
-    public record IdentityStatus(String status, String publisherId, String publisherName,
+    private Path lockFile() {
+        return file.getParent().resolve("identity.lock");
+    }
+
+    /** What the debug report found in one identity file. */
+    public enum FileState { NOT_CONFIGURED, MISSING, VERIFIED, UNREADABLE }
+
+    /** How the profile identity and the shared one relate. */
+    public enum Comparison { UNAVAILABLE, DIFFERENT_KEYS, SAME_KEY_DIFFERENT_NAMES, MATCH }
+
+    public record IdentityStatus(FileState state, String publisherId, String publisherName,
                                  MinecraftLink minecraftLink) {
-        public IdentityStatus(String status, String publisherId, String publisherName) {
-            this(status, publisherId, publisherName, null);
+        public IdentityStatus(FileState state) {
+            this(state, null, null, null);
         }
     }
 
-    public record Diagnostics(IdentityStatus profile, IdentityStatus shared, String comparison) { }
+    public record Diagnostics(IdentityStatus profile, IdentityStatus shared, Comparison comparison) { }
 
     public Diagnostics inspect() {
         IdentityStatus profile = inspectFile(file);
         IdentityStatus shared = sharedFile == null
-                ? new IdentityStatus("not configured", null, null) : inspectFile(sharedFile);
-        String comparison = "unavailable";
+                ? new IdentityStatus(FileState.NOT_CONFIGURED) : inspectFile(sharedFile);
+        Comparison comparison = Comparison.UNAVAILABLE;
         if (profile.publisherId() != null && shared.publisherId() != null) {
-            comparison = !profile.publisherId().equals(shared.publisherId()) ? "different signing identities"
+            comparison = !profile.publisherId().equals(shared.publisherId()) ? Comparison.DIFFERENT_KEYS
                     : !Objects.equals(profile.publisherName(), shared.publisherName())
-                    ? "same signing identity; saved names differ" : "same signing identity and name";
+                    ? Comparison.SAME_KEY_DIFFERENT_NAMES : Comparison.MATCH;
         }
         return new Diagnostics(profile, shared, comparison);
     }
 
     private static IdentityStatus inspectFile(Path path) {
-        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return new IdentityStatus("missing", null, null);
+        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return new IdentityStatus(FileState.MISSING);
         try {
             PublisherIdentity identity = new PublisherIdentityStore(path).readIdentity();
-            return new IdentityStatus("readable; signing key verified", identity.publisherId(),
+            return new IdentityStatus(FileState.VERIFIED, identity.publisherId(),
                     identity.publisherName(), identity.minecraftLink());
         } catch (RuntimeException failure) {
-            return new IdentityStatus("unreadable or invalid", null, null);
+            return new IdentityStatus(FileState.UNREADABLE);
         }
     }
 
@@ -190,17 +226,13 @@ public final class PublisherIdentityStore {
             }
             try {
                 Files.createDirectories(parent);
-                Path lockFile = parent.resolve("identity.lock");
-                try (FileChannel channel = FileChannel.open(lockFile,
-                        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                        LinkOption.NOFOLLOW_LINKS);
-                     FileLock ignored = channel.lock()) {
+                return CatalogFileLock.with(lockFile(), () -> {
                     if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                         writeNew(inherited == null
                                 ? PublisherIdentity.generate(Instant.now()) : inherited);
                     }
                     return readIdentity();
-                }
+                });
             } catch (IOException failure) {
                 throw new CatalogStorageException(
                         "Could not lock the publisher identity", failure);
@@ -217,28 +249,30 @@ public final class PublisherIdentityStore {
         boolean adoptLink = MinecraftLink.newer(shared.minecraftLink(), local.minecraftLink());
         if (!adoptName && !adoptLink) return local;
         synchronized (CREATION_LOCK) {
-            try (FileChannel channel = FileChannel.open(file.getParent().resolve("identity.lock"),
-                    StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-                 FileLock ignored = channel.lock()) {
-                PublisherIdentity current = readIdentity();
-                if (!current.publisherId().equals(shared.publisherId())) {
-                    throw new CatalogStorageException("Publisher identity changed while synchronizing it");
-                }
-                if (shared.publisherName() != null) requireMatchingName(current, shared);
-                PublisherIdentity next = current;
-                if (current.publisherName() == null && shared.publisherName() != null) {
-                    next = next.withPublisherName(shared.publisherName());
-                }
-                if (MinecraftLink.newer(shared.minecraftLink(), current.minecraftLink())) {
-                    next = next.withMinecraftLink(MinecraftLink.merge(
-                            current.minecraftLink(), shared.minecraftLink()));
-                }
-                if (next != current) writeReplacement(next);
-                return readIdentity();
+            try {
+                return CatalogFileLock.with(lockFile(), () -> adoptShared(shared));
             } catch (IOException failure) {
                 throw new CatalogStorageException("Could not synchronize the publisher identity", failure);
             }
         }
+    }
+
+    private PublisherIdentity adoptShared(PublisherIdentity shared) {
+        PublisherIdentity current = readIdentity();
+        if (!current.publisherId().equals(shared.publisherId())) {
+            throw new CatalogStorageException("Publisher identity changed while synchronizing it");
+        }
+        if (shared.publisherName() != null) requireMatchingName(current, shared);
+        PublisherIdentity next = current;
+        if (current.publisherName() == null && shared.publisherName() != null) {
+            next = next.withPublisherName(shared.publisherName());
+        }
+        if (MinecraftLink.newer(shared.minecraftLink(), current.minecraftLink())) {
+            next = next.withMinecraftLink(MinecraftLink.merge(
+                    current.minecraftLink(), shared.minecraftLink()));
+        }
+        if (next != current) writeReplacement(next);
+        return readIdentity();
     }
 
     private static void requireMatchingName(PublisherIdentity local, PublisherIdentity shared) {
@@ -294,10 +328,7 @@ public final class PublisherIdentityStore {
             }
             try {
                 Files.createDirectories(parent);
-                try (FileChannel channel = FileChannel.open(parent.resolve("identity.lock"),
-                        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                        LinkOption.NOFOLLOW_LINKS);
-                     FileLock ignored = channel.lock()) {
+                return CatalogFileLock.with(lockFile(), () -> {
                     PublisherIdentity stored = readIdentity();
                     if (!stored.publisherId().equals(identity.publisherId())) {
                         throw new IllegalStateException(
@@ -320,58 +351,9 @@ public final class PublisherIdentityStore {
                         }
                     }
                     return readIdentity();
-                }
+                });
             } catch (IOException failure) {
                 throw new CatalogStorageException("Could not save the Minecraft account link", failure);
-            }
-        }
-    }
-
-    /** Saves a self-chosen name the way earlier versions did; kept for reading and syncing old files. */
-    PublisherIdentity savePublisherName(PublisherIdentity identity, String name) {
-        return savePublisherName(identity, name, false);
-    }
-
-    private PublisherIdentity savePublisherName(
-            PublisherIdentity identity, String name, boolean confirmed) {
-        if (identity == null) throw new IllegalArgumentException("Publisher identity is required");
-        String validName = PublisherNamePolicy.requireValid(name);
-        synchronized (CREATION_LOCK) {
-            Path parent = file.getParent();
-            if (parent == null) {
-                throw new CatalogStorageException("Publisher identity path has no parent");
-            }
-            try {
-                Files.createDirectories(parent);
-                Path lockFile = parent.resolve("identity.lock");
-                try (FileChannel channel = FileChannel.open(lockFile,
-                        StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                        LinkOption.NOFOLLOW_LINKS);
-                     FileLock ignored = channel.lock()) {
-                    PublisherIdentity stored = readIdentity();
-                    if (!stored.publisherId().equals(identity.publisherId())) {
-                        throw new IllegalStateException(
-                                "Publisher identity changed before its name was saved");
-                    }
-                    if (!confirmed && stored.publisherName() != null && !stored.publisherName().equals(validName)) {
-                        throw new IllegalStateException(
-                                "The publisher name is permanent and cannot be changed");
-                    }
-                    PublisherIdentity named = stored.withPublisherName(validName);
-                    if (sharedFile != null) {
-                        PublisherIdentityStore shared = new PublisherIdentityStore(sharedFile);
-                        PublisherIdentity sharedIdentity = sharedIdentity(stored);
-                        if (sharedIdentity != null
-                                && sharedIdentity.publisherId().equals(named.publisherId())) {
-                            shared.savePublisherName(sharedIdentity, validName, confirmed);
-                        }
-                    }
-                    if (!validName.equals(stored.publisherName())) writeReplacement(named);
-                    return readIdentity();
-                }
-            } catch (IOException failure) {
-                throw new CatalogStorageException(
-                        "Could not save the publisher name", failure);
             }
         }
     }

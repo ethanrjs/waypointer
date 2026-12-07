@@ -35,11 +35,7 @@ final class CatacombsFloorRefiner {
     }
 
     private static boolean isCatacombsPacketZone(Zone zone) {
-        if (zone == null || zone.id() == null) return false;
-        String id = zone.id();
-        return "dungeon".equals(id)
-                || id.startsWith("dungeon_f")
-                || id.startsWith("dungeon_m");
+        return zone != null && Zone.isCatacombsFloor(zone.id());
     }
 
     private static Zone zoneForMarker(String marker) {

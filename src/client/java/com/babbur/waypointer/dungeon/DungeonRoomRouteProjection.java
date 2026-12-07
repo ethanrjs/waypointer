@@ -2,6 +2,7 @@ package com.babbur.waypointer.dungeon;
 
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.WaypointStyle;
 import com.babbur.waypointer.dungeon.data.DungeonRoomCatalogEntry;
 
 import java.util.ArrayList;
@@ -40,6 +41,22 @@ public final class DungeonRoomRouteProjection {
         group.addAll(waypoints);
         group.setCurrentIndex(source.currentIndex());
         return group;
+    }
+
+    /**
+     * Everything about a source route that its projection copies, except the paint, which is
+     * compared by identity (comparing its pixels would cost more than the projection).
+     */
+    record SourceState(String id, String name, String zoneId, WaypointGroup.LoadMode loadMode,
+                       double defaultRadius, boolean skipAhead, boolean paintEnabled,
+                       String stylePresetId, WaypointStyle styleOverride, int currentIndex,
+                       List<Waypoint> waypoints) {
+        static SourceState of(WaypointGroup source) {
+            return new SourceState(source.id(), source.name(), source.zoneId(), source.loadMode(),
+                    source.defaultRadius(), source.skipAheadEnabled(), source.paintEnabled(),
+                    source.stylePresetId(), source.styleOverride(), source.currentIndex(),
+                    List.copyOf(source.waypoints()));
+        }
     }
 
     public static boolean isGeneratedGroup(WaypointGroup group) {

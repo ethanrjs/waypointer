@@ -1,5 +1,6 @@
 package com.babbur.waypointer.crystal;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -104,12 +105,12 @@ public final class CrystalHollowsStructureRouteSync {
         group.setStyleOverride(source.styleOverride());
         List<Waypoint> waypoints = new ArrayList<>(source.size());
         for (Waypoint stored : source.waypoints()) {
-            waypoints.add(placement.toWorld(stored));
+            waypoints.add(stored.withPreciseTransform(placement::toWorldPrecise));
         }
         group.addAll(waypoints);
         int progress = previous != null && previous.size() == group.size()
                 ? previous.currentIndex() : source.currentIndex();
-        group.setCurrentIndex(Math.max(0, Math.min(progress, group.size())));
+        group.setCurrentIndex(MathUtil.clampLowWins(progress, 0, group.size()));
         return group;
     }
 

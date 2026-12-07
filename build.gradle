@@ -1,31 +1,43 @@
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.regex.Pattern
 
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
-	id 'maven-publish'
 	id 'jacoco'
 }
 
-def minecraftTargets = [
-		'26.1.2': [fabricApi: '0.154.2+26.1.2', dependency: '>=26.1 <26.2', fabricApiDependency: '>=0.145.4'],
-		'26.2'  : [fabricApi: '0.154.2+26.2',   dependency: '>=26.2 <26.3', fabricApiDependency: '>=0.152.1'],
-		'26.3'  : [fabricApi: '0.162.0+26.3',   dependency: '>=26.3 <26.4', fabricApiDependency: '>=0.162.0']
-]
-def targetMinecraft = project.minecraft_version.toString()
+// Every supported Minecraft version is one entry in gradle/minecraft-targets.json; the first entry is the
+// default target. The same file drives source sets, fabric.mod.json ranges, the CI matrix and the release
+// checks, so adding a version means adding one entry (plus any src/client-<version> compat sources).
+// settings.gradle reads it too, to give every non-default target its own build/mc<version> directory.
+def minecraftTargets = new JsonSlurper().parse(file('gradle/minecraft-targets.json')).targets
+		.collectEntries { [(it.minecraft): it] }
+def defaultMinecraft = minecraftTargets.keySet().first()
+def targetMinecraft = providers.gradleProperty('minecraft_version').getOrElse(defaultMinecraft)
 def target = minecraftTargets[targetMinecraft]
 if (target == null) {
 	throw new GradleException("Unsupported minecraft_version ${targetMinecraft}; use ${minecraftTargets.keySet().join(' or ')}")
 }
+if (!(target.renderApi in ['blaze3d', 'renderpearl'])) {
+	throw new GradleException("Unknown renderApi '${target.renderApi}' for Minecraft ${targetMinecraft}")
+}
+def usesRenderPearl = target.renderApi == 'renderpearl'
+def javaVersion = project.java_version as int
+
+// all: every test. target: only tests that touch client or version-specific code, for the second and later
+// targets of buildAllTargets and CI (tests of src/main alone already ran on the default target).
+def testScope = providers.gradleProperty('testScope').getOrElse('all')
+if (!(testScope in ['all', 'target'])) {
+	throw new GradleException("testScope must be 'all' or 'target', not '${testScope}'")
+}
 
 def shaderPack = providers.gradleProperty('shaderPack').map { file(it) }
-def shaderTestMods = [
-		'26.1.2': [iris: '5H9TsVy4', sodium: 'vf7UgZpC'],
-		'26.2'  : [iris: 'oaD6KQls', sodium: '2Yom1N68'],
-		'26.3'  : [iris: 'vTN4NRGW', sodium: 'bAZQdGpg']
-]
 if (shaderPack.isPresent() && (!shaderPack.get().isFile()
 		|| !shaderPack.get().name.toLowerCase(Locale.ROOT).endsWith('.zip'))) {
 	throw new GradleException('-PshaderPack must name an existing shader-pack ZIP')
@@ -39,27 +51,25 @@ def forwardedBuildArguments = requestedTranslationCommit.isPresent()
 		? ["-PtranslationCommit=${requestedTranslationCommit.get()}"]
 		: []
 forwardedBuildArguments += "--max-workers=${gradle.startParameter.maxWorkerCount}"
-def buildMinecraft26_1_2 = tasks.register('buildMinecraft26_1_2', Exec) {
-	commandLine(wrapperCommand
-			+ ['clean', 'build', '-Pminecraft_version=26.1.2', '--console=plain']
-			+ forwardedBuildArguments)
-}
-def buildMinecraft26_2 = tasks.register('buildMinecraft26_2', Exec) {
-	dependsOn buildMinecraft26_1_2
-	commandLine(wrapperCommand
-			+ ['build', '-Pminecraft_version=26.2', '--console=plain']
-			+ forwardedBuildArguments)
-}
-def buildMinecraft26_3 = tasks.register('buildMinecraft26_3', Exec) {
-	dependsOn buildMinecraft26_2
-	commandLine(wrapperCommand
-			+ ['build', '-Pminecraft_version=26.3', '--console=plain']
-			+ forwardedBuildArguments)
+
+// Each target builds into its own directory, so every target can clean before it builds without deleting
+// the jars of the targets before it. The default target's clean also removes build/mc*, which is why it
+// runs first.
+def previousTargetBuild = null
+minecraftTargets.keySet().eachWithIndex { minecraftTarget, index ->
+	def prerequisite = previousTargetBuild
+	previousTargetBuild = tasks.register("buildMinecraft${minecraftTarget.replace('.', '_')}", Exec) {
+		if (prerequisite != null) dependsOn prerequisite
+		commandLine(wrapperCommand
+				+ ['clean', 'build', 'compileGametestJava', "-Pminecraft_version=${minecraftTarget}",
+				   "-PtestScope=${index == 0 ? 'all' : 'target'}", '--console=plain']
+				+ forwardedBuildArguments)
+	}
 }
 tasks.register('buildAllTargets') {
 	group = 'build'
 	description = 'Builds and tests every supported Minecraft target serially.'
-	dependsOn buildMinecraft26_3
+	dependsOn previousTargetBuild
 }
 
 def previousSmokeTask = null
@@ -104,12 +114,46 @@ repositories {
 	mavenCentral()
 }
 
-def targetAccessWidener = file(targetMinecraft == '26.3'
-		? 'src/client-26.3/resources/waypointer.accesswidener'
-		: 'src/main/resources/waypointer.accesswidener')
-sourceSets.main.resources.exclude('waypointer.accesswidener')
-if (targetMinecraft == '26.3') {
-	sourceSets.main.resources.exclude('assets/waypointer/shaders/core/*')
+// Renderpearl (26.3) targets get the shaders and the access widener of src/main/resources rewritten line by line:
+// shaders become Vulkan-style GLSL (separate shader objects, #include, explicit in/out locations numbered in order
+// per stage, gl_VertexIndex) and the access widener names the renderpearl RenderPipeline.
+def renderPearlShaders = ['assets/waypointer/shaders/**/*.vsh', 'assets/waypointer/shaders/**/*.fsh']
+def renderPearlLineTransform = { String path, String lineEnding ->
+	if (path.endsWith('.accesswidener')) {
+		return { String line -> line.replace('Lcom/mojang/blaze3d/pipeline/RenderPipeline', 'Lcom/mojang/renderpearl/api/pipeline/RenderPipeline') }
+	}
+	def declaration = Pattern.compile('^((?:(?:noperspective|flat|smooth|centroid)\\s+)*)(in|out)(\\s+\\w+\\s+\\w+\\s*;.*)$')
+	def nextLocation = [in: 0, out: 0]
+	return { String line ->
+		if (line.startsWith('#version')) {
+			// The copy filter strips each line's ending and adds it back after the returned text.
+			return line + lineEnding + '#extension GL_ARB_separate_shader_objects : require'
+		}
+		line = line.replaceFirst('^#moj_import\\b', '#include').replaceAll('\\bgl_VertexID\\b', 'gl_VertexIndex')
+		def matcher = declaration.matcher(line)
+		if (!matcher.matches()) return line
+		def direction = matcher.group(2)
+		"layout(location = ${nextLocation[direction]++}) ${matcher.group(1)}${direction}${matcher.group(3)}".toString()
+	}
+}
+def renderPearlResources = { CopySpec spec ->
+	if (!usesRenderPearl) return
+	spec.filesMatching(renderPearlShaders + ['waypointer.accesswidener']) { FileCopyDetails details ->
+		def lineEnding = details.file.getText('UTF-8').contains('\r\n') ? '\r\n' : '\n'
+		details.filter(renderPearlLineTransform(details.path, lineEnding))
+	}
+}
+def targetAccessWidener = file('src/main/resources/waypointer.accesswidener')
+if (usesRenderPearl) {
+	// Loom reads the access widener while the build is configured, before any task runs, so it is written here.
+	def transform = renderPearlLineTransform('waypointer.accesswidener', '\n')
+	def text = targetAccessWidener.getText('UTF-8').readLines().collect(transform).join('\n') + '\n'
+	def generated = layout.buildDirectory.file('generated/renderpearl/waypointer.accesswidener').get().asFile
+	if (!generated.isFile() || generated.getText('UTF-8') != text) {
+		generated.parentFile.mkdirs()
+		generated.setText(text, 'UTF-8')
+	}
+	targetAccessWidener = generated
 }
 
 loom {
@@ -136,8 +180,10 @@ fabricApi {
 	}
 }
 
+// Loom puts the client gametest run directory at <project>/build/run/clientGameTest for every target.
+def clientGameTestRunDir = layout.projectDirectory.dir('build/run/clientGameTest')
 def retainLaunchLogs = tasks.register('retainLaunchLogs', Sync) {
-	from(layout.buildDirectory.dir('run/clientGameTest')) {
+	from(clientGameTestRunDir) {
 		include 'logs/**', 'crash-reports/**', 'screenshots/**', 'shader-test.json'
 	}
 	into layout.buildDirectory.dir("reports/${shaderPack.isPresent() ? 'shaders' : 'launch'}/${targetMinecraft}")
@@ -154,45 +200,43 @@ tasks.named('runClientGameTest') {
 		// Synthetic renderer benchmark (src/gametest/.../RenderBench.java); run it through
 		// `devstore bench` so the numbers come from a calm machine.
 		systemProperty 'waypointer.test.renderBench', layout.buildDirectory.dir('reports/render-bench').get().asFile.absolutePath
-		systemProperty 'waypointer.test.singleplayerZone', 'crystal_hollows'
 	}
 	if (providers.gradleProperty('perfProbe').isPresent()) {
 		def probeSource = file(providers.gradleProperty('perfProbe').get())
 		def reports = layout.buildDirectory.dir('reports/perf').get().asFile
 		systemProperty 'waypointer.test.perfProbe', reports.absolutePath
-		systemProperty 'waypointer.test.singleplayerZone', 'crystal_hollows'
 		jvmArgs "-XX:StartFlightRecording=filename=${new File(reports, 'waypointer.jfr').absolutePath},settings=profile,jdk.ExecutionSample#period=1ms,dumponexit=true"
 		doFirst {
 			reports.mkdirs()
-			def config = new File(layout.buildDirectory.dir('run/clientGameTest').get().asFile, 'config/waypointer')
+			def config = clientGameTestRunDir.dir('config/waypointer').asFile
 			config.mkdirs()
 			['waypoints.json', 'config.json', 'dungeon_rooms.json'].each { name ->
 				def from = new File(probeSource, name)
 				if (from.isFile()) Files.copy(from.toPath(), new File(config, name).toPath(),
-						java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+						StandardCopyOption.REPLACE_EXISTING)
 			}
 		}
 	}
 	if (shaderPack.isPresent()) {
 		systemProperty 'waypointer.test.shaders', 'true'
 		doFirst {
-			def runDir = layout.buildDirectory.dir('run/clientGameTest').get().asFile
+			def runDir = clientGameTestRunDir.asFile
 			def packs = new File(runDir, 'shaderpacks')
 			packs.mkdirs()
 
 			def staged = new File(packs, 'waypointer-test.zip')
-			Files.copy(shaderPack.get().toPath(), staged.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+			Files.copy(shaderPack.get().toPath(), staged.toPath(), StandardCopyOption.REPLACE_EXISTING)
 			def irisConfig = new File(runDir, 'config/iris.properties')
 			irisConfig.parentFile.mkdirs()
 			irisConfig.setText('enableShaders=true\nshaderPack=waypointer-test.zip\n', 'UTF-8')
 			new File(runDir, 'shader-test.json').setText(JsonOutput.prettyPrint(JsonOutput.toJson([
-					minecraft: targetMinecraft, iris: shaderTestMods[targetMinecraft].iris,
-					sodium: shaderTestMods[targetMinecraft].sodium, shaderPack: shaderPack.get().name,
+					minecraft: targetMinecraft, iris: target.shaderTestMods.iris,
+					sodium: target.shaderTestMods.sodium, shaderPack: shaderPack.get().name,
 					sha256: MessageDigest.getInstance('SHA-256').digest(staged.bytes).encodeHex().toString()
 			])) + '\n', 'UTF-8')
 		}
 		doLast {
-			def log = layout.buildDirectory.file('run/clientGameTest/logs/latest.log').get().asFile
+			def log = clientGameTestRunDir.file('logs/latest.log').asFile
 			if (!log.isFile()) throw new GradleException('Shader smoke test did not produce a client log')
 			def failures = log.readLines('UTF-8').findAll {
 				it =~ /(?i)(Could not (allocate|prepare|render|submit).*(preview|inspector)|Waypointer GPU overlay failed|Iris rejected pipeline|Failed to (compile|link).*shader|Shader compilation failed|Failed to create shader rendering pipeline)/
@@ -202,48 +246,74 @@ tasks.named('runClientGameTest') {
 	}
 }
 
-def renderPearlImports = [
-	'com.mojang.blaze3d.pipeline.': 'com.mojang.renderpearl.api.pipeline.',
-	'com.mojang.blaze3d.buffers.Gpu': 'com.mojang.renderpearl.api.buffers.Gpu',
-	'com.mojang.blaze3d.textures.': 'com.mojang.renderpearl.api.textures.',
-	'com.mojang.blaze3d.systems.CommandEncoder': 'com.mojang.renderpearl.api.commands.CommandEncoder',
-	'com.mojang.blaze3d.systems.RenderPass': 'com.mojang.renderpearl.api.commands.RenderPass',
-	'com.mojang.blaze3d.platform.CompareOp': 'com.mojang.renderpearl.api.pipeline.CompareOp'
+// Renderpearl (26.3) moved part of com.mojang.blaze3d. The shared sources keep the blaze3d names; renderpearl
+// targets compile a copy with those names rewritten, anywhere on a line (imports, fully-qualified names,
+// static imports). Each entry is [old package, regex of the classes that moved, new package]; classes the
+// regex does not match stayed where they were. The copy keeps every line in place, so a compiler error at
+// build/mc<version>/generated/relocated-sources/<set>/X.java:N is line N of src/<set>/java/X.java.
+def renderPearlRelocations = [
+		['com.mojang.blaze3d.pipeline', '(?!RenderTarget\\b)[A-Z]\\w*', 'com.mojang.renderpearl.api.pipeline'],
+		['com.mojang.blaze3d.buffers', 'Gpu\\w*', 'com.mojang.renderpearl.api.buffers'],
+		['com.mojang.blaze3d.textures', '[A-Z]\\w*', 'com.mojang.renderpearl.api.textures'],
+		['com.mojang.blaze3d.systems', '(?:CommandEncoder|RenderPass)\\b', 'com.mojang.renderpearl.api.commands'],
+		['com.mojang.blaze3d.systems', '(?:GpuDevice|DeviceInfo)\\b', 'com.mojang.renderpearl.api.device'],
+		['com.mojang.blaze3d.platform', 'CompareOp\\b', 'com.mojang.renderpearl.api.pipeline'],
+		['com.mojang.blaze3d', 'IndexType\\b', 'com.mojang.renderpearl.api.pipeline'],
 ]
-if (targetMinecraft == '26.3') {
-	['client', 'test', 'gametest'].each { sourceSetName ->
+def relocationPatterns = renderPearlRelocations.collect { from, classes, to ->
+	[Pattern.compile('\\b' + Pattern.quote(from + '.') + "(${classes})"), to + '.']
+}
+// A wildcard import of a package that lost classes cannot be rewritten one class at a time.
+def unrelocatableWildcard = Pattern.compile('^\\s*import\\s+(?:static\\s+)?(?:'
+		+ renderPearlRelocations.collect { Pattern.quote(it[0]) }.join('|') + ')\\.\\*\\s*;')
+
+['client', 'test', 'gametest'].each { sourceSetName ->
+	if (usesRenderPearl) {
 		def original = file("src/${sourceSetName}/java")
-		def generated = layout.buildDirectory.dir("generated/26.3/${sourceSetName}")
-		def prepare = tasks.register("prepare${sourceSetName.capitalize()}RenderPearlImports", Sync) {
+		def generated = layout.buildDirectory.dir("generated/relocated-sources/${sourceSetName}")
+		def prepare = tasks.register("prepare${sourceSetName.capitalize()}RenderPearlSources", Sync) {
 			from original
 			into generated
-			inputs.property('relocatedImports', renderPearlImports)
+			inputs.property('relocations', renderPearlRelocations)
 			filter { String line ->
-				if (line.startsWith('import ') && !line.contains('pipeline.RenderTarget;')) {
-					renderPearlImports.each { before, after -> line = line.replace(before, after) }
+				relocationPatterns.each { pattern, replacement ->
+					line = pattern.matcher(line).replaceAll(java.util.regex.Matcher.quoteReplacement(replacement) + '$1')
 				}
 				line
+			}
+			doLast {
+				def problems = []
+				fileTree(generated).matching { include '**/*.java' }.each { source ->
+					source.readLines('UTF-8').eachWithIndex { line, index ->
+						if (unrelocatableWildcard.matcher(line).find()
+								|| relocationPatterns.any { pattern, ignored -> pattern.matcher(line).find() }) {
+							def relative = generated.get().asFile.toPath().relativize(source.toPath())
+							problems << "src/${sourceSetName}/java/${relative.toString().replace(File.separatorChar, '/' as char)}:${index + 1}: ${line.trim()}"
+						}
+					}
+				}
+				if (!problems.isEmpty()) {
+					throw new GradleException('These lines still name a package renderpearl moved; import the classes '
+							+ 'one by one or extend renderPearlRelocations in build.gradle:\n' + problems.join('\n'))
+				}
 			}
 		}
 		sourceSets.named(sourceSetName) { java.setSrcDirs([prepare]) }
 	}
-} else {
-	sourceSets.client.java.srcDir('src/client-legacy/java')
+	// This version's own sources: src/client-<version>, src/test-<version>, src/gametest-<version>.
+	sourceSets.named(sourceSetName) { java.srcDir("src/${sourceSetName}-${targetMinecraft}/java") }
 }
-sourceSets.client.java.srcDir("src/client-${targetMinecraft}/java")
-sourceSets.test.java.srcDir(targetMinecraft == '26.3' ? 'src/test-26.3/java' : 'src/test-legacy/java')
-sourceSets.gametest.java.srcDir(targetMinecraft == '26.3' ? 'src/gametest-26.3/java' : 'src/gametest-legacy/java')
 
 def remoteLocaleDirectory = layout.projectDirectory.dir('translations/lang')
-def generatedRemoteLocaleResources = layout.buildDirectory.dir('generated/remote-locale-resources')
-def remoteLocaleManifest = generatedRemoteLocaleResources.map {
-	it.file('assets/waypointer/i18n/remote-locales.json')
-}
+// Shared by every target: the manifest does not depend on the Minecraft version, and tests read it from here.
+def generatedRemoteLocaleResources = layout.projectDirectory.dir('build/generated/remote-locale-resources')
+def remoteLocaleManifest = generatedRemoteLocaleResources.file('assets/waypointer/i18n/remote-locales.json')
 
 def generateRemoteLocaleManifest = tasks.register('generateRemoteLocaleManifest') {
 	def localeFiles = fileTree(remoteLocaleDirectory) {
 		include '*.json'
 	}
+	def projectDirectory = layout.projectDirectory.asFile
 	inputs.files(localeFiles).withPathSensitivity(PathSensitivity.RELATIVE)
 	inputs.property('translationCommit', requestedTranslationCommit.orElse(''))
 	outputs.file(remoteLocaleManifest)
@@ -255,33 +325,60 @@ def generateRemoteLocaleManifest = tasks.register('generateRemoteLocaleManifest'
 			throw new GradleException('translationCommit must be a lowercase 40-character Git commit SHA')
 		}
 
-		def catalogs = new TreeMap<String, Object>()
-		localeFiles.files.sort { left, right -> left.name <=> right.name }.each { localeFile ->
-			def locale = localeFile.name.substring(0, localeFile.name.length() - '.json'.length())
-			if (!(locale ==~ /[a-z0-9]+(?:_[a-z0-9]+)*/)) {
+		def sortedFiles = localeFiles.files.sort { left, right -> left.name <=> right.name }
+		sortedFiles.each { localeFile ->
+			if (!(localeFile.name ==~ /[a-z0-9]+(?:_[a-z0-9]+)*\.json/)) {
 				throw new GradleException("Unsafe locale filename: ${localeFile.name}")
 			}
 			if (!localeFile.isFile() || Files.isSymbolicLink(localeFile.toPath())) {
 				throw new GradleException("Locale must be a regular non-symlink file: ${localeFile}")
 			}
+		}
 
-			byte[] bytes = localeFile.bytes
-			if (enabled) {
-				byte[] committedBytes
-				try {
-					committedBytes = providers.exec {
-						commandLine 'git', 'show', "${commit}:translations/lang/${localeFile.name}"
-					}.standardOutput.asBytes.get()
-				} catch (Exception failure) {
-					throw new GradleException(
-							"Could not read translations/lang/${localeFile.name} from ${commit}", failure)
+		if (enabled) {
+			// One ls-tree for the committed blobs and one hash-object for the working tree, instead of a git
+			// process per locale. --no-filters hashes the raw bytes, so a line-ending conversion is a mismatch.
+			def committed = [:]
+			def tree
+			try {
+				tree = providers.exec {
+					workingDir projectDirectory
+					commandLine 'git', 'ls-tree', '-z', commit, '--', 'translations/lang/'
+				}.standardOutput.asText.get()
+			} catch (Exception failure) {
+				throw new GradleException("Could not list translations/lang at ${commit}", failure)
+			}
+			tree.split('\u0000').findAll { !it.isEmpty() }.each { entry ->
+				def (meta, path) = entry.split('\t', 2) as List
+				def (mode, type, blob) = meta.split(' ') as List
+				if (type == 'blob' && mode == '100644') committed[path.substring(path.lastIndexOf('/') + 1)] = blob
+			}
+			def working
+			try {
+				working = providers.exec {
+					workingDir projectDirectory
+					commandLine(['git', 'hash-object', '--no-filters', '--']
+							+ sortedFiles.collect { "translations/lang/${it.name}" })
+				}.standardOutput.asText.get().readLines()
+			} catch (Exception failure) {
+				throw new GradleException('Could not hash the working-tree locale files', failure)
+			}
+			sortedFiles.eachWithIndex { localeFile, index ->
+				def blob = committed[localeFile.name]
+				if (blob == null) {
+					throw new GradleException("translations/lang/${localeFile.name} is not committed at ${commit}")
 				}
-				if (!Arrays.equals(bytes, committedBytes)) {
+				if (blob != working[index].trim()) {
 					throw new GradleException(
 							"Working-tree locale differs from ${commit}: translations/lang/${localeFile.name}")
 				}
 			}
+		}
 
+		def catalogs = new TreeMap<String, Object>()
+		sortedFiles.each { localeFile ->
+			byte[] bytes = localeFile.bytes
+			def locale = localeFile.name.substring(0, localeFile.name.length() - '.json'.length())
 			def digest = MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
 			catalogs.put(locale, [sha256: digest, bytes: bytes.length])
 		}
@@ -297,26 +394,30 @@ def generateRemoteLocaleManifest = tasks.register('generateRemoteLocaleManifest'
 				pathTemplate: 'translations/lang/{locale}.json',
 				locales     : catalogs
 		]
-		def output = remoteLocaleManifest.get().asFile
+		def output = remoteLocaleManifest.asFile
 		output.parentFile.mkdirs()
-		output.setText(JsonOutput.prettyPrint(JsonOutput.toJson(manifest)) + System.lineSeparator(), 'UTF-8')
+		// '\n' on every OS, so the jar is byte-identical whichever machine builds the commit.
+		def json = JsonOutput.prettyPrint(JsonOutput.toJson(manifest)).replace('\r\n', '\n') + '\n'
+		output.bytes = json.getBytes(StandardCharsets.UTF_8)
 	}
 }
 
-sourceSets.main.resources.srcDir(generatedRemoteLocaleResources)
+sourceSets.main.resources.srcDir(files(generatedRemoteLocaleResources).builtBy(generateRemoteLocaleManifest))
 tasks.withType(Jar).configureEach {
 	if (name == 'sourcesJar') dependsOn generateRemoteLocaleManifest
 }
 
 dependencies {
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	minecraft "com.mojang:minecraft:${targetMinecraft}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	implementation "net.fabricmc.fabric-api:fabric-api:${target.fabricApi}"
 	implementation "net.hypixel:mod-api:${project.hypixel_mod_api_version}"
+	// Hypixel Mod API 1.0.2 as a Fabric mod (Modrinth project 1A2mKfBx, version SlqCF6Or), so gametests load it.
 	gametestRuntimeOnly 'maven.modrinth:1A2mKfBx:SlqCF6Or'
 	if (shaderPack.isPresent()) {
-		gametestRuntimeOnly "maven.modrinth:iris:${shaderTestMods[targetMinecraft].iris}"
-		gametestRuntimeOnly "maven.modrinth:sodium:${shaderTestMods[targetMinecraft].sodium}"
+		// Modrinth version ids; gradle/minecraft-targets.json names the versions they point at.
+		gametestRuntimeOnly "maven.modrinth:iris:${target.shaderTestMods.iris}"
+		gametestRuntimeOnly "maven.modrinth:sodium:${target.shaderTestMods.sodium}"
 	}
 
 	include implementation('org.brotli:dec:0.1.2')
@@ -326,8 +427,10 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-def optInTestProperties = ['coleweight.file', 'v10.corpus', 'v10.regen']
+def optInTestProperties = ['coleweight.file', 'v10.corpus']
 tasks.withType(Test).configureEach {
+	// Tests that read repository files should resolve them against this instead of the working directory.
+	systemProperty 'waypointer.projectDir', layout.projectDirectory.asFile.absolutePath
 
 	optInTestProperties.each { prop ->
 		def value = providers.gradleProperty(prop)
@@ -336,9 +439,82 @@ tasks.withType(Test).configureEach {
 	}
 }
 
+// Top-level test classes that reference client classes, Minecraft client or render classes, the
+// version-specific test sources, or (transitively) another such test class. Read from the compiled classes.
+def targetSpecificTestClasses = { FileCollection testClassDirs, FileCollection clientClassDirs, Set<String> variantTestClasses ->
+	def topLevel = { File root, File classFile ->
+		def relative = root.toPath().relativize(classFile.toPath()).toString().replace(File.separatorChar, '/' as char)
+		relative = relative.substring(0, relative.length() - '.class'.length())
+		int nested = relative.indexOf('$')
+		nested < 0 ? relative : relative.substring(0, nested)
+	}
+	def classFiles = { FileCollection roots, Closure action ->
+		roots.files.findAll { it.isDirectory() }.each { root ->
+			root.eachFileRecurse(groovy.io.FileType.FILES) { if (it.name.endsWith('.class')) action(root, it) }
+		}
+	}
+	Set<String> clientClasses = new HashSet<>()
+	classFiles(clientClassDirs) { root, file -> clientClasses << topLevel(root, file) }
+
+	def ownReference = Pattern.compile('com/babbur/waypointer/[A-Za-z0-9_/$]+')
+	def versionedReference = Pattern.compile('net/minecraft/client/|com/mojang/blaze3d/|com/mojang/renderpearl/')
+	Map<String, Set<String>> references = [:].withDefault { new HashSet<String>() }
+	Set<String> selected = new HashSet<>()
+	classFiles(testClassDirs) { root, file ->
+		def name = topLevel(root, file)
+		def text = new String(file.bytes, StandardCharsets.ISO_8859_1)
+		def matcher = ownReference.matcher(text)
+		while (matcher.find()) {
+			def reference = matcher.group()
+			int nested = reference.indexOf('$')
+			references[name] << (nested < 0 ? reference : reference.substring(0, nested))
+		}
+		if (name in variantTestClasses || versionedReference.matcher(text).find()
+				|| references[name].any { it in clientClasses }) {
+			selected << name
+		}
+	}
+	boolean grew = true
+	while (grew) {
+		grew = false
+		references.each { name, used ->
+			if (!(name in selected) && used.any { it in selected }) {
+				selected << name
+				grew = true
+			}
+		}
+	}
+	selected
+}
+
 test {
 	useJUnitPlatform()
 	finalizedBy tasks.named('jacocoTestReport')
+	inputs.property('testScope', testScope)
+	if (testScope == 'target') {
+		def variantTestSources = file("src/test-${targetMinecraft}/java")
+		def variantTestClasses = variantTestSources.isDirectory()
+				? fileTree(variantTestSources).matching { include '**/*.java' }.files.collect {
+					def relative = variantTestSources.toPath().relativize(it.toPath()).toString()
+					relative.substring(0, relative.length() - '.java'.length()).replace(File.separatorChar, '/' as char)
+				} as Set
+				: [] as Set
+		def clientClassDirs = sourceSets.client.output.classesDirs
+		def testClassDirs = sourceSets.test.output.classesDirs
+		Set<String> selected = null
+		include { FileTreeElement element ->
+			if (element.directory) return true
+			if (selected == null) {
+				selected = targetSpecificTestClasses(testClassDirs, clientClassDirs, variantTestClasses)
+				logger.lifecycle("testScope=target: running ${selected.size()} client or version-specific test classes")
+			}
+			def path = element.relativePath.pathString
+			if (!path.endsWith('.class')) return false
+			path = path.substring(0, path.length() - '.class'.length())
+			int nested = path.indexOf('$')
+			selected.contains(nested < 0 ? path : path.substring(0, nested))
+		}
+	}
 }
 
 tasks.register('validateV10Corpus', Test) {
@@ -362,82 +538,72 @@ tasks.register('validateV10Corpus', Test) {
 	}
 }
 
-tasks.register('buildFlameOfWarPack', Test) {
+tasks.register('regenerateV10Goldens', JavaExec) {
+	group = 'codec'
+	description = 'Rewrites the committed V10 golden fixtures from the current codec. Review the diff before committing.'
+	dependsOn tasks.named('testClasses')
+	classpath = sourceSets.test.runtimeClasspath
+	mainClass = 'com.babbur.waypointer.codec.V10GoldenRegeneration'
+	args layout.projectDirectory.dir('src/test/resources/fixtures').asFile.absolutePath
+}
+
+tasks.register('buildFlameOfWarPack', JavaExec) {
 	group = 'dungeons'
 	description = 'Builds the FlameOfWar room pack from SecretRoutes fowroutes.json and Skyblocker room secrets.'
 	dependsOn tasks.named('testClasses')
-	testClassesDirs = sourceSets.test.output.classesDirs
 	classpath = sourceSets.test.runtimeClasspath
-	useJUnitPlatform()
-	filter {
-		includeTestsMatching 'com.babbur.waypointer.dungeon.data.FlameOfWarPackTest.writePack'
-	}
-	outputs.upToDateWhen { false }
-	testLogging.showStandardStreams = true
-	['fow.routes', 'fow.secrets', 'fow.out', 'fow.snap'].each { name ->
-		def value = providers.gradleProperty(name).orElse('').get()
-		if (!value.isEmpty()) systemProperty name, value
-	}
-	doFirst {
-		if (!providers.gradleProperty('fow.routes').isPresent() || !providers.gradleProperty('fow.secrets').isPresent()
-				|| !providers.gradleProperty('fow.out').isPresent()) {
+	mainClass = 'com.babbur.waypointer.dungeon.data.FlameOfWarPack'
+	def routes = providers.gradleProperty('fow.routes')
+	def secrets = providers.gradleProperty('fow.secrets')
+	def out = providers.gradleProperty('fow.out')
+	def snap = providers.gradleProperty('fow.snap').map { it.isEmpty() || it.toBoolean() }.orElse(false)
+	argumentProviders.add({
+		if (!routes.isPresent() || !secrets.isPresent() || !out.isPresent()) {
 			throw new GradleException('buildFlameOfWarPack requires -Pfow.routes=<fowroutes.json> '
-					+ '-Pfow.secrets=<Skyblocker dungeons/catacombs folder> -Pfow.out=<output folder>')
+					+ '-Pfow.secrets=<Skyblocker dungeons/catacombs folder> -Pfow.out=<output folder> [-Pfow.snap]')
 		}
+		def args = [file(routes.get()).absolutePath, file(secrets.get()).absolutePath, file(out.get()).absolutePath]
+		snap.get() ? args + '--snap' : args
+	} as CommandLineArgumentProvider)
+}
+
+// Resolves every configuration, including the ones only run tasks use (natives, gametest mods), so
+// `--write-verification-metadata sha256 ... resolveAllDependencies` records them in gradle/verification-metadata.xml.
+tasks.register('resolveAllDependencies') {
+	group = 'help'
+	description = 'Downloads every dependency of every configuration.'
+	def resolvable = configurations.matching { it.canBeResolved }
+	doLast {
+		resolvable.each { it.incoming.artifactView { lenient = true }.files.files }
 	}
 }
 
-tasks.register('benchmarkShares', Test) {
-	group = 'verification'
-	description = 'Prints share sizes for v10 and v11 on a route corpus and the FlameOfWar rooms.'
-	dependsOn tasks.named('testClasses')
-	testClassesDirs = sourceSets.test.output.classesDirs
-	classpath = sourceSets.test.runtimeClasspath
-	useJUnitPlatform()
-	filter {
-		includeTestsMatching 'com.babbur.waypointer.codec.ShareSizeBenchmarkTest'
-		includeTestsMatching 'com.babbur.waypointer.codec.ShareTuningTest'
-	}
-	outputs.upToDateWhen { false }
-	testLogging.showStandardStreams = true
-	maxHeapSize = '2g'
-	['share.corpus', 'share.dungeons', 'share.tune', 'share.cv', 'share.train'].each { name ->
-		def value = providers.gradleProperty(name).orElse('').get()
-		if (!value.isEmpty()) systemProperty name, value
-	}
-}
+def modMetadata = [
+		version                   : project.version.toString(),
+		minecraft_dependency      : target.minecraftRange,
+		fabric_api_dependency     : target.fabricApiRange,
+		loader_dependency         : ">=${project.loader_minimum_version}".toString(),
+		java_dependency           : ">=${javaVersion}".toString(),
+		hypixel_mod_api_dependency: ">=${project.hypixel_mod_api_version}".toString()
+]
 
 processResources {
-	from(targetAccessWidener)
-	if (targetMinecraft == '26.3') {
-		from('src/client-26.3/resources') { exclude('waypointer.accesswidener') }
-	}
+	renderPearlResources(it)
 	dependsOn generateRemoteLocaleManifest
-	inputs.property "version", project.version
-	inputs.property "minecraft_dependency", target.dependency
-	inputs.property "fabric_api_dependency", target.fabricApiDependency
+	inputs.properties(modMetadata)
 
 	filesMatching("fabric.mod.json") {
-		expand "version": inputs.properties.version,
-				"minecraft_dependency": inputs.properties.minecraft_dependency,
-				"fabric_api_dependency": inputs.properties.fabric_api_dependency
+		expand modMetadata
 	}
 }
 
 tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
+	it.options.release = javaVersion
 	it.options.compilerArgs += ['-Xlint:deprecation', '-Xlint:unchecked', '-Werror']
 }
 
-jacocoTestReport {
-	dependsOn tasks.named('test')
-	sourceSets sourceSets.main, sourceSets.client
-	reports {
-		xml.required = true
-		html.required = true
-	}
-}
-
+// Classes that only run with a real GPU device (gametests); unit tests cannot reach them, so both the report
+// and the gate leave them out.
 def gpuOnlyClasses = [
 		'com/babbur/waypointer/render/gpu/OverlayRenderer*',
 		'com/babbur/waypointer/render/gpu/OverlayPass*',
@@ -447,26 +613,34 @@ def gpuOnlyClasses = [
 		'com/babbur/waypointer/render/gpu/RenderPassTextureBinder*',
 		'com/babbur/waypointer/render/gpu/*Compat*'
 ]
-
-jacocoTestCoverageVerification {
+tasks.withType(JacocoReportBase).configureEach {
 	dependsOn tasks.named('test')
 	sourceSets sourceSets.main, sourceSets.client
-	afterEvaluate {
-		classDirectories.setFrom(files(classDirectories.files.collect {
-			fileTree(dir: it, exclude: gpuOnlyClasses)
-		}))
+	classDirectories.setFrom(files(sourceSets.main.output.classesDirs, sourceSets.client.output.classesDirs)
+			.asFileTree.matching { exclude gpuOnlyClasses })
+}
+
+jacocoTestReport {
+	reports {
+		xml.required = true
+		html.required = true
 	}
+}
+
+jacocoTestCoverageVerification {
+	// The gate describes the whole suite; a target-scope run only executes part of it.
+	onlyIf { testScope == 'all' }
 	violationRules {
 		rule {
 			limit {
 				counter = 'LINE'
 				value = 'COVEREDRATIO'
-				minimum = 0.52
+				minimum = 0.59
 			}
 			limit {
 				counter = 'BRANCH'
 				value = 'COVEREDRATIO'
-				minimum = 0.445
+				minimum = 0.52
 			}
 		}
 	}
@@ -480,18 +654,12 @@ java {
 	withSourcesJar()
 
 	toolchain {
-		languageVersion = JavaLanguageVersion.of(25)
+		languageVersion = JavaLanguageVersion.of(javaVersion)
 	}
-
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
 }
 
 tasks.named('sourcesJar', Jar) {
-	from(targetAccessWidener)
-	if (targetMinecraft == '26.3') {
-		from('src/client-26.3/resources') { exclude('waypointer.accesswidener') }
-	}
+	renderPearlResources(it)
 	archiveFileName = "${releaseArchiveBase}-sources.jar"
 }
 
@@ -502,16 +670,4 @@ jar {
 		rename { "${it}_${inputs.properties.archivesName}" }
 	}
 	from("THIRD_PARTY_NOTICES.md")
-}
-
-publishing {
-	publications {
-		create("mavenJava", MavenPublication) {
-			artifactId = project.archives_base_name
-			from components.java
-		}
-	}
-
-	repositories {
-	}
 }

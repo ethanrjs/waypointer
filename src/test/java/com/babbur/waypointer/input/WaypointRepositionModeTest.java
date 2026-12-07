@@ -12,8 +12,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.block.Blocks;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,6 +21,9 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WaypointRepositionModeTest {
+
+    /** A fresh edit mode per test (JUnit makes a new instance for each). */
+    private final WaypointRepositionMode mode = new WaypointRepositionMode(null, null);
 
     @Test
     void placementAcceptsAirAndKeepsTheHitBlockAtBoundaryFaces() {
@@ -37,7 +38,7 @@ class WaypointRepositionModeTest {
         assertEquals(new BlockPos(2, 70, 3), WaypointRepositionMode.placementBlock(topFace));
         assertEquals(new WaypointRepositionMode.PreciseTarget(40, 1136, 56),
                 WaypointRepositionMode.placementPrecise(topFace));
-        assertFalse(WaypointRepositionMode.handleRightClick(null));
+        assertFalse(mode.handleRightClick(null));
     }
 
     private static void bootstrapMinecraftRegistriesForBlocks() {
@@ -45,23 +46,14 @@ class WaypointRepositionModeTest {
         Bootstrap.bootStrap();
     }
 
-    @BeforeEach
-    void resetBeforeTest() {
-        WaypointRepositionMode.setEditModeEnabled(null, null, false);
-    }
-
-    @AfterEach
-    void resetAfterTest() {
-        WaypointRepositionMode.setEditModeEnabled(null, null, false);
-    }
 
     @Test
     void toggleEditModeRequiresLoadedRuntimeCollaborators() {
-        assertFalse(WaypointRepositionMode.toggleEditMode(null, new WaypointerConfig()));
-        assertFalse(WaypointRepositionMode.isEditModeEnabled());
+        assertFalse(mode.toggleEditMode(null, new WaypointerConfig()));
+        assertFalse(mode.isEditModeEnabled());
 
-        assertFalse(WaypointRepositionMode.toggleEditMode(new ActiveGroupManager(), null));
-        assertFalse(WaypointRepositionMode.isEditModeEnabled());
+        assertFalse(mode.toggleEditMode(new ActiveGroupManager(), null));
+        assertFalse(mode.isEditModeEnabled());
     }
 
     @Test
@@ -69,11 +61,11 @@ class WaypointRepositionModeTest {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointerConfig config = new WaypointerConfig();
 
-        assertTrue(WaypointRepositionMode.toggleEditMode(manager, config));
-        assertTrue(WaypointRepositionMode.isEditModeEnabled());
+        assertTrue(mode.toggleEditMode(manager, config));
+        assertTrue(mode.isEditModeEnabled());
 
-        assertFalse(WaypointRepositionMode.toggleEditMode(manager, config));
-        assertFalse(WaypointRepositionMode.isEditModeEnabled());
+        assertFalse(mode.toggleEditMode(manager, config));
+        assertFalse(mode.isEditModeEnabled());
     }
 
     @Test
@@ -114,17 +106,17 @@ class WaypointRepositionModeTest {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointerConfig config = new WaypointerConfig();
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, true);
-        assertTrue(WaypointRepositionMode.isEditModeEnabled());
+        mode.setEditModeEnabled(manager, config, true);
+        assertTrue(mode.isEditModeEnabled());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, true);
-        assertTrue(WaypointRepositionMode.isEditModeEnabled());
+        mode.setEditModeEnabled(manager, config, true);
+        assertTrue(mode.isEditModeEnabled());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, false);
-        assertFalse(WaypointRepositionMode.isEditModeEnabled());
+        mode.setEditModeEnabled(manager, config, false);
+        assertFalse(mode.isEditModeEnabled());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, false);
-        assertFalse(WaypointRepositionMode.isEditModeEnabled());
+        mode.setEditModeEnabled(manager, config, false);
+        assertFalse(mode.isEditModeEnabled());
     }
 
     @Test
@@ -139,9 +131,9 @@ class WaypointRepositionModeTest {
 
         assertEquals(firstRoute, manager.getOrCreateActiveGroup());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, editedRoute, true);
+        mode.setEditModeEnabled(manager, config, editedRoute, true);
 
-        assertEquals(editedRoute, WaypointRepositionMode.editModeAddTarget(manager));
+        assertEquals(editedRoute, mode.editModeAddTarget(manager));
     }
 
     @Test
@@ -159,14 +151,14 @@ class WaypointRepositionModeTest {
 
         assertEquals(List.of(shownBefore, editedRoute), manager.activeGroups());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, editedRoute, true);
+        mode.setEditModeEnabled(manager, config, editedRoute, true);
 
         assertEquals(List.of(editedRoute), manager.activeGroups());
         assertTrue(shownBefore.enabled());
         assertTrue(editedRoute.enabled());
         assertFalse(hiddenBefore.enabled());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, false);
+        mode.setEditModeEnabled(manager, config, false);
 
         assertEquals(List.of(shownBefore, editedRoute), manager.activeGroups());
         assertTrue(shownBefore.enabled());
@@ -185,12 +177,12 @@ class WaypointRepositionModeTest {
         manager.add(editedRoute);
         manager.onZoneChanged(Zone.fromId("hub"));
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, editedRoute, true);
+        mode.setEditModeEnabled(manager, config, editedRoute, true);
 
         assertEquals(List.of(editedRoute), manager.activeGroups());
         assertFalse(editedRoute.enabled());
 
-        WaypointRepositionMode.setEditModeEnabled(manager, config, false);
+        mode.setEditModeEnabled(manager, config, false);
 
         assertEquals(List.of(shownBefore), manager.activeGroups());
         assertFalse(editedRoute.enabled());

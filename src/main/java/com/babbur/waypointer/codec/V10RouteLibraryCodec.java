@@ -48,40 +48,40 @@ final class V10RouteLibraryCodec {
         }
         WaypointCodec.validateEncodeInputForV10(groups, options);
         metadata.validateForGroups(groups);
-        byte[] route = WaypointCodec.encodeV10GeneralSemantic(
+        byte[] route = GeneralBody.encodeV10GeneralSemantic(
                 groups, options, WaypointCodec.PackingMode.AUTO);
 
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(route.length + 64);
         DataOutputStream out = new DataOutputStream(buffer);
         out.writeByte(SEMANTIC_HEADER);
-        WaypointCodec.writeVarint(out, SUBTYPE_ROUTE_LIBRARY);
-        WaypointCodec.writeVarint(out, route.length);
+        WireIO.writeVarint(out, SUBTYPE_ROUTE_LIBRARY);
+        WireIO.writeVarint(out, route.length);
         out.write(route);
 
         List<RouteLibraryMetadata.ManualColorsEntry> manualColors =
                 sortedByOrdinal(metadata.manualColors(),
                         RouteLibraryMetadata.ManualColorsEntry::groupOrdinal);
-        WaypointCodec.writeVarint(out, manualColors.size());
+        WireIO.writeVarint(out, manualColors.size());
         for (RouteLibraryMetadata.ManualColorsEntry entry : manualColors) {
-            WaypointCodec.writeVarint(out, entry.groupOrdinal());
-            WaypointCodec.writeVarint(out, entry.colors().size());
+            WireIO.writeVarint(out, entry.groupOrdinal());
+            WireIO.writeVarint(out, entry.colors().size());
             for (int color : entry.colors()) writeRgb(out, color);
         }
 
-        WaypointCodec.writeVarint(out, metadata.folders().size());
+        WireIO.writeVarint(out, metadata.folders().size());
         for (RouteLibraryMetadata.FolderDefinition folder : metadata.folders()) {
             writeString(out, folder.name());
             writeRgb(out, folder.color());
             out.writeByte(folder.collapsed() ? FOLDER_FLAG_COLLAPSED : 0);
-            WaypointCodec.writeVarint(out, folder.memberOrdinals().size());
-            for (int ordinal : folder.memberOrdinals()) WaypointCodec.writeVarint(out, ordinal);
+            WireIO.writeVarint(out, folder.memberOrdinals().size());
+            for (int ordinal : folder.memberOrdinals()) WireIO.writeVarint(out, ordinal);
         }
 
         List<RouteLibraryMetadata.PaintEntry> paints = sortedByOrdinal(
                 metadata.paints(), RouteLibraryMetadata.PaintEntry::groupOrdinal);
-        WaypointCodec.writeVarint(out, paints.size());
+        WireIO.writeVarint(out, paints.size());
         for (RouteLibraryMetadata.PaintEntry entry : paints) {
-            WaypointCodec.writeVarint(out, entry.groupOrdinal());
+            WireIO.writeVarint(out, entry.groupOrdinal());
             out.writeByte(entry.enabled() ? 1 : 0);
             for (int color : entry.paint().paletteCopy()) writeRgb(out, color);
             out.write(packPixels(entry.paint().pixelsCopy()));
@@ -117,17 +117,17 @@ final class V10RouteLibraryCodec {
             throw new IOException("unsupported v10 route library semantic header 0x"
                     + Integer.toHexString(header));
         }
-        int subtype = WaypointCodec.readVarint(in);
+        int subtype = WireIO.readVarint(in);
         if (subtype != SUBTYPE_ROUTE_LIBRARY) {
             throw new IOException("unsupported v10 kind-6 subtype " + subtype);
         }
 
-        int routeLength = WaypointCodec.readVarint(in);
+        int routeLength = WireIO.readVarint(in);
         if (routeLength < 1 || routeLength > in.available()) {
             throw new IOException("v10 route library route length is outside limit");
         }
         byte[] route = in.readNBytes(routeLength);
-        WaypointCodec.Decoded inner = WaypointCodec.decodeV10GeneralSemantic(route);
+        WaypointCodec.Decoded inner = GeneralBody.decodeV10GeneralSemantic(route);
         List<WaypointGroup> groups = inner.groups();
         int groupCount = groups.size();
 
@@ -139,7 +139,7 @@ final class V10RouteLibraryCodec {
             int ordinal = readAscendingOrdinal(in, previousOrdinal, groupCount,
                     "v10 route library manual color");
             previousOrdinal = ordinal;
-            int colorCount = WaypointCodec.readVarint(in);
+            int colorCount = WireIO.readVarint(in);
             if (colorCount != groups.get(ordinal).size()) {
                 throw new IOException("v10 route library manual color count does not match"
                         + " route " + ordinal);
@@ -165,13 +165,13 @@ final class V10RouteLibraryCodec {
             if ((flags & ~FOLDER_FLAG_COLLAPSED) != 0) {
                 throw new IOException("v10 route library folder uses reserved flag bits");
             }
-            int memberCount = WaypointCodec.readVarint(in);
+            int memberCount = WireIO.readVarint(in);
             if (memberCount < 1 || memberCount > RouteLibraryMetadata.MAX_GROUPS) {
                 throw new IOException("v10 route library folder member count is outside limit");
             }
             List<Integer> members = new ArrayList<>(memberCount);
             for (int memberIndex = 0; memberIndex < memberCount; memberIndex++) {
-                int ordinal = WaypointCodec.readVarint(in);
+                int ordinal = WireIO.readVarint(in);
                 if (ordinal >= groupCount) {
                     throw new IOException("v10 route library folder member is out of bounds");
                 }
@@ -228,8 +228,8 @@ final class V10RouteLibraryCodec {
 
     private static int readBoundedCount(DataInputStream in, int maximum, String field)
             throws IOException {
-        int count = WaypointCodec.readVarint(in);
-        if (count < 0 || count > maximum) {
+        int count = WireIO.readVarint(in);
+        if (count > maximum) {
             throw new IOException(field + " is outside limit: " + count);
         }
         return count;
@@ -237,7 +237,7 @@ final class V10RouteLibraryCodec {
 
     private static int readAscendingOrdinal(DataInputStream in, int previous, int groupCount,
                                             String field) throws IOException {
-        int ordinal = WaypointCodec.readVarint(in);
+        int ordinal = WireIO.readVarint(in);
         if (ordinal <= previous) {
             throw new IOException(field + " ordinals must be strictly ascending");
         }
@@ -251,35 +251,28 @@ final class V10RouteLibraryCodec {
         if (color < 0 || color > MAX_RGB) {
             throw new IllegalArgumentException("route library color is outside the RGB range");
         }
-        out.writeByte(color >>> 16);
-        out.writeByte(color >>> 8);
-        out.writeByte(color);
+        WireIO.writeRgb(out, color);
     }
 
     private static int readRgb(DataInputStream in) throws IOException {
-        int red = in.readUnsignedByte();
-        int green = in.readUnsignedByte();
-        int blue = in.readUnsignedByte();
-        return (red << 16) | (green << 8) | blue;
+        return WireIO.readRgb(in);
     }
 
     private static void writeString(DataOutputStream out, String value) throws IOException {
-        byte[] bytes = WaypointCodec.encodeUtf8Strict(value);
+        byte[] bytes = WireIO.encodeUtf8Strict(value);
         if (bytes.length == 0 || bytes.length > RouteLibraryMetadata.MAX_FOLDER_NAME_BYTES) {
             throw new IllegalArgumentException("route library folder name length is outside limit");
         }
-        WaypointCodec.writeVarint(out, bytes.length);
+        WireIO.writeVarint(out, bytes.length);
         out.write(bytes);
     }
 
     private static String readString(DataInputStream in, int maximumBytes) throws IOException {
-        int length = WaypointCodec.readVarint(in);
+        int length = WireIO.readVarint(in);
         if (length < 1 || length > maximumBytes) {
             throw new IOException("v10 route library string length is outside limit");
         }
-        byte[] bytes = in.readNBytes(length);
-        if (bytes.length != length) throw new IOException("truncated v10 route library string");
-        return WaypointCodec.decodeUtf8Strict(bytes);
+        return WireIO.decodeUtf8Strict(WireIO.readExactly(in, length, "v10 route library string"));
     }
 
     static byte[] packPixels(byte[] pixels) {

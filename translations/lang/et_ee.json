@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "Päri",
   "waypointer.screen.appearance.inherit.tooltip": "Siin määratud. Klõpsa, et kasutada %1$s kohast %2$s.",
   "waypointer.screen.appearance.reset": "Lähtesta välimus",
-  "waypointer.screen.appearance.reset.confirm": "Lähtestamiseks klõpsa uuesti",
   "waypointer.screen.appearance.editing": "Muudad: %s",
   "waypointer.screen.appearance.everywhere": "Kõikjal",
   "waypointer.screen.appearance.set_count": "%s määratud",

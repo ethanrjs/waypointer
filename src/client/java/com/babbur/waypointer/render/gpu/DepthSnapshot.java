@@ -12,20 +12,20 @@ public final class DepthSnapshot implements AutoCloseable {
     private boolean validThisFrame;
 
     public void capture() {
-        int targetWidth = OverlayPassCompat.mainWidth();
-        int targetHeight = OverlayPassCompat.mainHeight();
+        int targetWidth = OverlayGpu.mainWidth();
+        int targetHeight = OverlayGpu.mainHeight();
         if (targetWidth <= 0 || targetHeight <= 0) {
             validThisFrame = false;
             return;
         }
         if (texture == null || width != targetWidth || height != targetHeight) {
             close();
-            texture = OverlayPassCompat.createDepthTexture(() -> "Waypointer overlay depth", targetWidth, targetHeight);
-            view = OverlayPassCompat.createTextureView(texture);
+            texture = OverlayGpu.createDepthTexture(() -> "Waypointer overlay depth", targetWidth, targetHeight);
+            view = OverlayGpu.createTextureView(texture);
             width = targetWidth;
             height = targetHeight;
         }
-        OverlayPassCompat.copyDepth(OverlayPassCompat.mainDepthTexture(), texture, width, height);
+        OverlayGpu.copyDepth(OverlayGpu.mainDepthTexture(), texture, width, height);
         validThisFrame = true;
     }
 

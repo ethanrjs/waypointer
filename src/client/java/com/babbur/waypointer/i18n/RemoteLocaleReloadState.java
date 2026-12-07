@@ -31,6 +31,11 @@ final class RemoteLocaleReloadState {
         return applied;
     }
 
+    /** The overlay was part of a language load that already happened: no reload is needed for it. */
+    void served(String token) {
+        statuses.put(token, Status.APPLIED);
+    }
+
     boolean applied(String token) {
         return statuses.get(token) == Status.APPLIED;
     }

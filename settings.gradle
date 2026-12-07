@@ -8,3 +8,17 @@ pluginManagement {
 		gradlePluginPortal()
 	}
 }
+
+rootProject.name = 'waypointer'
+
+// Every target except the default (the first entry in gradle/minecraft-targets.json) builds into
+// build/mc<version>, so targets never share classes, jars or reports. Set here because plugins capture the
+// build directory when they are applied.
+def minecraftTargets = new groovy.json.JsonSlurper().parse(new File(settingsDir, 'gradle/minecraft-targets.json')).targets
+def defaultMinecraft = minecraftTargets[0].minecraft
+def selectedMinecraft = providers.gradleProperty('minecraft_version').getOrElse(defaultMinecraft)
+if (selectedMinecraft != defaultMinecraft) {
+	gradle.beforeProject { project ->
+		project.layout.buildDirectory = project.layout.projectDirectory.dir("build/mc${selectedMinecraft}")
+	}
+}

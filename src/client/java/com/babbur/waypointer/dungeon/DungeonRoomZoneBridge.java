@@ -4,15 +4,17 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 
+/**
+ * Tells the route manager which dungeon room the player stands in, so that room's routes show.
+ * The room is laid over the Catacombs floor zone ({@link ActiveGroupManager#setDungeonRoom}); it is
+ * never reported as a zone change.
+ */
 public final class DungeonRoomZoneBridge {
 
-    private static volatile String debugLine = "not installed";
-    private static volatile DebugSnapshot debugSnapshot = DebugSnapshot.notInstalled();
+    private static volatile DebugSnapshot debugSnapshot = DebugSnapshot.NOT_INSTALLED;
 
     private final ActiveGroupManager manager;
     private final DungeonStateTracker tracker;
-    private Zone lastDungeonZone;
-    private boolean applyingRoomZone;
 
     public DungeonRoomZoneBridge(ActiveGroupManager manager, DungeonStateTracker tracker) {
         this.manager = manager;
@@ -22,98 +24,57 @@ public final class DungeonRoomZoneBridge {
     public void install() {
         manager.addZoneListener(this::onZoneChanged);
         tracker.addRoomListener(this::onRoomChanged);
-        debugLine = "installed, current=" + describeZone(manager.currentZone());
         publishDebugSnapshot("installed", "initial listener registration");
-        Zone currentZone = manager.currentZone();
+        Zone currentZone = manager.locationZone();
         if (currentZone != null) onZoneChanged(currentZone);
         DungeonRoom currentRoom = tracker.currentRoom();
         if (currentRoom != null) onRoomChanged(currentRoom);
     }
 
     private void onZoneChanged(Zone zone) {
-        if (applyingRoomZone) {
-            debugLine = "applied room zone=" + describeZone(zone)
-                    + ", lastBroad=" + describeZone(lastDungeonZone);
-            publishDebugSnapshot("zone callback ignored", "reentrant room-zone apply");
-            return;
-        }
-        if (isBroadDungeonZone(zone)) {
-            lastDungeonZone = zone;
-            DungeonRoom room = tracker.currentRoom();
-            if (tracker.inDungeon() && room != null && room.hasRoomId()) {
-                applyRoomZone(room, "broad dungeon update");
-                return;
-            }
-            debugLine = "saw broad dungeon=" + describeZone(zone)
-                    + ", room=" + describeRoom(room);
-            publishDebugSnapshot("remembered broad dungeon", describeZone(zone));
-            return;
-        }
-        if (!isRoomZone(zone)) {
-            lastDungeonZone = null;
-            debugLine = "left dungeon context with zone=" + describeZone(zone);
+        // A move drops the room the manager had; back on a floor, the tracker's room comes back.
+        if (zone == null || !Zone.isCatacombsFloor(zone.id())) {
             publishDebugSnapshot("left dungeon context", describeZone(zone));
             return;
         }
-        debugLine = "saw room zone=" + describeZone(zone)
-                + ", lastBroad=" + describeZone(lastDungeonZone);
-        publishDebugSnapshot("saw room zone", describeZone(zone));
+        DungeonRoom room = tracker.currentRoom();
+        if (tracker.inDungeon() && hasRoutes(room)) {
+            applyRoomZone(room, "broad dungeon update");
+            return;
+        }
+        publishDebugSnapshot("entered broad dungeon", describeZone(zone));
     }
 
     private void onRoomChanged(DungeonRoom room) {
         if (!tracker.inDungeon()) {
-            debugLine = "room changed outside dungeon: " + describeRoom(room);
+            manager.setDungeonRoom(null);
             publishDebugSnapshot("room outside dungeon", describeRoom(room));
             return;
         }
-        if (room != null && room.hasRoomId()) {
+        if (hasRoutes(room)) {
             applyRoomZone(room, "room tracker update");
             return;
         }
-        if (lastDungeonZone != null && !lastDungeonZone.equals(manager.currentZone())) {
-            manager.onZoneChanged(lastDungeonZone);
-            debugLine = "restored broad dungeon=" + describeZone(lastDungeonZone)
-                    + ", room=" + describeRoom(room);
-            publishDebugSnapshot("restored broad dungeon", describeRoom(room));
-            return;
-        }
-        debugLine = "room unmatched, current=" + describeZone(manager.currentZone())
-                + ", lastBroad=" + describeZone(lastDungeonZone);
-        publishDebugSnapshot("room unmatched", describeRoom(room));
+        boolean hadRoom = manager.dungeonRoom() != null;
+        manager.setDungeonRoom(null);
+        publishDebugSnapshot(hadRoom ? "restored broad dungeon" : "room unmatched", describeRoom(room));
+    }
+
+    /** Rooms that get their own routes: every identified room except the starting room. */
+    static boolean hasRoutes(DungeonRoom room) {
+        return room != null && room.hasRoomId() && room.type() != DungeonRoomType.ENTRANCE;
     }
 
     private void applyRoomZone(DungeonRoom room, String reason) {
         Zone roomZone = new Zone(room.roomId(), room.displayName());
-        if (roomZone.equals(manager.currentZone())) {
-            debugLine = "kept room zone=" + describeZone(roomZone)
-                    + ", reason=" + reason;
-            publishDebugSnapshot("kept room zone", reason);
-            return;
-        }
-        applyingRoomZone = true;
-        try {
-            manager.onZoneChanged(roomZone);
-        } finally {
-            applyingRoomZone = false;
-        }
-        debugLine = "applied room zone=" + describeZone(roomZone)
-                + ", reason=" + reason
-                + ", lastBroad=" + describeZone(lastDungeonZone);
-        publishDebugSnapshot("applied room zone", reason);
+        boolean changed = !roomZone.equals(manager.dungeonRoom());
+        manager.setDungeonRoom(roomZone);
+        publishDebugSnapshot(changed ? "applied room zone" : "kept room zone", reason);
     }
 
-    static boolean isBroadDungeonZone(Zone zone) {
-        if (zone == null || zone.id() == null) return false;
-        String id = zone.id();
-        return id.equals("dungeon") || id.startsWith("dungeon_f") || id.startsWith("dungeon_m");
-    }
-
-    static boolean isRoomZone(Zone zone) {
-        return zone != null && DungeonRoomData.entry(zone.id()) != null;
-    }
-
-    public static String debugLine() {
-        return debugLine;
+    /** A Catacombs floor, or a dungeon room standing in for one (tests and stored room routes). */
+    public static boolean isDungeonContextZone(Zone zone) {
+        return zone != null && (Zone.isCatacombsFloor(zone.id()) || DungeonRoomData.entry(zone.id()) != null);
     }
 
     public static DebugSnapshot debugSnapshot() {
@@ -121,14 +82,8 @@ public final class DungeonRoomZoneBridge {
     }
 
     private void publishDebugSnapshot(String action, String reason) {
-        debugSnapshot = new DebugSnapshot(
-                true,
-                debugLine,
-                describeZone(manager.currentZone()),
-                describeZone(lastDungeonZone),
-                applyingRoomZone,
-                action,
-                reason);
+        debugSnapshot = new DebugSnapshot(true, describeZone(manager.locationZone()),
+                describeZone(manager.dungeonRoom()), action, reason);
     }
 
     private static String describeZone(Zone zone) {
@@ -142,40 +97,17 @@ public final class DungeonRoomZoneBridge {
         return room.displayName() + " (" + roomId + ")";
     }
 
-    public static final class DebugSnapshot {
-        public final boolean installed;
-        public final String line;
-        public final String currentZone;
-        public final String lastBroadZone;
-        public final boolean applyingRoomZone;
-        public final String lastAction;
-        public final String lastReason;
+    /** What the bridge last did, for the debug report. */
+    public record DebugSnapshot(boolean installed, String locationZone, String dungeonRoom,
+                                String lastAction, String lastReason) {
+        static final DebugSnapshot NOT_INSTALLED =
+                new DebugSnapshot(false, "(none)", "(none)", "not installed", "(none)");
 
-        private static DebugSnapshot notInstalled() {
-            return new DebugSnapshot(
-                    false,
-                    "not installed",
-                    "(none)",
-                    "(none)",
-                    false,
-                    "not installed",
-                    "(none)");
-        }
-
-        private DebugSnapshot(boolean installed,
-                              String line,
-                              String currentZone,
-                              String lastBroadZone,
-                              boolean applyingRoomZone,
-                              String lastAction,
-                              String lastReason) {
-            this.installed = installed;
-            this.line = normalize(line);
-            this.currentZone = normalize(currentZone);
-            this.lastBroadZone = normalize(lastBroadZone);
-            this.applyingRoomZone = applyingRoomZone;
-            this.lastAction = normalize(lastAction);
-            this.lastReason = normalize(lastReason);
+        public DebugSnapshot {
+            locationZone = normalize(locationZone);
+            dungeonRoom = normalize(dungeonRoom);
+            lastAction = normalize(lastAction);
+            lastReason = normalize(lastReason);
         }
 
         private static String normalize(String value) {

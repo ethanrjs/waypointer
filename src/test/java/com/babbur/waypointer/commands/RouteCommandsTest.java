@@ -1,5 +1,6 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.TestServices;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.RouteIds;
@@ -28,9 +29,9 @@ class RouteCommandsTest {
     private final ActiveGroupManager manager = new ActiveGroupManager();
     private final WaypointerConfig config = new WaypointerConfig();
     private final Messages messages = new Messages();
-    private final WaypointerRouteCommands routes = new WaypointerRouteCommands(manager, config, null);
+    private final WaypointerRouteCommands routes = new WaypointerRouteCommands(TestServices.of(manager, config), null);
     private final WaypointerWaypointCommands waypoints =
-            new WaypointerWaypointCommands(manager, config, null, routes);
+            new WaypointerWaypointCommands(TestServices.of(manager, config), null, routes);
     private final RouteTargets targets = new RouteTargets(manager);
 
     private WaypointGroup route(String name, int points) {
@@ -104,8 +105,8 @@ class RouteCommandsTest {
 
         assertEquals(1, routes.runTarget(messages.source(), "2"));
         assertEquals(1, waypoints.runRemove(messages.source(), "2"));
-        assertEquals(1, routes.runSetMode(messages.source(), "all"));
-        assertEquals(1, routes.runSetRadius(messages.source(), 4.5));
+        assertEquals(1, routes.runSetMode(messages.source(), null, "all"));
+        assertEquals(1, routes.runSetRadius(messages.source(), null, 4.5));
         assertEquals(1, waypoints.runRename(messages.source(), "1", "Start"));
 
         assertEquals(3, first.size(), "the first shown route is untouched");
@@ -164,7 +165,7 @@ class RouteCommandsTest {
         assertTrue(first.enabled());
         assertEquals(2, routes.runSetAllShown(messages.source(), false));
         assertNull(manager.targetRoute());
-        assertEquals(0, routes.runRename(messages.source(), "Nope"), "no shown route, no target");
+        assertEquals(0, routes.runRename(messages.source(), null, "Nope"), "no shown route, no target");
     }
 
     @Test
@@ -186,13 +187,16 @@ class RouteCommandsTest {
         WaypointGroup route = route("Route", 1);
 
         assertEquals(1, routes.runCreateFolder(messages.source(), "Gem stuff"));
-        assertEquals(1, routes.runSetFolder(messages.source(), "gem"));
+        assertEquals(1, routes.runSetFolder(messages.source(), null, "gem"));
         assertEquals("Gem stuff", manager.folderForGroup(route.id()).name());
         assertEquals(1, routes.runRenameFolder(messages.source(), "\"Gem stuff\"", "Gemstones"));
         assertEquals("Gemstones", manager.folderForGroup(route.id()).name());
-        assertEquals(1, routes.runSetFolder(messages.source(), null));
+        assertEquals(1, routes.runSetFolder(messages.source(), null, null));
         assertNull(manager.folderForGroup(route.id()));
-        assertEquals(1, routes.runDeleteFolder(messages.source(), "Gemstones"));
+        assertEquals(0, routes.runDeleteFolder(messages.source(), "Gemstones", false), "deleting a folder asks first");
+        assertEquals(1, manager.foldersForZone("hub").size());
+        assertEquals(0, routes.runDeleteFolder(messages.source(), "Gem", true), "a prefix is not enough to delete");
+        assertEquals(1, routes.runDeleteFolder(messages.source(), "Gemstones", true));
         assertTrue(manager.foldersForZone("hub").isEmpty());
     }
 
@@ -208,7 +212,7 @@ class RouteCommandsTest {
 
         assertEquals(1, waypoints.runSetCurrent(messages.source(), "3"));
         assertEquals(2, route.currentIndex());
-        assertEquals(1, waypoints.runReset(messages.source()));
+        assertEquals(1, waypoints.runReset(messages.source(), null));
         assertEquals(0, route.currentIndex());
 
         int lastX = route.get(3).x();
@@ -216,9 +220,9 @@ class RouteCommandsTest {
         assertEquals(lastX, route.get(2).x());
         assertEquals(0, waypoints.runStep(messages.source(), "1", -1), "the first waypoint cannot move up");
 
-        assertEquals(1, routes.runSetColorMode(messages.source(), "paint"));
+        assertEquals(1, routes.runSetColorMode(messages.source(), null, "paint"));
         assertTrue(route.paintEnabled());
-        assertEquals(1, routes.runSetColor(messages.source(), "4FE05A"));
+        assertEquals(1, routes.runSetColor(messages.source(), null, "4FE05A"));
         assertFalse(route.paintEnabled());
         assertEquals(WaypointGroup.GradientMode.STATIC, route.gradientMode());
     }
@@ -309,6 +313,23 @@ class RouteCommandsTest {
     }
 
     @Test
+    void waypointsOfOneRouteExportAlongsideEachOtherAndTheRoute() {
+        manager.onZoneChanged(new Zone("hub", "Hub"));
+        WaypointGroup route = route("First", 3);
+
+        WaypointerShareCommands.ExportSelection selection =
+                WaypointerShareCommands.exportSelection(manager, "@hub1#1 @hub1#2 @hub1");
+
+        assertNull(selection.error());
+        assertEquals(3, selection.groups().size());
+        assertEquals(3, selection.groups().stream().map(WaypointGroup::id).distinct().count(),
+                "each exported route has an ID of its own");
+        assertEquals(route.get(1).x(), selection.groups().get(1).get(0).x());
+        // What the export does next: it refuses routes that share an ID.
+        com.babbur.waypointer.codec.RouteLibraryMetadata.captureForExport(manager, selection.groups(), false);
+    }
+
+    @Test
     void idSuggestionsCompleteRoutesThenWaypoints() {
         manager.onZoneChanged(new Zone("hub", "Hub"));
         route("First", 2);
@@ -363,13 +384,13 @@ class RouteCommandsTest {
         WaypointGroup current = route("Current", 2);
         WaypointGroup other = route("Other", 2);
         manager.setRecordingTarget(current);
-        assertEquals(1, routes.forRoute(messages.source(), "@hub2", () -> routes.runRename(messages.source(), "Renamed")));
+        assertEquals(1, routes.withRoute(messages.source(), "@hub2", route -> routes.runRename(messages.source(), route, "Renamed")));
         assertEquals("Renamed", other.name());
         assertEquals("Current", current.name());
         assertSame(current, manager.recordingTarget());
-        assertEquals(1, routes.runRename(messages.source(), "Still current"));
+        assertEquals(1, routes.runRename(messages.source(), null, "Still current"));
         assertEquals("Still current", current.name());
-        assertEquals(0, routes.forRoute(messages.source(), "@hub99", () -> { throw new AssertionError(); }));
+        assertEquals(0, routes.withRoute(messages.source(), "@hub99", route -> { throw new AssertionError(); }));
     }
 
     /** A message with its arguments spelled out; translations are not loaded in unit tests. */
@@ -405,15 +426,15 @@ class RouteCommandsTest {
         manager.fireDataChanged();
         String id = RouteIds.routeId(other);
 
-        assertEquals(0, routes.forRoute(messages.source(), id, () -> routes.runDelete(messages.source(), false)));
+        assertEquals(0, routes.withRoute(messages.source(), id, route -> routes.runDelete(messages.source(), route, false)));
         String ask = flat(messages.feedback.get(messages.feedback.size() - 1));
-        assertTrue(ask.contains("/wp route " + id + " delete confirm"), ask);
+        assertTrue(ask.contains("/waypointer route " + id + " delete confirm"), ask);
 
-        assertEquals(0, routes.runDelete(messages.source(), false));
+        assertEquals(0, routes.runDelete(messages.source(), null, false));
         ask = flat(messages.feedback.get(messages.feedback.size() - 1));
-        assertTrue(ask.contains("/wp route delete confirm"), ask);
+        assertTrue(ask.contains("/waypointer route delete confirm"), ask);
 
-        assertEquals(1, routes.forRoute(messages.source(), id, () -> routes.runDelete(messages.source(), true)));
+        assertEquals(1, routes.withRoute(messages.source(), id, route -> routes.runDelete(messages.source(), route, true)));
         assertNull(manager.get(other.id()));
         assertNotNull(manager.get(target.id()), "the recording target survives deleting another route by ID");
     }
@@ -472,14 +493,14 @@ class RouteCommandsTest {
         WaypointGroup second = route("Second", 1);
         route("Custom", 1).setZoneId("new_island");
 
-        assertEquals(0, routes.runSetZone(messages.source(), "hbu"));
-        assertEquals(0, routes.runSetZone(messages.source(), "Hbu Island"));
+        assertEquals(0, routes.runSetZone(messages.source(), null, "hbu"));
+        assertEquals(0, routes.runSetZone(messages.source(), null, "Hbu Island"));
         assertEquals("hub", first.zoneId());
         assertEquals(2, messages.errors.size());
 
-        assertEquals(1, routes.runSetZone(messages.source(), "new_island"), "a zone that already holds a route");
+        assertEquals(1, routes.runSetZone(messages.source(), null, "new_island"), "a zone that already holds a route");
         assertEquals("new_island", first.zoneId());
-        assertEquals(1, routes.runSetZone(messages.source(), "the_park"));
+        assertEquals(1, routes.runSetZone(messages.source(), null, "the_park"));
         assertEquals("the_park", second.zoneId());
     }
 }

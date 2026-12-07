@@ -31,7 +31,7 @@ class WaypointExportCodecTest {
                     .build();
 
     @Test
-    void skyblocker_export_round_trips_through_skyblocker_importer() {
+    void skyblockerExportRoundTripsThroughSkyblockerImporter() {
         WaypointGroup group = sampleGroup("Park Route", "the_park");
         String encoded = WaypointExportCodec.encode(List.of(group), FULL_EXTERNAL,
                 WaypointExportCodec.Target.SKYBLOCKER);
@@ -46,7 +46,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void skytils_export_round_trips_through_skytils_importer() {
+    void skytilsExportRoundTripsThroughSkytilsImporter() {
         WaypointGroup group = sampleGroup("Park Route", "the_park");
         String encoded = WaypointExportCodec.encode(List.of(group), FULL_EXTERNAL,
                 WaypointExportCodec.Target.SKYTILS);
@@ -59,7 +59,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void skyhanni_export_emits_bare_route_array() {
+    void skyhanniExportEmitsBareRouteArray() {
         WaypointGroup group = sampleGroup("Ignored Group Name", "hub");
         String encoded = WaypointExportCodec.encode(List.of(group), FULL_EXTERNAL,
                 WaypointExportCodec.Target.SKYHANNI);
@@ -81,7 +81,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void skyhanni_export_uses_step_numbers_when_names_are_disabled() {
+    void skyhanniExportUsesStepNumbersWhenNamesAreDisabled() {
         WaypointGroup group = sampleGroup("Route", "hub");
         WaypointCodec.Options opts = WaypointCodec.Options.builder()
                 .includeNames(false)
@@ -103,7 +103,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void skyblocker_normalized_color_channels_are_short_but_precise() {
+    void skyblockerNormalizedColorChannelsAreShortButPrecise() {
         WaypointGroup group = WaypointGroup.create("Route", "hub");
         group.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         group.add(new Waypoint(1, 64, 2, "colored", 0x4F38E0, 0, 0.0));
@@ -118,7 +118,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void dropping_the_island_makes_the_native_export_land_as_unknown() {
+    void droppingTheIslandMakesTheNativeExportLandAsUnknown() {
         WaypointGroup group = sampleGroup("Park Route", "the_park");
         WaypointCodec.Options portable = FULL_EXTERNAL.toBuilder().includeZone(false).build();
 
@@ -135,7 +135,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void dropping_the_island_is_effectively_free() {
+    void droppingTheIslandIsEffectivelyFree() {
         WaypointCodec.Options portable = FULL_EXTERNAL.toBuilder().includeZone(false).build();
 
         int keptDict = encodedLength("the_park", FULL_EXTERNAL);
@@ -155,19 +155,19 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void an_island_this_build_cannot_place_decodes_as_unknown_instead_of_failing() throws Exception {
+    void anIslandThisBuildCannotPlaceDecodesAsUnknownInsteadOfFailing() throws Exception {
         List<String> pool = List.of("", "some_pooled_zone");
 
-        assertEquals("hub", WaypointCodec.resolveZoneRef(1, pool));
+        assertEquals("hub", GeneralBody.resolveZoneRef(1, pool));
 
-        assertEquals(Zone.UNKNOWN.id(), WaypointCodec.resolveZoneRef((9999 << 1) | 1, pool));
+        assertEquals(Zone.UNKNOWN.id(), GeneralBody.resolveZoneRef((9999 << 1) | 1, pool));
 
-        assertEquals(Zone.UNKNOWN.id(), WaypointCodec.resolveZoneRef(0, pool));
-        assertEquals("some_pooled_zone", WaypointCodec.resolveZoneRef(1 << 1, pool));
+        assertEquals(Zone.UNKNOWN.id(), GeneralBody.resolveZoneRef(0, pool));
+        assertEquals("some_pooled_zone", GeneralBody.resolveZoneRef(1 << 1, pool));
     }
 
     @Test
-    void a_route_already_stored_without_an_island_round_trips_as_unknown() {
+    void aRouteAlreadyStoredWithoutAnIslandRoundTripsAsUnknown() {
 
         WaypointGroup group = sampleGroup("Mystery Route", Zone.UNKNOWN.id());
         String encoded = WaypointExportCodec.encode(List.of(group), FULL_EXTERNAL,
@@ -180,7 +180,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void third_party_targets_always_keep_the_island_they_were_given() {
+    void thirdPartyTargetsAlwaysKeepTheIslandTheyWereGiven() {
         WaypointGroup group = sampleGroup("Park Route", "the_park");
         WaypointCodec.Options portable = FULL_EXTERNAL.toBuilder().includeZone(false).build();
 
@@ -192,7 +192,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void every_representable_known_zone_maps_to_a_real_skyblocker_location_id() {
+    void everyRepresentableKnownZoneMapsToARealSkyblockerLocationId() {
         Set<String> accepted = Set.of(
                 "dynamic", "garden", "hub", "farming_1", "foraging_1", "foraging_2", "foraging_3",
                 "combat_1", "combat_2", "combat_3", "crimson_isle", "mining_1",
@@ -214,7 +214,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void every_representable_known_zone_maps_to_a_real_skytils_island_id() {
+    void everyRepresentableKnownZoneMapsToARealSkytilsIslandId() {
         Set<String> accepted = Set.of(
                 "dynamic", "garden", "combat_1", "crimson_isle", "combat_3", "fishing_1",
                 "mining_1", "mining_2", "mining_3", "crystal_hollows", "farming_1",
@@ -239,7 +239,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void structure_offsets_keep_their_anchor_zone_and_cannot_be_exported_as_world_coordinates() {
+    void structureOffsetsKeepTheirAnchorZoneAndCannotBeExportedAsWorldCoordinates() {
         String zone = CrystalHollowsStructureZones.zoneId(CrystalHollowsStructure.JUNGLE_TEMPLE);
         WaypointGroup group = sampleGroup("Temple route", zone);
         group.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -262,7 +262,7 @@ class WaypointExportCodecTest {
     }
 
     @Test
-    void refinements_and_catacombs_zones_collapse_to_recipient_coarse_ids() {
+    void refinementsAndCatacombsZonesCollapseToRecipientCoarseIds() {
         assertEquals("mining_3", WaypointExportCodec.skyblockerIslandId("great_glacite_lake"));
         assertEquals("mining_3", WaypointExportCodec.skyblockerIslandId("glacite_tunnels"));
         assertEquals("mining_3", WaypointExportCodec.skyblockerIslandId("dwarven_base_camp"));

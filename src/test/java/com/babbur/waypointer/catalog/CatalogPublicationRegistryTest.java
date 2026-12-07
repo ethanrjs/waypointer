@@ -17,9 +17,11 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -42,7 +44,7 @@ class CatalogPublicationRegistryTest {
         CatalogPublishRequest request = request(null);
 
         CatalogPublication recorded = registry.recordSuccessfulPublish(
-                receipt(result(identity, "Tester_1", 1, "secret-manage-token"),
+                receipt(result(identity, "Tester_1", 1),
                         request, identity),
                 API_ROOT, Instant.parse("2026-08-13T01:00:00Z"));
         CatalogPublication reloaded = new CatalogPublicationRegistry(file).list().getFirst();
@@ -53,7 +55,6 @@ class CatalogPublicationRegistryTest {
         assertEquals("https://waypointermod.com/r/" + ROUTE_ID, reloaded.shareUrl());
         assertEquals(CatalogPublishRequest.Visibility.UNLISTED, reloaded.visibility());
         assertEquals(43, reloaded.payloadSha256().length());
-        assertFalse(json.contains("secret-manage-token"));
         assertFalse(json.contains(PAYLOAD));
         assertFalse(json.contains("privateKey"));
     }
@@ -65,14 +66,14 @@ class CatalogPublicationRegistryTest {
         Path file = temporaryDirectory.resolve("publisher/publications.json");
         CatalogPublicationRegistry registry = new CatalogPublicationRegistry(file);
         CatalogPublication original = registry.recordSuccessfulPublish(
-                receipt(result(identity, "Tester_1", 1, "token"), request(null), identity),
+                receipt(result(identity, "Tester_1", 1), request(null), identity),
                 API_ROOT, Instant.parse("2026-08-13T01:00:00Z"));
 
         CatalogRouteSummary edited = new CatalogRouteSummary(
                 ROUTE_ID, "Renamed", "An edited description text.", "Tester_1",
-                identity.publisherId(), true, "public", "hub", "Hub",
+                identity.publisherId(), true, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub",
                 4, 2, 9, 2, 7, "2026-08-13T00:00:00Z", "2026-09-12T00:00:00Z",
-                "/r/" + ROUTE_ID);
+                "/r/" + ROUTE_ID, List.of(), "", "", false);
         CatalogPublication updated = registry.recordUpdate(
                 ROUTE_ID, identity.publisherId(), edited, null);
         assertEquals("Renamed", updated.title());
@@ -91,21 +92,27 @@ class CatalogPublicationRegistryTest {
         assertEquals("a".repeat(43), replaced.payloadSha256());
         assertNull(registry.recordUpdate("Bbcdefghijklmnopqrstuv", identity.publisherId(), new CatalogRouteSummary(
                 "Bbcdefghijklmnopqrstuv", "Other", "", "Tester_1", identity.publisherId(), true,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/Bbcdefghijklmnopqrstuv"), null));
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/Bbcdefghijklmnopqrstuv", List.of(), "", "", false), null));
         assertThrows(IllegalArgumentException.class, () ->
                 registry.recordUpdate("Bbcdefghijklmnopqrstuv", identity.publisherId(), edited, null));
     }
 
     @Test
-    void rejectsMismatchedResponseIdentityBeforeWriting() {
+    void aPublishAnsweredForAnotherPublisherIsStillRecordedAndFlagged() {
         PublisherIdentity signer = PublisherIdentity.generate(Instant.EPOCH);
         PublisherIdentity other = PublisherIdentity.generate(Instant.EPOCH);
         CatalogPublicationRegistry registry = new CatalogPublicationRegistry(
                 temporaryDirectory.resolve("publisher/publications.json"));
 
-        assertThrows(CatalogApiException.class, () -> receipt(
-                result(other, "Tester_1", 1, ""), request("Tester_1"), signer));
-        assertFalse(Files.exists(registry.file()));
+        CatalogPublishReceipt receipt = receipt(
+                result(other, "Tester_1", 1), request("Tester_1"), signer);
+        CatalogPublishLifecycle.Completion completed =
+                CatalogPublishLifecycle.persist(receipt, registry, API_ROOT, Instant.EPOCH);
+
+        assertEquals(List.of("publisher"), receipt.mismatches());
+        assertTrue(completed.responseMismatch(), "the player is warned");
+        assertNotNull(completed.publication(), "the live route is not orphaned");
+        assertEquals(ROUTE_ID, registry.list().getFirst().routeId());
     }
 
     @Test
@@ -116,10 +123,10 @@ class CatalogPublicationRegistryTest {
                 temporaryDirectory.resolve("publisher/publications.json"));
 
         registry.recordSuccessfulPublish(
-                receipt(result(identity, "Tester_1", 1, ""), request(null), identity),
+                receipt(result(identity, "Tester_1", 1), request(null), identity),
                 API_ROOT, Instant.EPOCH);
         registry.recordSuccessfulPublish(
-                receipt(result(identity, "Tester_1", 2, ""), request(null), identity),
+                receipt(result(identity, "Tester_1", 2), request(null), identity),
                 API_ROOT, Instant.EPOCH.plusSeconds(1));
 
         assertEquals(1, registry.listForPublisher(identity.publisherId()).size());
@@ -157,6 +164,33 @@ class CatalogPublicationRegistryTest {
         assertEquals(ROUTE_ID, listed.getFirst().routeId());
         assertTrue(registry.remove(ROUTE_ID, identity.publisherId()));
         assertTrue(registry.list().isEmpty());
+    }
+
+    @Test
+    void aRegistryThatIsNotJsonIsMovedAsideAndRecordingStartsOver() throws Exception {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH).withPublisherName("Tester_1");
+        CatalogPublicationRegistry registry = registryWithRoute(identity);
+        Files.writeString(registry.file(), "{\"schema\":1,\"publications\":[");
+
+        assertTrue(registry.list().isEmpty());
+        Path aside = registry.file().resolveSibling("publications.json.invalid");
+        assertEquals("{\"schema\":1,\"publications\":[", Files.readString(aside), "kept for recovery");
+
+        registry.recordSuccessfulPublish(receipt(result(identity, "Tester_1", 1), request(null), identity),
+                API_ROOT, Instant.EPOCH);
+        assertEquals(1, registry.list().size());
+    }
+
+    @Test
+    void aRegistryFromANewerWaypointerIsNeverOverwritten() throws Exception {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH).withPublisherName("Tester_1");
+        CatalogPublicationRegistry registry = registryWithRoute(identity);
+        String newer = Files.readString(registry.file()).replace("\"schema\":1", "\"schema\":2");
+        Files.writeString(registry.file(), newer);
+
+        assertThrows(CatalogStorageException.class, registry::list);
+        assertThrows(CatalogStorageException.class, () -> registry.remove(ROUTE_ID, identity.publisherId()));
+        assertEquals(newer, Files.readString(registry.file()));
     }
 
     @Test
@@ -209,7 +243,7 @@ class CatalogPublicationRegistryTest {
         CatalogPublicationRegistry registry = new CatalogPublicationRegistry(blocked);
 
         CatalogPublishLifecycle.Completion completed = CatalogPublishLifecycle.persist(
-                receipt(result(identity, "Tester_1", 1, ""), request(null), identity),
+                receipt(result(identity, "Tester_1", 1), request(null), identity),
                 registry, API_ROOT, Instant.EPOCH);
 
         assertTrue(completed.publicationSaveFailed());
@@ -283,8 +317,9 @@ class CatalogPublicationRegistryTest {
         RouteCatalogClient elsewhere = new RouteCatalogClient(
                 URI.create("https://example.com/api/"), transport, "Waypointer/Test",
                 CatalogRequestSigner.PRODUCTION_AUDIENCE);
-        assertThrows(IllegalArgumentException.class, () -> CatalogPublicationManager.delete(
-                elsewhere, TestMinecraftLinks.linker(), owner, registry, registry.list().getFirst(), null));
+        CompletionException otherCatalog = assertThrows(CompletionException.class, () -> CatalogPublicationManager.delete(
+                elsewhere, TestMinecraftLinks.linker(), owner, registry, registry.list().getFirst(), null).join());
+        assertInstanceOf(IllegalArgumentException.class, otherCatalog.getCause());
         assertNull(transport.request);
         assertEquals(1, registry.list().size());
     }
@@ -324,8 +359,8 @@ class CatalogPublicationRegistryTest {
         CatalogPublicationRegistry registry = registryWithRoute(device);
         CatalogRouteSummary confirmed = new CatalogRouteSummary(
                 ROUTE_ID, "Route", "A useful route description.", "Tester_1",
-                TestMinecraftLinks.ACCOUNT, true, "unlisted", "hub", "Hub",
-                1, 1, 9, 2, 0, "", "", "/r/" + ROUTE_ID);
+                TestMinecraftLinks.ACCOUNT, true, CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub",
+                1, 1, 9, 2, 0, "", "", "/r/" + ROUTE_ID, List.of(), "", "", false);
 
         CatalogPublication updated = registry.recordUpdate(ROUTE_ID,
                 List.of(TestMinecraftLinks.ACCOUNT, device.publisherId()), confirmed, null);
@@ -346,7 +381,7 @@ class CatalogPublicationRegistryTest {
                 "registry-" + System.nanoTime() + "/publications.json");
         CatalogPublicationRegistry registry = new CatalogPublicationRegistry(path);
         registry.recordSuccessfulPublish(
-                receipt(result(identity, identity.expectedAuthorName(), 1, ""),
+                receipt(result(identity, identity.expectedAuthorName(), 1),
                         request(null), identity), API_ROOT, Instant.EPOCH);
         return registry;
     }
@@ -359,14 +394,13 @@ class CatalogPublicationRegistryTest {
     }
 
     private static CatalogPublishResult result(
-            PublisherIdentity identity, String publisherName,
-            int version, String manageToken) {
+            PublisherIdentity identity, String publisherName, int version) {
         return new CatalogPublishResult(new CatalogRouteSummary(
                 ROUTE_ID, "Route", "A useful route description.", publisherName,
-                identity.accountPublisherId(), true, "unlisted", "hub", "Hub",
+                identity.accountPublisherId(), true, CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub",
                 1, 1, 9, version, 0,
                 "2026-08-13T00:00:00Z", "2026-08-13T00:00:00Z",
-                "/r/" + ROUTE_ID), manageToken);
+                "/r/" + ROUTE_ID, List.of(), "", "", false));
     }
 
     private static String responseJson(String publisherId, String publisherName) {
@@ -390,7 +424,8 @@ class CatalogPublicationRegistryTest {
             CatalogPublishRequest request,
             PublisherIdentity identity) {
         CatalogProtocol.PublishExpectation expectation =
-                CatalogProtocol.validatePublishRequest(request, identity);
+                CatalogProtocol.validatePreparedPublishRequest(request, identity,
+                        CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute())));
         return CatalogProtocol.validatePublishResponse(
                 result, request, identity, expectation);
     }

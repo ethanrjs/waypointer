@@ -3,6 +3,8 @@ package com.babbur.waypointer.api;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.core.Waypoint;
 
+import java.util.Locale;
+
 public record WaypointSpec(
         int x,
         int y,
@@ -16,14 +18,28 @@ public record WaypointSpec(
         int preciseY,
         int preciseZ) {
 
+    /**
+     * The block coordinates must be the blocks the sixteenths fall in; use {@link #at},
+     * {@link #atPreciseSixteenths} or the builder to give only one of them. Flags outside
+     * {@link WaypointFlags#ALL} are dropped, and a radius below the smallest reach radius is raised to it.
+     */
     public WaypointSpec {
         name = name == null ? "" : name;
         color &= 0xFFFFFF;
-        radius = Waypoint.normalizeCustomRadius(radius);
+        flags &= WaypointFlags.ALL;
+        radius = Waypoint.normalizeEditedCustomRadius(radius);
         source = source == null ? "" : source.trim();
-        x = Waypoint.blockCoordinateFromPrecise(preciseX);
-        y = Waypoint.blockCoordinateFromPrecise(preciseY);
-        z = Waypoint.blockCoordinateFromPrecise(preciseZ);
+        requireSameBlock(x, preciseX, "x");
+        requireSameBlock(y, preciseY, "y");
+        requireSameBlock(z, preciseZ, "z");
+    }
+
+    static void requireSameBlock(int block, int precise, String axis) {
+        if (Waypoint.blockCoordinateFromPrecise(precise) != block) {
+            throw new IllegalArgumentException(axis + " is block " + block
+                    + " but precise" + axis.toUpperCase(Locale.ROOT) + " " + precise
+                    + " lies in block " + Waypoint.blockCoordinateFromPrecise(precise));
+        }
     }
 
     public WaypointSpec(int x, int y, int z, String name, int color, int flags,
@@ -71,21 +87,8 @@ public record WaypointSpec(
                 preciseX, preciseY, preciseZ);
     }
 
-    Waypoint toWaypoint() {
-        validatePersistentName();
-        return new Waypoint(x, y, z, name, color, flags, radius,
-                Waypoint.TEMP_NONE, 0L, preciseX, preciseY, preciseZ);
-    }
-
     void validatePersistentName() {
         WaypointCodec.validateRouteDisplayName(name, "waypoint name");
-    }
-
-    Waypoint toTempWaypoint() {
-        String label = name.isBlank() ? WaypointCodec.Options.sanitizeLabel(source) : name;
-        return new Waypoint(x, y, z, label, color, flags, radius,
-                Waypoint.TEMP_NONE, 0L, preciseX, preciseY, preciseZ)
-                .withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L);
     }
 
     public static final class Builder {

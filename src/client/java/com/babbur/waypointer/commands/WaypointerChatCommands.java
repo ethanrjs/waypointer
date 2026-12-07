@@ -4,13 +4,10 @@ import com.babbur.waypointer.chat.ChatCoordShare;
 import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.crystal.CrystalHollowsShare;
 import com.babbur.waypointer.input.SequenceVisibilityControls;
-import com.babbur.waypointer.placement.PlayerWaypointPlacement;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
-import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.core.Zone;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -34,14 +31,15 @@ final class WaypointerChatCommands {
     }
 
     int runAddTempHere(FabricClientCommandSource src) {
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null) {
-            error(src, Component.translatable("waypointer.command.error.not_in_world"));
-            return 0;
-        }
-        var pos = PlayerWaypointPlacement.fromPlayer(
-                player.getX(), player.getY(), player.getZ(), config);
-        return runAddTempAt(src, pos.x(), pos.y(), pos.z(), "");
+        int[] pos = WaypointerWaypointCommands.playerPosition(src, config);
+        return pos == null ? 0 : runAddTempAt(src, pos[0], pos[1], pos[2], "");
+    }
+
+    /** {@code addtemp at <x> <y> <z> [source]}, read like {@code add at}: {@code ~} and {@code rel} work. */
+    int runAddTempAt(FabricClientCommandSource src, String text) {
+        CoordinateInput.Parsed typed = CoordinateInput.parse(text);
+        int[] pos = WaypointerWaypointCommands.typedPosition(src, typed, config);
+        return pos == null ? 0 : runAddTempAt(src, pos[0], pos[1], pos[2], typed.rest());
     }
 
     int runSendCoords(FabricClientCommandSource src, String label) {
@@ -70,7 +68,7 @@ final class WaypointerChatCommands {
     }
 
     int runAddTempAt(FabricClientCommandSource src, int x, int y, int z, String sourceName) {
-        WaypointGroup target = addConfiguredTempWaypoint(x, y, z, sourceName);
+        WaypointGroup target = addConfiguredTempWaypoint(x, y, z, sourceName, "");
         if (config.focusTempWaypoints()) {
             manager.focusTempWaypoint(target, target.size() - 1);
         }
@@ -111,7 +109,7 @@ final class WaypointerChatCommands {
         ActiveGroupManager.TempWaypointSelection selection = manager.findTempWaypoint(x, y, z, senderName);
         boolean created = false;
         if (selection == null) {
-            WaypointGroup target = addConfiguredTempWaypoint(x, y, z, sourceName);
+            WaypointGroup target = addConfiguredTempWaypoint(x, y, z, sourceName, senderName);
             int index = target.size() - 1;
             selection = new ActiveGroupManager.TempWaypointSelection(target, index);
             created = true;
@@ -133,24 +131,24 @@ final class WaypointerChatCommands {
         return 1;
     }
 
-    WaypointGroup addConfiguredTempWaypoint(int x, int y, int z, String sourceName) {
+    WaypointGroup addConfiguredTempWaypoint(int x, int y, int z, String label, String senderName) {
         long now = System.currentTimeMillis();
-        return manager.addTempWaypoint(x, y, z, sourceName,
-                config.tempDefaultMode(),
+        return manager.addTempWaypoint(x, y, z, label, senderName,
+                config.defaultTempMode(),
                 config.defaultTempExpiresAtMillis(now),
                 config.defaultWaypointColor());
     }
 
     Component defaultTempExpiryDescription() {
-        return switch (config.tempDefaultMode()) {
-            case Waypoint.TEMP_TIME -> Component.translatable(
+        return switch (config.defaultTempMode()) {
+            case TIME -> Component.translatable(
                     "waypointer.command.temp.expiry.timed",
                     config.tempDefaultDurationSec());
-            case Waypoint.TEMP_UNTIL_REACHED -> Component.translatable(
+            case UNTIL_REACHED -> Component.translatable(
                     "waypointer.command.temp.expiry.reached");
-            case Waypoint.TEMP_UNTIL_LEAVE -> Component.translatable(
+            case UNTIL_LEAVE -> Component.translatable(
                     "waypointer.command.temp.expiry.disconnect");
-            default -> Component.translatable(
+            case NONE -> Component.translatable(
                     "waypointer.command.temp.expiry.temporary");
         };
     }
@@ -213,10 +211,5 @@ final class WaypointerChatCommands {
         var win = mc.getWindow();
         return InputCompat.isKeyDown(win, InputConstants.KEY_LSHIFT)
                 || InputCompat.isKeyDown(win, InputConstants.KEY_RSHIFT);
-    }
-
-    String zoneSuffix() {
-        Zone zone = manager.currentZone();
-        return zone == null ? "" : " (" + zone.displayName() + ")";
     }
 }

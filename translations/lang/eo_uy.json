@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "Heredi",
   "waypointer.screen.appearance.inherit.tooltip": "Agordita ĉi tie. Alklaku por uzi %1$s el %2$s.",
   "waypointer.screen.appearance.reset": "Restarigi aspekton",
-  "waypointer.screen.appearance.reset.confirm": "Alklaku denove por restarigi",
   "waypointer.screen.appearance.editing": "Redaktado: %s",
   "waypointer.screen.appearance.everywhere": "Ĉie",
   "waypointer.screen.appearance.set_count": "%s agorditaj",

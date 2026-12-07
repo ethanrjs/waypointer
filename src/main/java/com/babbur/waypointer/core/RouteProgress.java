@@ -57,25 +57,18 @@ public final class RouteProgress {
         return new Snapshot(completed, currentOrdinal, total, percent, completed >= total);
     }
 
+    /**
+     * Counts and percentage for search and debug text, such as {@code 2/4 50.0%}; empty for a
+     * route without steps. Words such as "complete" belong to the caller's translated text.
+     */
     public static String summary(WaypointGroup group) {
         Snapshot snapshot = snapshot(group);
-        if (snapshot.total == 0) return "0 pts";
-        if (snapshot.complete) return "complete";
-        return snapshot.completed + "/" + snapshot.total + " "
-                + formatPercent(snapshot.percentComplete);
-    }
-
-    public static String nextTargetLabel(int currentOrdinal, int total) {
-        if (total <= 0) return "Next";
-        int ordinal = MathUtil.clamp(currentOrdinal, 1, total);
-        int completed = ordinal - 1;
-        double percent = (completed * 100.0) / total;
-        return "Next (" + ordinal + "/" + total + ", " + formatPercent(percent) + ")";
+        if (snapshot.total == 0) return "";
+        return snapshot.completed + "/" + snapshot.total + " " + formatPercent(snapshot.percentComplete);
     }
 
     private static String formatPercent(double percent) {
         double safePercent = Double.isFinite(percent) ? percent : 0.0;
         return String.format(Locale.ROOT, "%.1f%%", safePercent);
     }
-
 }

@@ -17,8 +17,8 @@ final class V10BareRoutePackCodec {
     static final int SEMANTIC_HEADER = 0x6A;
     static final int SUBTYPE_ORDERED_BARE_REGULAR = 0;
     static final int MIN_ROUTES = 2;
-    static final int MAX_ROUTES = WaypointImporter.MAX_GROUPS_PER_IMPORT;
-    static final int MAX_TOTAL_WAYPOINTS = WaypointImporter.MAX_TOTAL_WAYPOINTS_PER_IMPORT;
+    static final int MAX_ROUTES = ShareLimits.MAX_ROUTES;
+    static final int MAX_TOTAL_WAYPOINTS = ShareLimits.MAX_TOTAL_WAYPOINTS;
 
     private static final int CHECKSUM_BYTES = V10Transport.CHECKSUM_BYTES;
     private static final int MAX_SEMANTIC_BYTES = V10Transport.MAX_FRAME_BYTES - CHECKSUM_BYTES;
@@ -57,17 +57,20 @@ final class V10BareRoutePackCodec {
             throw new IOException("unsupported v10 content kind " + frame.contentKind());
         }
         byte[] semantic = frame.semantic();
-        Reader reader = new Reader(semantic);
+        if (semantic.length > MAX_SEMANTIC_BYTES) {
+            throw new IllegalArgumentException("v10 bare-pack semantic length is outside limit");
+        }
+        WireReader reader = new WireReader(semantic, "v10 bare-pack", "v10 bare-pack body");
         int header = reader.readUnsignedByte();
         if (header != SEMANTIC_HEADER) {
             throw new IOException("unsupported v10 bare-pack semantic header 0x"
                     + Integer.toHexString(header));
         }
-        int subtype = reader.readUVarint(0x7F, 1);
+        int subtype = (int) reader.readUVarint(0x7F, 1);
         if (subtype != SUBTYPE_ORDERED_BARE_REGULAR) {
             throw new IOException("unsupported v10 bare-pack subtype " + subtype);
         }
-        int routeCount = reader.readUVarint(MAX_ROUTES, 2);
+        int routeCount = (int) reader.readUVarint(MAX_ROUTES, 2);
         if (routeCount < MIN_ROUTES) {
             throw new IOException("v10 bare-pack route count is below " + MIN_ROUTES);
         }
@@ -76,7 +79,7 @@ final class V10BareRoutePackCodec {
         int totalWaypoints = 0;
         int totalChildBytes = 0;
         for (int routeIndex = 0; routeIndex < routeCount; routeIndex++) {
-            int childLength = reader.readUVarint(MAX_SEMANTIC_BYTES, 3);
+            int childLength = (int) reader.readUVarint(MAX_SEMANTIC_BYTES, 3);
             if (childLength == 0) {
                 throw new IOException("v10 bare-pack child " + routeIndex + " is empty");
             }
@@ -84,7 +87,7 @@ final class V10BareRoutePackCodec {
             if (totalChildBytes > MAX_SEMANTIC_BYTES) {
                 throw new IOException("v10 bare-pack child bytes exceed frame limit");
             }
-            byte[] child = reader.readBytes(childLength);
+            byte[] child = reader.read(childLength, "v10 bare-pack child");
             byte[] kind2Semantic = restoreKind2Header(child);
             int childWaypoints = V10BareRouteCodec.waypointCount(kind2Semantic);
             totalWaypoints = Math.addExact(totalWaypoints, childWaypoints);
@@ -184,59 +187,7 @@ final class V10BareRoutePackCodec {
     }
 
     private static void writeUVarint(ByteArrayOutputStream output, int value) {
-        if (value < 0) throw new IllegalArgumentException("negative v10 bare-pack uvarint");
-        do {
-            int next = value & 0x7F;
-            value >>>= 7;
-            output.write(value == 0 ? next : next | 0x80);
-        } while (value != 0);
+        WireIO.writeUVarint(output, value);
     }
 
-    private static final class Reader {
-        private final byte[] data;
-        private int position;
-
-        Reader(byte[] data) {
-            if (data == null || data.length > MAX_SEMANTIC_BYTES) {
-                throw new IllegalArgumentException("v10 bare-pack semantic length is outside limit");
-            }
-            this.data = data;
-        }
-
-        int readUnsignedByte() throws IOException {
-            if (position >= data.length) throw new IOException("truncated v10 bare-pack body");
-            return data[position++] & 0xFF;
-        }
-
-        int readUVarint(int maximum, int maximumBytes) throws IOException {
-            int result = 0;
-            for (int byteIndex = 0; byteIndex < maximumBytes; byteIndex++) {
-                int next = readUnsignedByte();
-                result |= (next & 0x7F) << (7 * byteIndex);
-                if ((next & 0x80) == 0) {
-                    if (byteIndex > 0 && (next & 0x7F) == 0) {
-                        throw new IOException("non-canonical v10 bare-pack uvarint");
-                    }
-                    if (result > maximum) {
-                        throw new IOException("v10 bare-pack uvarint exceeds field limit");
-                    }
-                    return result;
-                }
-            }
-            throw new IOException("v10 bare-pack uvarint is too long");
-        }
-
-        byte[] readBytes(int length) throws IOException {
-            if (length < 0 || length > data.length - position) {
-                throw new IOException("truncated v10 bare-pack child");
-            }
-            byte[] value = Arrays.copyOfRange(data, position, position + length);
-            position += length;
-            return value;
-        }
-
-        void requireEnd() throws IOException {
-            if (position != data.length) throw new IOException("trailing v10 bare-pack bytes");
-        }
-    }
 }

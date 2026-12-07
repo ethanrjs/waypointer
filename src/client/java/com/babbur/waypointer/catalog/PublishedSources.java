@@ -9,6 +9,7 @@ import com.google.gson.JsonParser;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -22,7 +23,10 @@ public final class PublishedSources {
     private static final int MAX_ROUTES = 500;
     private static final int MAX_GROUPS = CatalogProtocol.MAX_DUNGEON_GROUPS;
 
-    private static PublishedSources active;
+    /** A corrupt or planted file is not worth reading: 500 routes of full packs fit many times over. */
+    private static final long MAX_FILE_BYTES = 16L * 1024 * 1024;
+
+    private static volatile PublishedSources active;
 
     private final Path file;
     private Map<String, List<String>> links;
@@ -60,8 +64,9 @@ public final class PublishedSources {
     private Map<String, List<String>> links() {
         if (links != null) return links;
         links = new LinkedHashMap<>();
-        if (!Files.isRegularFile(file)) return links;
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return links;
         try {
+            if (Files.size(file) > MAX_FILE_BYTES) throw new IOException("file is too large");
             JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
             int schema = root.get("schema").getAsInt();
             if (schema != 1 && schema != SCHEMA) return links;

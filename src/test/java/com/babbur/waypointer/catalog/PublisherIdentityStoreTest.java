@@ -1,5 +1,7 @@
 package com.babbur.waypointer.catalog;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -59,7 +61,7 @@ class PublisherIdentityStoreTest {
         Path local = temporaryDirectory.resolve("profile/identity.json");
         Path shared = temporaryDirectory.resolve("shared/identity.json");
         PublisherIdentityStore store = PublisherIdentityStore.forProfile(local, shared);
-        assertEquals("missing", store.inspect().profile().status());
+        assertEquals(PublisherIdentityStore.FileState.MISSING, store.inspect().profile().state());
         assertTrue(Files.notExists(local.getParent()));
         assertTrue(Files.notExists(shared.getParent()));
 
@@ -73,15 +75,15 @@ class PublisherIdentityStoreTest {
 
         Files.createDirectories(shared.getParent());
         Files.copy(local, shared);
-        new PublisherIdentityStore(shared).savePublisherName(identity, "RouteAuthor");
+        writeName(shared, "RouteAuthor");
         var diagnostics = store.inspect();
-        assertEquals("same signing identity; saved names differ", diagnostics.comparison());
+        assertEquals(PublisherIdentityStore.Comparison.SAME_KEY_DIFFERENT_NAMES, diagnostics.comparison());
         assertNull(diagnostics.profile().publisherName());
         assertEquals("RouteAuthor", diagnostics.shared().publisherName());
         assertArrayEquals(original, Files.readAllBytes(local));
 
         Files.writeString(shared, "invalid");
-        assertEquals("unreadable or invalid", store.inspect().shared().status());
+        assertEquals(PublisherIdentityStore.FileState.UNREADABLE, store.inspect().shared().state());
         assertEquals("invalid", Files.readString(shared));
     }
 
@@ -90,7 +92,9 @@ class PublisherIdentityStoreTest {
         Path shared = temporaryDirectory.resolve("computer/identity.json");
         Path first = temporaryDirectory.resolve("profile-a/identity.json");
         PublisherIdentityStore original = PublisherIdentityStore.forProfile(first, shared);
-        PublisherIdentity named = original.savePublisherName(original.loadOrCreate(), "RouteAuthor");
+        PublisherIdentity named = original.loadOrCreate();
+        writeName(first, "RouteAuthor");
+        writeName(shared, "RouteAuthor");
         Files.delete(first);
 
         PublisherIdentityStore next = PublisherIdentityStore.forProfile(
@@ -108,7 +112,8 @@ class PublisherIdentityStoreTest {
     void existingProfileSeedsSharedIdentityWithoutChangingItsFile() throws Exception {
         Path local = temporaryDirectory.resolve("legacy/identity.json");
         PublisherIdentityStore legacy = new PublisherIdentityStore(local);
-        PublisherIdentity expected = legacy.savePublisherName(legacy.loadOrCreate(), "ExistingAuthor");
+        PublisherIdentity expected = legacy.loadOrCreate();
+        writeName(local, "ExistingAuthor");
         byte[] before = Files.readAllBytes(local);
         Path shared = temporaryDirectory.resolve("computer/identity.json");
 
@@ -128,9 +133,10 @@ class PublisherIdentityStoreTest {
         PublisherIdentity existing = new PublisherIdentityStore(local).loadOrCreate();
         PublisherIdentityStore profile = PublisherIdentityStore.forProfile(local, shared);
 
-        assertEquals("different signing identities", profile.inspect().comparison());
+        assertEquals(PublisherIdentityStore.Comparison.DIFFERENT_KEYS, profile.inspect().comparison());
         assertEquals(existing.publisherId(), profile.loadOrCreate().publisherId());
-        profile.savePublisherName(existing, "OtherAuthor");
+        writeName(local, "OtherAuthor");
+        assertEquals("OtherAuthor", profile.load().publisherName());
 
         assertEquals(global.publisherId(), new PublisherIdentityStore(shared).load().publisherId());
         assertArrayEquals(sharedBefore, Files.readAllBytes(shared));
@@ -159,33 +165,7 @@ class PublisherIdentityStoreTest {
         PublisherIdentityStore store = PublisherIdentityStore.forProfile(local, shared);
 
         assertEquals(expected.publisherId(), store.loadOrCreate().publisherId());
-        assertEquals("ExistingAuthor", store.savePublisherName(expected, "ExistingAuthor").publisherName());
         assertEquals("corrupt", Files.readString(shared));
-    }
-
-    @Test
-    void simultaneousNameClaimsCannotDivergeAcrossProfiles() throws Exception {
-        Path shared = temporaryDirectory.resolve("computer/identity.json");
-        PublisherIdentityStore first = PublisherIdentityStore.forProfile(
-                temporaryDirectory.resolve("a/identity.json"), shared);
-        PublisherIdentityStore second = PublisherIdentityStore.forProfile(
-                temporaryDirectory.resolve("b/identity.json"), shared);
-        PublisherIdentity a = first.loadOrCreate();
-        PublisherIdentity b = second.loadOrCreate();
-        try (var executor = Executors.newFixedThreadPool(2)) {
-            var one = executor.submit(() -> {
-                try { first.savePublisherName(a, "AuthorOne"); return true; }
-                catch (IllegalStateException conflict) { return false; }
-            });
-            var two = executor.submit(() -> {
-                try { second.savePublisherName(b, "AuthorTwo"); return true; }
-                catch (IllegalStateException conflict) { return false; }
-            });
-            assertTrue(one.get() ^ two.get());
-        }
-        String name = new PublisherIdentityStore(shared).load().publisherName();
-        assertEquals(name, first.load().publisherName());
-        assertEquals(name, second.load().publisherName());
     }
 
     @Test
@@ -201,8 +181,7 @@ class PublisherIdentityStoreTest {
         Path local = temporaryDirectory.resolve("profile/identity.json");
         PublisherIdentityStore profile = PublisherIdentityStore.forProfile(local, shared);
         PublisherIdentity unnamed = profile.loadOrCreate();
-        PublisherIdentityStore computer = new PublisherIdentityStore(shared);
-        computer.savePublisherName(unnamed, "SharedAuthor");
+        writeName(shared, "SharedAuthor");
 
         assertEquals("SharedAuthor", profile.load().publisherName());
         assertEquals("SharedAuthor", new PublisherIdentityStore(local).load().publisherName());
@@ -216,8 +195,8 @@ class PublisherIdentityStoreTest {
         Path local = temporaryDirectory.resolve("profile/identity.json");
         PublisherIdentityStore profile = PublisherIdentityStore.forProfile(local, shared);
         PublisherIdentity unnamed = profile.loadOrCreate();
-        new PublisherIdentityStore(local).savePublisherName(unnamed, "LocalAuthor");
-        new PublisherIdentityStore(shared).savePublisherName(unnamed, "SharedAuthor");
+        writeName(local, "LocalAuthor");
+        writeName(shared, "SharedAuthor");
         byte[] localBefore = Files.readAllBytes(local);
         byte[] sharedBefore = Files.readAllBytes(shared);
 
@@ -302,24 +281,6 @@ class PublisherIdentityStoreTest {
     }
 
     @Test
-    void savesOnePermanentNameWithoutChangingTheIdentity() {
-        Path file = temporaryDirectory.resolve("publisher/identity.json");
-        PublisherIdentityStore store = new PublisherIdentityStore(file);
-        PublisherIdentity original = store.loadOrCreate();
-
-        PublisherIdentity named = store.savePublisherName(original, "Ethan_26");
-        PublisherIdentity reloaded = store.load();
-
-        assertEquals(original.publisherId(), named.publisherId());
-        assertArrayEquals(original.publicKeyEncoded(), named.publicKeyEncoded());
-        assertEquals("Ethan_26", reloaded.publisherName());
-        assertEquals("Ethan_26",
-                store.savePublisherName(reloaded, "Ethan_26").publisherName());
-        assertThrows(IllegalStateException.class,
-                () -> store.savePublisherName(reloaded, "AnotherName"));
-    }
-
-    @Test
     void loadsLegacySchemaWithoutInventingAName() throws Exception {
         Path file = temporaryDirectory.resolve("publisher/identity.json");
         PublisherIdentityStore store = new PublisherIdentityStore(file);
@@ -328,21 +289,6 @@ class PublisherIdentityStoreTest {
         Files.writeString(file, legacy);
 
         assertNull(store.load().publisherName());
-    }
-
-    @Test
-    void legacyIdentityCanSaveItsFirstName() throws Exception {
-        Path file = temporaryDirectory.resolve("publisher/identity.json");
-        PublisherIdentityStore store = new PublisherIdentityStore(file);
-        PublisherIdentity created = store.loadOrCreate();
-        Files.writeString(file, Files.readString(file)
-                .replace("\"schema\":2", "\"schema\":1"));
-
-        PublisherIdentity legacy = store.load();
-        PublisherIdentity named = store.savePublisherName(legacy, "LegacyName");
-
-        assertEquals(created.publisherId(), named.publisherId());
-        assertEquals("LegacyName", store.load().publisherName());
     }
 
     @Test
@@ -409,6 +355,35 @@ class PublisherIdentityStoreTest {
     }
 
     @Test
+    void creatingAFileNeverReplacesOneThatIsAlreadyThere() throws Exception {
+        Path file = temporaryDirectory.resolve("identity.json");
+        byte[] first = "first".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "second".getBytes(StandardCharsets.UTF_8);
+
+        assertTrue(CatalogAtomicFile.create(file, first, "identity-", ignored -> { }));
+        assertFalse(CatalogAtomicFile.create(file, second, "identity-", ignored -> { }));
+
+        assertArrayEquals(first, Files.readAllBytes(file));
+        try (var listing = Files.list(temporaryDirectory)) {
+            assertEquals(List.of(file), listing.toList(), "no temporary file is left behind");
+        }
+    }
+
+    @Test
+    void anIdentityStillInTheConfigFolderIsInspectedWhereItIsWithoutMovingIt() throws Exception {
+        Path inConfig = temporaryDirectory.resolve("config/waypointer/publisher/identity.json");
+        Path profile = temporaryDirectory.resolve("appdata/profiles/abc/identity.json");
+        new PublisherIdentityStore(inConfig).loadOrCreate();
+
+        assertEquals(inConfig, PublisherIdentityStore.inspectedProfileFile(inConfig, profile));
+        assertTrue(Files.isRegularFile(inConfig));
+        assertTrue(Files.notExists(profile));
+
+        new PublisherIdentityStore(profile).loadOrCreate();
+        assertEquals(profile, PublisherIdentityStore.inspectedProfileFile(inConfig, profile));
+    }
+
+    @Test
     void writeFullyHandlesRepeatedShortWrites() throws Exception {
         byte[] expected = "publisher identity bytes".getBytes(
                 StandardCharsets.UTF_8);
@@ -471,5 +446,13 @@ class PublisherIdentityStoreTest {
         private byte[] bytes() {
             return output.toByteArray();
         }
+    }
+
+    /** Names an identity file the way Waypointer versions before the Minecraft link did. */
+    private static void writeName(Path file, String name) throws java.io.IOException {
+        JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
+        root.addProperty("schema", Math.max(2, root.get("schema").getAsInt()));
+        root.addProperty("publisherName", name);
+        Files.writeString(file, root.toString());
     }
 }

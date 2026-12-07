@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -35,6 +36,7 @@ class DungeonRoomZoneBridgeTest {
             Zone broadFloor = new Zone("dungeon_f7", "Catacombs F7");
             tracker.onZoneChanged(broadFloor);
             manager.onZoneChanged(broadFloor);
+            manager.setInDungeonBoss(true);
 
             assertEquals(List.of(floorRoute), manager.activeGroups());
 
@@ -53,6 +55,17 @@ class DungeonRoomZoneBridgeTest {
         } finally {
             sync.uninstall();
         }
+    }
+
+    @Test
+    void theStartingRoomHasNoRoomRoutes() {
+        DungeonRoom entrance = namedSpiderRoom();
+        DungeonRoom start = new DungeonRoom(DungeonRoomType.ENTRANCE, entrance.shape(), entrance.direction(),
+                entrance.physicalCornerX(), entrance.physicalCornerZ(), entrance.segments(),
+                "entrance", "Entrance", entrance.confidence());
+        assertFalse(DungeonRoomZoneBridge.hasRoutes(start));
+        assertTrue(DungeonRoomZoneBridge.hasRoutes(entrance));
+        assertFalse(DungeonRoomZoneBridge.hasRoutes(null));
     }
 
     private static WaypointGroup route(String name, String zoneId, int x) {

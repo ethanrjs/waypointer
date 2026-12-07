@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render.gpu;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import java.nio.ByteBuffer;
@@ -227,7 +228,7 @@ public final class MeshBuilder implements VertexConsumer, AutoCloseable {
     }
 
     static byte packNormal(float value) {
-        float clamped = Math.max(-1.0f, Math.min(1.0f, value));
+        float clamped = MathUtil.clampLowWins(value, -1.0f, 1.0f);
         return (byte) (int) (clamped * 127.0f);
     }
 }

@@ -141,6 +141,12 @@ class CrystalHollowsChatParserTest {
                 "Party > Someone: Your Wishing Compass shattered into pieces!").isEmpty());
         assertTrue(CrystalHollowsChatParser.parseCrystalState(
                 "[312] Someone: ✦ You placed the Jade Crystal!").isEmpty());
+        assertTrue(CrystalHollowsChatParser.parseCrystalState(
+                "[312] Someone: You haven't placed the Jade Crystal yet!").isEmpty());
+        assertTrue(CrystalHollowsChatParser.parseCrystalState(
+                "Party > [MVP+] Someone: You have already placed the Topaz Crystal!").isEmpty());
+        assertTrue(CrystalHollowsChatParser.parseCrystalState(
+                "[MVP+] Someone: Keeper: You haven't placed the Jade Crystal yet!").isEmpty());
         assertFalse(CrystalHollowsChatParser.isDelayTrigger("Someone: You died lol"));
         assertTrue(CrystalHollowsChatParser.isDelayTrigger("☠ You were killed by Bal"));
         assertTrue(CrystalHollowsChatParser.isDelayTrigger("Warping..."));

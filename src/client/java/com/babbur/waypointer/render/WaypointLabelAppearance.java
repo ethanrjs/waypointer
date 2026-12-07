@@ -1,18 +1,22 @@
 package com.babbur.waypointer.render;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointerConfig;
 
 public final class WaypointLabelAppearance {
+    /** Icons are drawn on a 9x9 grid centred on the label's anchor. */
+    private static final int ICON_RADIUS = 4;
+
     private WaypointLabelAppearance() {}
 
     public static boolean focused(double x, double y, double centerX, double centerY) {
         return Math.abs(x - centerX) <= 16 && Math.abs(y - centerY) <= 16;
     }
 
-    public static boolean showDetail(WaypointerConfig config, double distanceSquared, boolean focused) {
-        return !config.labelDetailOnDemand() || focused
-                || distanceSquared <= config.labelDetailDistance() * config.labelDetailDistance();
+    public static boolean showDetail(ResolvedStyle style, double distanceSquared, boolean focused) {
+        return !style.labelDetailOnDemand() || focused
+                || distanceSquared <= style.labelDetailDistance() * style.labelDetailDistance();
     }
 
     public static int priority(boolean current, boolean focused) {
@@ -20,12 +24,12 @@ public final class WaypointLabelAppearance {
     }
 
     public static boolean nearScreen(double x, double y, int width, int height) {
-        int margin = WaypointWorldRenderer.SCREEN_CULL_MARGIN;
+        int margin = RenderHelpers.SCREEN_CULL_MARGIN;
         return x >= -margin && x <= width + margin && y >= -margin && y <= height + margin;
     }
 
     public static double labelWidth(int textWidth, boolean hasRows, boolean icon, float scale) {
-        return Math.max(hasRows ? textWidth + 2 * WaypointWorldRenderer.BACKDROP_PAD_X : 0, icon ? 9 : 0) * scale;
+        return Math.max(hasRows ? textWidth + 2 * WaypointRenderer.BACKDROP_PAD_X : 0, icon ? 9 : 0) * scale;
     }
 
     public static boolean overlaps(double left, double top, double right, double bottom,
@@ -38,12 +42,32 @@ public final class WaypointLabelAppearance {
         g.pose().pushMatrix();
         g.pose().translate((float) cx, (float) cy);
         g.pose().scale(scale, scale);
-        for (int y = -4; y <= 4; y++) {
-            for (int x = -4; x <= 4; x++) {
-                if (iconPixel(icon, x, y)) g.fill(x, y, x + 1, y + 1, argb);
+        forEachIconRun(icon, (left, right, y) -> g.fill(left, y, right, y + 1, argb));
+        g.pose().popMatrix();
+    }
+
+    /** One horizontal run of icon pixels: columns {@code left} up to (not including) {@code right} of row {@code y}. */
+    @FunctionalInterface
+    public interface IconRun {
+        void accept(int left, int right, int y);
+    }
+
+    /** The icon's pixels as horizontal runs, so drawing it takes a quad per run instead of per pixel. */
+    public static void forEachIconRun(String icon, IconRun run) {
+        if (icon == null || "NONE".equals(icon)) return;
+        for (int y = -ICON_RADIUS; y <= ICON_RADIUS; y++) {
+            int x = -ICON_RADIUS;
+            while (x <= ICON_RADIUS) {
+                if (!iconPixel(icon, x, y)) {
+                    x++;
+                    continue;
+                }
+                int end = x + 1;
+                while (end <= ICON_RADIUS && iconPixel(icon, end, y)) end++;
+                run.accept(x, end, y);
+                x = end;
             }
         }
-        g.pose().popMatrix();
     }
 
     public static boolean iconPixel(String icon, int x, int y) {

@@ -25,7 +25,7 @@ public record CatalogInstallState(
             Collection<WaypointGroup> groups) {
         Objects.requireNonNull(route, "route");
         Objects.requireNonNull(groups, "groups");
-        String normalizedApiRoot = CatalogProtocol.normalizeApiRoot(apiRoot);
+        String normalizedApiRoot = CatalogRouteProvenance.normalizeApiRoot(apiRoot);
 
         List<MatchedGroup> matches = new ArrayList<>();
         int localVersion = 0;

@@ -1,5 +1,6 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.core.WaypointPaint;
 import com.mojang.blaze3d.platform.NativeImage;
@@ -12,6 +13,8 @@ import java.util.Arrays;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+
+import static com.babbur.waypointer.util.MathUtil.clampLowWins;
 
 final class WaypointPaintPreviewTexture {
 
@@ -46,8 +49,8 @@ final class WaypointPaintPreviewTexture {
         static final Look OPAQUE = new Look(1f, false, 0, 0f, 0f);
 
         Look {
-            fillAlpha = Math.max(0f, Math.min(1f, fillAlpha));
-            outlineAlpha = Math.max(0f, Math.min(1f, outlineAlpha));
+            fillAlpha = MathUtil.clampLowWins(fillAlpha, 0f, 1f);
+            outlineAlpha = MathUtil.clampLowWins(outlineAlpha, 0f, 1f);
             outlineRgb &= 0xFFFFFF;
             outline = outline && outlineAlpha > 0f && outlineWidth > 0f;
         }
@@ -140,7 +143,7 @@ final class WaypointPaintPreviewTexture {
     }
 
     static int clampSize(int size) {
-        return Math.max(MIN_SIZE, Math.min(MAX_SIZE, size));
+        return MathUtil.clamp(size, MIN_SIZE, MAX_SIZE);
     }
 
     static final class Raster {
@@ -210,10 +213,10 @@ final class WaypointPaintPreviewTexture {
                 boxMaxX = Math.max(boxMaxX, (int) Math.ceil(vertex[0]) + margin);
                 boxMaxY = Math.max(boxMaxY, (int) Math.ceil(vertex[1]) + margin);
             }
-            boxMinX = clamp(boxMinX, 0, size - 1);
-            boxMinY = clamp(boxMinY, 0, size - 1);
-            boxMaxX = clamp(boxMaxX, 0, size - 1);
-            boxMaxY = clamp(boxMaxY, 0, size - 1);
+            boxMinX = clampLowWins(boxMinX, 0, size - 1);
+            boxMinY = clampLowWins(boxMinY, 0, size - 1);
+            boxMaxX = clampLowWins(boxMaxX, 0, size - 1);
+            boxMaxY = clampLowWins(boxMaxY, 0, size - 1);
             int minX = Math.min(boxMinX, lastBox[0]), minY = Math.min(boxMinY, lastBox[1]);
             int maxX = Math.max(boxMaxX, lastBox[2]), maxY = Math.max(boxMaxY, lastBox[3]);
             for (int y = minY; y <= maxY; y++) {
@@ -284,10 +287,10 @@ final class WaypointPaintPreviewTexture {
             double[] a = projected[ia], b = projected[ib], c = projected[ic];
             double area = edge(a[0], a[1], b[0], b[1], c[0], c[1]);
             if (Math.abs(area) < 1.0E-6) return;
-            int minX = clamp((int) Math.floor(Math.min(a[0], Math.min(b[0], c[0]))), 0, fine - 1);
-            int maxX = clamp((int) Math.ceil(Math.max(a[0], Math.max(b[0], c[0]))), 0, fine - 1);
-            int minY = clamp((int) Math.floor(Math.min(a[1], Math.min(b[1], c[1]))), 0, fine - 1);
-            int maxY = clamp((int) Math.ceil(Math.max(a[1], Math.max(b[1], c[1]))), 0, fine - 1);
+            int minX = clampLowWins((int) Math.floor(Math.min(a[0], Math.min(b[0], c[0]))), 0, fine - 1);
+            int maxX = clampLowWins((int) Math.ceil(Math.max(a[0], Math.max(b[0], c[0]))), 0, fine - 1);
+            int minY = clampLowWins((int) Math.floor(Math.min(a[1], Math.min(b[1], c[1]))), 0, fine - 1);
+            int maxY = clampLowWins((int) Math.ceil(Math.max(a[1], Math.max(b[1], c[1]))), 0, fine - 1);
 
             double inverseArea = 1.0 / area;
             double inverseZa = 1.0 / a[2], inverseZb = 1.0 / b[2], inverseZc = 1.0 / c[2];
@@ -315,7 +318,7 @@ final class WaypointPaintPreviewTexture {
                     double u = (wa * uaz + wb * ubz + wc * ucz) * z;
                     double v = (wa * vaz + wb * vbz + wc * vcz) * z;
                     int tx = sampleX(face, u);
-                    int ty = clamp((int) Math.floor(v * WaypointPaint.SIZE), 0, WaypointPaint.SIZE - 1);
+                    int ty = clampLowWins((int) Math.floor(v * WaypointPaint.SIZE), 0, WaypointPaint.SIZE - 1);
                     int offset = row + x;
                     samples[offset] = over(colors[faceOffset + ty * WaypointPaint.SIZE + tx],
                             alpha, samples[offset]);
@@ -368,7 +371,7 @@ final class WaypointPaintPreviewTexture {
                 for (int minor = from; minor <= to; minor++) {
                     double px = alongX ? centre : minor + 0.5;
                     double py = alongX ? minor + 0.5 : centre;
-                    double t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSq));
+                    double t = MathUtil.clampLowWins(((px - ax) * dx + (py - ay) * dy) / lengthSq, 0, 1);
                     double ox = px - (ax + t * dx), oy = py - (ay + t * dy);
                     double coverage = half + 0.5 - Math.sqrt(ox * ox + oy * oy);
                     if (coverage <= 0) continue;
@@ -412,12 +415,12 @@ final class WaypointPaintPreviewTexture {
         int red = Math.round((r * alpha + (destinationAbgr & 0xFF) * keep) / outAlpha);
         int green = Math.round((g * alpha + ((destinationAbgr >> 8) & 0xFF) * keep) / outAlpha);
         int blue = Math.round((b * alpha + ((destinationAbgr >> 16) & 0xFF) * keep) / outAlpha);
-        return Math.round(outAlpha * 255) << 24 | clamp(blue, 0, 255) << 16
-                | clamp(green, 0, 255) << 8 | clamp(red, 0, 255);
+        return Math.round(outAlpha * 255) << 24 | clampLowWins(blue, 0, 255) << 16
+                | clampLowWins(green, 0, 255) << 8 | clampLowWins(red, 0, 255);
     }
 
     private static int sampleX(WaypointPaint.Face face, double quadU) {
-        int x = clamp((int) Math.floor(quadU * WaypointPaint.SIZE),
+        int x = clampLowWins((int) Math.floor(quadU * WaypointPaint.SIZE),
                 0, WaypointPaint.SIZE - 1);
         return face.isSide() ? WaypointPaint.SIZE - 1 - x : x;
     }
@@ -425,10 +428,6 @@ final class WaypointPaintPreviewTexture {
     private static double edge(double ax, double ay, double bx, double by,
                                double px, double py) {
         return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
     }
 
     private record FaceQuad(WaypointPaint.Face face, int a, int b, int c, int d,

@@ -33,6 +33,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class FrozenCorpseInvariantTest {
 
+    private static final FrozenCorpseTracker.SpotSight SEES_ALL = (x, y, z) -> true;
+
     private static final long SEED = 0xC0_45EL;
     private static final FrozenCorpseTracker.Type[] TYPES = FrozenCorpseTracker.Type.values();
 
@@ -116,7 +118,7 @@ class FrozenCorpseInvariantTest {
                 FrozenCorpseTracker t = new FrozenCorpseTracker();
                 t.reset(layout, spots);
                 t.tick(1e6, 0, 1e6, 5, List.of(new FrozenCorpseTracker.Sighting(
-                        spot.x() + 0.5, spot.y(), spot.z() + 0.5, FrozenCorpseTracker.Type.LAPIS)), null);
+                        spot.x() + 0.5, spot.y(), spot.z() + 0.5, FrozenCorpseTracker.Type.LAPIS)), null, SEES_ALL);
                 List<FrozenCorpseTracker.Marker> found = t.markers().stream()
                         .filter(m -> m.state() == FrozenCorpseTracker.State.FOUND).toList();
                 assertEquals(1, found.size(), layout + " " + spot);
@@ -199,7 +201,7 @@ class FrozenCorpseInvariantTest {
                 sightingsSoFar += seen.size();
                 List<FrozenCorpseTracker.Marker> before = t.markers();
                 double px = r.nextInt(200) - 20, pz = r.nextInt(80) - 30;
-                boolean changed = t.tick(px, 12, pz, r.nextInt(8) - 1, seen, spawnedCounts(w, r));
+                boolean changed = t.tick(px, 12, pz, r.nextInt(8) - 1, seen, spawnedCounts(w, r), SEES_ALL);
                 List<FrozenCorpseTracker.Marker> after = t.markers();
                 assertEquals(!before.equals(after), changed, "changed flag");
                 assertTrue(after.size() <= w.spots().size() + sightingsSoFar);
@@ -254,7 +256,7 @@ class FrozenCorpseInvariantTest {
                     }
                 }
                 Map<FrozenCorpseTracker.Type, Integer> spawned = spawnedCounts(w, r);
-                t.tick(px, py, pz, ticks, visible(w, r), spawned);
+                t.tick(px, py, pz, ticks, visible(w, r), spawned, SEES_ALL);
                 List<FrozenCorpseTracker.Marker> after = t.markers();
                 Map<FrozenCorpseTracker.Type, Integer> found = new EnumMap<>(FrozenCorpseTracker.Type.class);
                 Set<String> present = new HashSet<>();
@@ -299,8 +301,8 @@ class FrozenCorpseInvariantTest {
                 FrozenCorpseTracker t = new FrozenCorpseTracker();
                 t.reset("TEST", w.spots());
                 Random warm = new Random(warmSeed);
-                t.tick(warm.nextInt(200) - 20, 12, warm.nextInt(80) - 30, 10, warmup, null);
-                boolean changed = t.tick(500, 12, 500, 5, order, spawned);
+                t.tick(warm.nextInt(200) - 20, 12, warm.nextInt(80) - 30, 10, warmup, null, SEES_ALL);
+                boolean changed = t.tick(500, 12, 500, 5, order, spawned, SEES_ALL);
                 Set<FrozenCorpseTracker.Marker> markers = Set.copyOf(t.markers());
                 if (reference == null) {
                     reference = markers;
@@ -341,9 +343,9 @@ class FrozenCorpseInvariantTest {
             FrozenCorpseTracker t = new FrozenCorpseTracker();
             t.reset("TEST", w.spots());
             List<FrozenCorpseTracker.Sighting> seen = visible(w, r);
-            t.tick(500, 12, 500, 5, seen, null);
+            t.tick(500, 12, 500, 5, seen, null, SEES_ALL);
             List<FrozenCorpseTracker.Marker> once = t.markers();
-            assertFalse(t.tick(500, 12, 500, 5, seen, null));
+            assertFalse(t.tick(500, 12, 500, 5, seen, null, SEES_ALL));
             assertEquals(once, t.markers());
         }
     }
@@ -358,7 +360,7 @@ class FrozenCorpseInvariantTest {
             FrozenCorpseTracker used = new FrozenCorpseTracker();
             used.reset("OLD", world(r).spots());
             for (int i = 0; i < 20; i++) {
-                used.tick(r.nextInt(200) - 20, 12, r.nextInt(80) - 30, 5, visible(w, r), spawnedCounts(w, r));
+                used.tick(r.nextInt(200) - 20, 12, r.nextInt(80) - 30, 5, visible(w, r), spawnedCounts(w, r), SEES_ALL);
             }
             used.reset("NEW", w.spots());
             FrozenCorpseTracker fresh = new FrozenCorpseTracker();
@@ -368,15 +370,15 @@ class FrozenCorpseInvariantTest {
             long seed = r.nextLong();
             Random a = new Random(seed), b = new Random(seed);
             for (int i = 0; i < 20; i++) {
-                boolean ca = used.tick(a.nextInt(200) - 20, 12, a.nextInt(80) - 30, 5, visible(w, a), spawnedCounts(w, a));
-                boolean cb = fresh.tick(b.nextInt(200) - 20, 12, b.nextInt(80) - 30, 5, visible(w, b), spawnedCounts(w, b));
+                boolean ca = used.tick(a.nextInt(200) - 20, 12, a.nextInt(80) - 30, 5, visible(w, a), spawnedCounts(w, a), SEES_ALL);
+                boolean cb = fresh.tick(b.nextInt(200) - 20, 12, b.nextInt(80) - 30, 5, visible(w, b), spawnedCounts(w, b), SEES_ALL);
                 assertEquals(cb, ca);
                 assertEquals(fresh.markers(), used.markers());
             }
             used.clear();
             assertNull(used.layout());
             assertTrue(used.markers().isEmpty());
-            assertFalse(used.tick(0, 12, 0, 5, w.corpses(), spawnedCounts(w, r)));
+            assertFalse(used.tick(0, 12, 0, 5, w.corpses(), spawnedCounts(w, r), SEES_ALL));
             assertTrue(used.markers().isEmpty());
         }
     }
@@ -389,8 +391,8 @@ class FrozenCorpseInvariantTest {
         var sightings = java.util.List.of(
                 new FrozenCorpseTracker.Sighting(0.5, 10.5, 0.5, FrozenCorpseTracker.Type.LAPIS),
                 new FrozenCorpseTracker.Sighting(1.5, 10.5, 0.5, FrozenCorpseTracker.Type.UMBER));
-        org.junit.jupiter.api.Assertions.assertTrue(tracker.tick(500, 10, 0, 5, sightings, null));
-        org.junit.jupiter.api.Assertions.assertFalse(tracker.tick(500, 10, 0, 5, sightings, null));
+        org.junit.jupiter.api.Assertions.assertTrue(tracker.tick(500, 10, 0, 5, sightings, null, SEES_ALL));
+        org.junit.jupiter.api.Assertions.assertFalse(tracker.tick(500, 10, 0, 5, sightings, null, SEES_ALL));
         org.junit.jupiter.api.Assertions.assertEquals(2, tracker.markers().size());
     }
 }

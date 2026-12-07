@@ -104,8 +104,8 @@ class V10ProductionProfileTest {
         assertTrue(rejected.getMessage().contains("reserved v10 Golomb descriptor"));
 
         ByteArrayOutputStream invalidParameter = V10BareRouteCodec.semanticPrefix(new int[2][3]);
-        V10BareRouteCodec.RiceBitWriter parameterBits =
-                new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter parameterBits =
+                new BitIO.LsbWriter();
         parameterBits.writeBits(3, 2);
         parameterBits.writeBits(7, 3);
         parameterBits.writeBits(1, 5);
@@ -189,7 +189,7 @@ class V10ProductionProfileTest {
 
     private static byte[] semanticWithMarker(int[][] coordinates, int marker) {
         ByteArrayOutputStream output = V10BareRouteCodec.semanticPrefix(coordinates);
-        V10BareRouteCodec.RiceBitWriter bits = new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         bits.writeBits(3, 2);
         bits.writeBits(7, 3);
         bits.writeBits(marker, 5);

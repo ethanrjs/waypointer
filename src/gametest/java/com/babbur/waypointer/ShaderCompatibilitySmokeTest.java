@@ -26,7 +26,7 @@ import java.util.concurrent.CompletableFuture;
 
 @SuppressWarnings("UnstableApiUsage")
 final class ShaderCompatibilitySmokeTest {
-    private static final boolean ENABLED = Boolean.getBoolean("waypointer.test.shaders");
+    private static final boolean ENABLED = TestModes.requested(TestModes.SHADERS);
     private static final String IRIS_API = "net.irisshaders.iris.api.v0.IrisApi";
     private static AssertionError layoutFailure;
     private static int layoutFrames;
@@ -42,7 +42,7 @@ final class ShaderCompatibilitySmokeTest {
         });
         waitForShaderState(context, true);
         String routeId = context.computeOnClient(client -> {
-            var config = WaypointerClient.config();
+            var config = GameTestServices.live().config();
             config.setBoxStyle(WaypointerConfig.BoxStyle.FILLED_OUTLINED);
             config.setBeaconBeamMode(WaypointerConfig.BeaconBeamMode.ALL_VISIBLE);
             config.setUseBeaconBeamTextures(true);
@@ -58,9 +58,9 @@ final class ShaderCompatibilitySmokeTest {
                         .name("Shader waypoint " + (i + 2)).color(i == 0 ? 0x00FFFF : 0xFFAA00)
                         .flags(i == 0 ? WaypointFlags.DEPTH_CHECKED : WaypointFlags.THROUGH_WALL));
             }
-            return WaypointerClient.api().createRoute(route.build());
+            return GameTestServices.live().api().createRoute(route.build());
         });
-        context.waitFor(client -> WaypointerClient.api().activeGroups().stream()
+        context.waitFor(client -> GameTestServices.live().api().activeGroups().stream()
                 .anyMatch(route -> route.id().equals(routeId) && route.waypoints().size() == 3), 100);
     }
 
@@ -69,7 +69,7 @@ final class ShaderCompatibilitySmokeTest {
         waitForShaderState(context, true);
         context.waitTicks(20);
         context.runOnClient(client -> assertRetainedGeometry(true));
-        context.takeScreenshot("shader-" + screenshot);
+        SmokeChecks.screenshot(context, "shader-" + screenshot);
     }
 
     static void checkToggle(ClientGameTestContext context) {
@@ -91,7 +91,7 @@ final class ShaderCompatibilitySmokeTest {
         context.runOnClient(client -> {
             RenderTarget target;
             try {
-                var targetMethod = Class.forName("com.babbur.waypointer.render.gpu.OverlayPassCompat")
+                var targetMethod = Class.forName("com.babbur.waypointer.render.gpu.OverlayGpu")
                         .getDeclaredMethod("mainTarget");
                 targetMethod.setAccessible(true);
                 target = (RenderTarget) targetMethod.invoke(null);
@@ -189,8 +189,8 @@ final class ShaderCompatibilitySmokeTest {
             var capture = (MeshCaptureSink) field(renderer, "captureSink");
             if (capture == null || capture.buckets().isEmpty()) return;
             var pipelines = (OverlayPipelines) field(renderer, "pipelines");
-            var describe = Class.forName("com.babbur.waypointer.render.gpu.VertexLayoutCompat")
-                    .getDeclaredMethod("describe", RenderPipeline.class);
+            var describe = OverlayPipelines.class
+                    .getDeclaredMethod("describeLayout", RenderPipeline.class);
             describe.setAccessible(true);
             for (var entry : capture.buckets().entrySet()) {
                 var slot = pipelines.slot(entry.getKey());

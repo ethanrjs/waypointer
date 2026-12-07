@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -34,7 +35,7 @@ class SkysoftWaypointExporterTest {
                 .with("showRouteLines", false)
                 .with("defaultWaypointColor", 0x123456));
         group.add(new Waypoint(0, 0, 0, "Precise", 0xABCDEF, Waypoint.FLAG_DISABLED, 2,
-                Waypoint.TEMP_NONE, 0, -15, 1603, 55)
+                TempMode.NONE, 0, -15, 1603, 55)
                 .withStyleOverride(WaypointStyle.EMPTY.with("boxStyle", "OUTLINED")
                         .with("waypointMarkerScale", 0.25).with("beaconBeamMode", "OFF")
                         .with("defaultWaypointColor", 0xFEDCBA)));
@@ -79,7 +80,7 @@ class SkysoftWaypointExporterTest {
 
     @Test
     void reexportsActualSkysoftPrivateIslandFixtureWithAll23Points() throws Exception {
-        String original = Files.readString(Path.of("src/test/resources/fixtures/skysoft-private-island-share.txt")).strip();
+        String original = Files.readString(Path.of(System.getProperty("waypointer.projectDir", "."), "src/test/resources/fixtures/skysoft-private-island-share.txt")).strip();
         var imported = WaypointImporter.importAny(original).groups();
         JsonObject source = library(original).getAsJsonArray("groups").get(0).getAsJsonObject();
         JsonObject result = library(SkysoftWaypointExporter.encode(imported, new WaypointerConfig()))
@@ -106,10 +107,12 @@ class SkysoftWaypointExporterTest {
         var group = WaypointGroup.create("Route", "hub");
         group.add(new Waypoint(1, 2, 3, "Too small", 0xFFFFFF, 0, 0.1));
         assertThrows(IllegalArgumentException.class, () -> SkysoftWaypointExporter.encode(List.of(group), config));
-        var invalidName = WaypointGroup.create("x".repeat(81), "hub");
-        invalidName.add(new Waypoint(1, 2, 3, "", 0xFFFFFF, 0, 0));
-        assertThrows(IllegalArgumentException.class, () -> SkysoftWaypointExporter.encode(List.of(invalidName), config));
-        assertThrows(IllegalArgumentException.class, () -> SkysoftWaypointExporter.encode(Collections.nCopies(257, invalidName), config));
+        var longName = WaypointGroup.create("x".repeat(81), "hub");
+        longName.add(new Waypoint(1, 2, 3, "", 0xFFFFFF, 0, 0));
+        String code = SkysoftWaypointExporter.encode(List.of(longName), config);
+        assertEquals("x".repeat(64), WaypointImporter.importAny(code).groups().get(0).name(),
+                "a long name is cut to what the importer keeps");
+        assertThrows(IllegalArgumentException.class, () -> SkysoftWaypointExporter.encode(Collections.nCopies(257, longName), config));
         assertThrows(IllegalArgumentException.class, () -> SkysoftWaypointExporter.encode(List.of(), config));
     }
 

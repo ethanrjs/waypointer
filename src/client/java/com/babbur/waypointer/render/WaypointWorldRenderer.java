@@ -1,11 +1,12 @@
 package com.babbur.waypointer.render;
 
 import com.babbur.waypointer.render.gpu.IrisBridge;
+import com.babbur.waypointer.progression.DungeonRoomRoutes;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.crystal.CompassMarkerState;
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.compat.MinecraftCompat;
@@ -27,7 +28,7 @@ import net.minecraft.client.renderer.blockentity.BeaconRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.core.BlockPos;
-import net.minecraft.resources.Identifier;
+import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.level.ClipContext;
@@ -41,77 +42,62 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 import java.util.function.IntPredicate;
 import java.util.function.IntConsumer;
 import java.util.function.Predicate;
 
+/**
+ * The in-world half of waypoint rendering: boxes, beams, paint, route lines and dungeon entry
+ * paths, emitted into a {@link GeometrySink} (the retained GPU overlay or immediate-mode
+ * submission), plus the visibility rules and fingerprints both renderers share. The HUD and
+ * in-world labels are {@link WaypointRenderer}, which owns one of these.
+ */
 class WaypointWorldRenderer {
 
-    protected static final Identifier LABEL_HUD_ID =
-            Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "waypoint_labels");
-
-    protected static final double LABEL_ANCHOR_LIFT = 1.6;
-
-    protected static final int NAME_ARGB = 0xFFFFFFFF;
-
-    protected static final int DISTANCE_ARGB = 0xFFCCCCCC;
-
-    protected static final int LABEL_BACKDROP_ARGB = 0xB0000000;
-
-    protected static final float SEQUENCE_CONTEXT_ALPHA = 0.35f;
-
-    protected static final int BACKDROP_PAD_X = 2;
-
-    protected static final int BACKDROP_PAD_Y = 1;
-
-    protected static final int DISTANCE_ROW_GAP = 1;
-    protected static final int SCREEN_CULL_MARGIN = 64;
-    protected static final double LABEL_SCALE_REFERENCE_DEPTH = 24.0;
-    protected static final double LABEL_SCALE_BASELINE_FOV_DEGREES = 70.0;
-    protected static final float LABEL_SCALE_MIN = 0.25f;
-    protected static final float LABEL_SCALE_MAX = 4.0f;
-    protected static final double SMALL_SUBWAYPOINT_SIZE = 1.0 / 16.0;
-    protected static final double BLOCK_SHAPE_EPSILON = 1.0E-6;
-    protected static final double ROUTE_LINE_CAMERA_CLEARANCE = 0.25;
+    static final double SMALL_SUBWAYPOINT_SIZE = 1.0 / 16.0;
+    static final double BLOCK_SHAPE_EPSILON = 1.0E-6;
+    static final double ROUTE_LINE_CAMERA_CLEARANCE = 0.25;
     static final int MAX_DASHES_PER_CONNECTOR = 2048;
-
     static final int MAX_DASHES_PER_PASS = 16_384;
-    protected static final double ROUTE_LINE_CAMERA_SCREEN_OFFSET = 0.12;
-    protected static final int EDIT_MODE_SUBTITLE_ARGB = 0xFF55FFFF;
-    protected static final String EDIT_MODE_SUBTITLE_BASE_TEXT = "EDIT MODE";
-    protected static final int LINE_OF_SIGHT_SAMPLE_COUNT = 9;
-    protected static final int BOX_MIN_X = 0;
-    protected static final int BOX_MIN_Y = 1;
-    protected static final int BOX_MIN_Z = 2;
-    protected static final int BOX_MAX_X = 3;
-    protected static final int BOX_MAX_Y = 4;
-    protected static final int BOX_MAX_Z = 5;
-    protected static final float DUNGEON_ENTRY_PATH_ALPHA = 0.9f;
+    static final double ROUTE_LINE_CAMERA_SCREEN_OFFSET = 0.12;
+    static final int LINE_OF_SIGHT_SAMPLE_COUNT = 9;
+    static final int BOX_MIN_X = 0;
+    static final int BOX_MIN_Y = 1;
+    static final int BOX_MIN_Z = 2;
+    static final int BOX_MAX_X = 3;
+    static final int BOX_MAX_Y = 4;
+    static final int BOX_MAX_Z = 5;
+    static final float DUNGEON_ENTRY_PATH_ALPHA = 0.9f;
+    static final float BEAM_ALPHA_SCALE = 0.18f;
+    static final float BEAM_HALF_WIDTH = 0.12f;
+    static final float BEACON_TEXTURE_SCALE_THRESHOLD = 96.0f;
+    static final int BEACON_GLOW_BASE_ALPHA_ARGB = 0x20000000;
+    static final int DEFAULT_MIN_BUILD_Y = -64;
+    static final int DEFAULT_MAX_BUILD_Y = 320;
+    private static final int BLOCK_SHAPE_FLAGS =
+            Waypoint.FLAG_SKIP_ON_INTERACT | Waypoint.FLAG_SKIP_ON_MINE | Waypoint.FLAG_SUBWAYPOINT;
 
-    protected static final int DISTANCE_CACHE_MAX = 4096;
-    protected static final int HUD_LINE_CULL_MARGIN = 64;
-    protected static final String[] DISTANCE_CACHE;
-    static {
-        DISTANCE_CACHE = new String[DISTANCE_CACHE_MAX];
-        for (int i = 0; i < DISTANCE_CACHE_MAX; i++) DISTANCE_CACHE[i] = i + "m";
-    }
-    protected static final int[] BOX_EDGE_A = {0, 1, 3, 2, 4, 5, 7, 6, 0, 1, 2, 3};
-    protected static final int[] BOX_EDGE_B = {1, 3, 2, 0, 5, 7, 6, 4, 4, 5, 6, 7};
+    final ActiveGroupManager manager;
+    final WaypointerConfig config;
+    final DungeonConfig dungeonConfig;
 
-    protected static final int INDEX_LABEL_CACHE_MAX = 256;
-
-    protected final ActiveGroupManager manager;
-    protected final WaypointerConfig config;
-    protected final DungeonConfig dungeonConfig;
-
-    protected final WaypointVisibilityCache depthVisibility = new WaypointVisibilityCache();
+    final WaypointVisibilityCache depthVisibility = new WaypointVisibilityCache();
     private final ViewCuller viewCuller = new ViewCuller();
-    protected final double[] waypointBoxBoundsScratch = new double[6];
+    final double[] waypointBoxBoundsScratch = new double[6];
     private final LinkedHashSet<WaypointPaint> activePaintScratch = new LinkedHashSet<>();
     private final DungeonEntryPathController dungeonEntryPathController =
             new DungeonEntryPathController();
     private PreparedDungeonEntryPaths preparedDungeonEntryPaths;
-    boolean trustGpuDepthTest;
+    /** The GPU overlay's depth test hides occluded points, so no raycast is needed. */
+    private boolean trustGpuDepthTest;
+    /** This emission is drawn once from this camera (immediate mode), so off-screen parts can be skipped. */
+    private boolean cullToView;
+    /** What the vertices being emitted are relative to (see {@link #submitRebased}). */
+    private double originX;
+    private double originY;
+    private double originZ;
 
     private record PreparedDungeonEntryPaths(
             long frameToken,
@@ -125,6 +111,30 @@ class WaypointWorldRenderer {
             return frameToken == token && context == expectedContext;
         }
     }
+
+    private static final String SHOW_ROUTE_LINES = "showRouteLines";
+
+    /** Retained connectors are rebuilt when the camera enters another cell this size (blocks). */
+    public static final int ROUTE_LINE_CELL = 8;
+
+    /**
+     * A connector whose start is this close to the camera cell's centre may need clipping
+     * around the camera somewhere in the cell, so it stays per-frame; every farther connector
+     * is unclipped anywhere in the cell and can be retained.
+     */
+    static final double ROUTE_LINE_NEAR_CELL_DISTANCE_SQ = square(
+            ROUTE_LINE_CAMERA_CLEARANCE + ROUTE_LINE_CELL * Math.sqrt(3) / 2 + 1.0);
+
+    /** How far above or beside its block centre a connector can start (etherwarp height, shapes). */
+    private static final double ROUTE_LINE_START_MARGIN = 3.0;
+
+    /** A connector whose waypoint is farther than this from the camera cell's centre is a far one. */
+    private static final double ROUTE_LINE_NEAR_REACH_SQ = square(
+            Math.sqrt(ROUTE_LINE_NEAR_CELL_DISTANCE_SQ) + ROUTE_LINE_START_MARGIN);
+
+    private final Map<WaypointGroup, RouteBounds> routeBounds = new WeakHashMap<>();
+    private final Map<WaypointGroup, Object> routeLineScopes = new WeakHashMap<>();
+    static final Predicate<Waypoint> FLAG_LINE_OF_SIGHT = waypoint -> waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED);
 
     public WaypointWorldRenderer(ActiveGroupManager manager, WaypointerConfig config) {
         this(manager, config, null);
@@ -157,27 +167,18 @@ class WaypointWorldRenderer {
         out[2] = centerZ;
     }
 
-    protected static final float FILLED_ALPHA_SCALE = 1.0f;
-    protected static final float PAINTED_ALPHA_SCALE = 1.0f;
-    protected static final float BEAM_ALPHA_SCALE = 0.18f;
-    protected static final float BEAM_HALF_WIDTH = 0.12f;
-    protected static final float BEACON_TEXTURE_SCALE_THRESHOLD = 96.0f;
-    protected static final int FULL_BRIGHT_LIGHT = 0x00F000F0;
-    protected static final int BEACON_GLOW_BASE_ALPHA_ARGB = 0x20000000;
-    protected static final int DEFAULT_MIN_BUILD_Y = -64;
-    protected static final int DEFAULT_MAX_BUILD_Y = 320;
-
     void onWorldRender(LevelRenderContext ctx) {
         WaypointerRenderPipelines.setAntialiasing(config.renderAntialiasing());
         var groups = manager.activeGroups();
         prepareSkipFades(groups);
         boolean irisHudFallbackActive = IrisShaderFallback.shouldUse(config);
         long frameToken = RenderDiagnostics.beginFrame(groups, config, irisHudFallbackActive);
+        DungeonPathTracerHandoff.beginFrame(frameToken,
+                irisHudFallbackActive && !OverlayRenderer.ownsWorldGeometry());
         clearPreparedDungeonEntryPaths();
 
         if (OverlayRenderer.ownsWorldGeometry()) {
-            prepareDungeonEntryPathsForRetained(
-                    ctx, frameToken, groups, irisHudFallbackActive);
+            prepareDungeonEntryPathsForRetained(ctx, frameToken, groups);
             return;
         }
 
@@ -208,18 +209,33 @@ class WaypointWorldRenderer {
 
     Gates gates(List<WaypointGroup> groups, boolean irisHudFallbackActive) {
         boolean drawPaint = anyPainted(groups);
-        boolean drawLines = anyStyle(groups, c -> worldBoxOutlinesEnabled(c.effectiveBoxStyle(), irisHudFallbackActive)
+        boolean drawLines = anyStyle(groups,
+                c -> worldBoxOutlinesEnabled(c.effectiveBoxStyle(), irisHudFallbackActive)
                 && c.waypointOutlineOpacity() > 0);
         boolean drawFill = anyStyle(groups, c -> c.beaconOpacity() > 0
                 && (boxStyleDrawsRgbFill(c.effectiveBoxStyle()) || c.effectiveBoxStyle() == WaypointerConfig.BoxStyle.PAINT))
                 || hasFilledSubwaypoint(groups) || drawPaint;
-        boolean drawTexturedBeams = anyStyle(groups, c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
+        boolean drawTexturedBeams = anyStyle(groups,
+                c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
                 && c.useBeaconBeamTextures() && c.beaconOpacity() > 0);
-        boolean drawFlatBeams = anyStyle(groups, c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
+        boolean drawFlatBeams = anyStyle(groups,
+                c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
                 && !c.useBeaconBeamTextures() && c.beaconOpacity() > 0);
         return new Gates(drawPaint, drawLines, drawFill, drawTexturedBeams, drawFlatBeams,
                 anyRouteLines(groups), config.showDungeonEntryPathToFirstWaypoint(),
                 anyLineOfSight(groups), anyThroughWall(groups));
+    }
+
+    boolean emitWorldGeometryTrustingGpuDepth(LevelRenderContext ctx, PoseStack poseStack,
+                                              GeometrySink sink, Vec3 origin,
+                                              boolean gpuDepthTestOwnsOcclusion) {
+        boolean previous = trustGpuDepthTest;
+        trustGpuDepthTest = gpuDepthTestOwnsOcclusion;
+        try {
+            return emitWorldGeometry(ctx, poseStack, sink, origin, false);
+        } finally {
+            trustGpuDepthTest = previous;
+        }
     }
 
     boolean emitWorldGeometry(LevelRenderContext ctx, PoseStack ps, GeometrySink sink,
@@ -255,23 +271,17 @@ class WaypointWorldRenderer {
         Vec3 camPos = camera.position();
         prepareDepthVisibilityCache(level, camPos);
         viewCuller.prepare(renderer, camPos);
+        cullToView = !sink.retainsStaticGeometry();
         Vec3 playerPos = mc.player == null ? null : mc.player.position();
-        double maxStaticDistanceSq = squaredDistanceLimit(config.maxStaticWaypointRenderDistance());
-        double nearHideDistanceSq = nearHideDistanceSq();
-
-        ps.pushPose();
-        try {
-            ps.translate(-origin.x, -origin.y, -origin.z);
 
         if (drawTexturedBeams && hasThroughWallWaypoints) {
             RenderType beamType = WaypointerRenderPipelines.beaconBeamThroughWalls();
             int minY = beamMinY(mc);
             int maxY = beamMaxY(mc);
-            sink.submit(beamType, (texturedBeams, submittedPose) -> sink.dynamic(() -> {
+            submitRebased(sink, origin, beamType, (texturedBeams, submittedPose) -> sink.dynamic(() -> {
                 for (WaypointGroup g : groups) {
-                    emitBeaconBeams(submittedPose, texturedBeams, g, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq, minY, maxY,
-                            false, mc, level, true);
+                    emitBeaconBeams(submittedPose, texturedBeams, g, camPos, playerPos, minY, maxY, false, mc,
+                            level, true);
                 }
             }));
         }
@@ -279,11 +289,10 @@ class WaypointWorldRenderer {
             RenderType beamType = WaypointerRenderPipelines.beaconBeamDepthTested();
             int minY = beamMinY(mc);
             int maxY = beamMaxY(mc);
-            sink.submit(beamType, (texturedBeams, submittedPose) -> sink.dynamic(() -> {
+            submitRebased(sink, origin, beamType, (texturedBeams, submittedPose) -> sink.dynamic(() -> {
                 for (WaypointGroup g : groups) {
-                    emitBeaconBeams(submittedPose, texturedBeams, g, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq, minY, maxY,
-                            true, mc, level, true);
+                    emitBeaconBeams(submittedPose, texturedBeams, g, camPos, playerPos, minY, maxY, true, mc,
+                            level, true);
                 }
             }));
         }
@@ -294,13 +303,11 @@ class WaypointWorldRenderer {
             for (WaypointGroup g : groups) {
                 for (WaypointPaint paint : paintsFor(g)) {
                     WaypointPaintTextureCache.Entry paintTexture =
-                            WaypointPaintTextureCache.getRetained(paint);
+                            WaypointPaintTextureCache.getReserved(paint);
                     if (paintTexture == null) continue;
-                    sink.submit(paintTexture.throughWalls(),
-                            (quads, submittedPose) -> emitGroupGeometry(sink, g, () -> emitPaintedBoxes(
-                                    submittedPose, quads, level, g, paint, camPos, playerPos,
-                                    maxStaticDistanceSq, nearHideDistanceSq,
-                                    false, mc, retainCameraIndependentGeometry)));
+                    submitRebased(sink, origin, paintTexture.throughWalls(),
+                            (quads, submittedPose) -> emitGroupGeometry(sink, g,
+                                    () -> emitPaintedBoxes(submittedPose, quads, level, g, paint, camPos, playerPos, false, mc, retainCameraIndependentGeometry)));
                 }
             }
         }
@@ -308,13 +315,11 @@ class WaypointWorldRenderer {
             for (WaypointGroup g : groups) {
                 for (WaypointPaint paint : paintsFor(g)) {
                     WaypointPaintTextureCache.Entry paintTexture =
-                            WaypointPaintTextureCache.getRetained(paint);
+                            WaypointPaintTextureCache.getReserved(paint);
                     if (paintTexture == null) continue;
-                    sink.submit(paintTexture.depthTested(),
-                            (quads, submittedPose) -> emitGroupGeometry(sink, g, () -> emitPaintedBoxes(
-                                    submittedPose, quads, level, g, paint, camPos, playerPos,
-                                    maxStaticDistanceSq, nearHideDistanceSq,
-                                    true, mc, retainCameraIndependentGeometry)));
+                    submitRebased(sink, origin, paintTexture.depthTested(),
+                            (quads, submittedPose) -> emitGroupGeometry(sink, g,
+                                    () -> emitPaintedBoxes(submittedPose, quads, level, g, paint, camPos, playerPos, true, mc, retainCameraIndependentGeometry)));
                 }
             }
         }
@@ -322,19 +327,17 @@ class WaypointWorldRenderer {
             RenderType quadType = WaypointerRenderPipelines.quadsThroughWalls();
             int minY = beamMinY(mc);
             int maxY = beamMaxY(mc);
-            sink.submit(quadType, (quads, submittedPose) -> {
+            submitRebased(sink, origin, quadType, (quads, submittedPose) -> {
                 if (drawFlatBeams) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitBeaconBeams(submittedPose, quads, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq, minY, maxY,
-                                false, mc, level, false));
+                        emitGroupGeometry(sink, g,
+                                () -> emitBeaconBeams(submittedPose, quads, g, camPos, playerPos, minY, maxY, false, mc, level, false));
                     }
                 }
                 if (drawFill) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitFilledBoxes(submittedPose, quads, level, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq,
-                                false, mc));
+                        emitGroupGeometry(sink, g,
+                                () -> emitFilledBoxes(submittedPose, quads, level, g, camPos, playerPos, false, mc));
                     }
                 }
             });
@@ -343,35 +346,31 @@ class WaypointWorldRenderer {
             RenderType quadType = WaypointerRenderPipelines.quadsDepthTested();
             int minY = beamMinY(mc);
             int maxY = beamMaxY(mc);
-            sink.submit(quadType, (quads, submittedPose) -> {
+            submitRebased(sink, origin, quadType, (quads, submittedPose) -> {
                 if (drawFlatBeams) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitBeaconBeams(submittedPose, quads, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq, minY, maxY,
-                                true, mc, level, false));
+                        emitGroupGeometry(sink, g,
+                                () -> emitBeaconBeams(submittedPose, quads, g, camPos, playerPos, minY, maxY, true, mc, level, false));
                     }
                 }
                 if (drawFill) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitFilledBoxes(submittedPose, quads, level, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq,
-                                true, mc));
+                        emitGroupGeometry(sink, g,
+                                () -> emitFilledBoxes(submittedPose, quads, level, g, camPos, playerPos, true, mc));
                     }
                 }
             });
         }
         if (((emitStatic || emitFading) && drawLines || drawRouteLines) && hasThroughWallWaypoints) {
             RenderType lineType = WaypointerRenderPipelines.linesThroughWalls();
-            sink.submit(lineType, (lines, submittedPose) -> {
+            submitRebased(sink, origin, lineType, (lines, submittedPose) -> {
                 if (drawRouteLines) {
-                    emitRouteLinePass(sink, submittedPose, lines, groups, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq, false, mc, level);
+                    emitRouteLinePass(sink, submittedPose, lines, groups, camPos, playerPos, false, mc, level);
                 }
                 if ((emitStatic || emitFading) && drawLines) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitLineBoxes(submittedPose, lines, level, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq,
-                                false, mc));
+                        emitGroupGeometry(sink, g,
+                                () -> emitLineBoxes(submittedPose, lines, level, g, camPos, playerPos, false, mc));
                     }
                 }
             });
@@ -383,33 +382,45 @@ class WaypointWorldRenderer {
             List<DungeonEntryPathController.Submission> dungeonEntryPaths = drawDungeonEntryPaths
                     ? dungeonEntryPathsForEmission(ctx, groups, playerPos, level)
                     : List.of();
-            boolean submitted = sink.submit(lineType, (lines, submittedPose) -> {
+            boolean submitted = submitRebased(sink, origin, lineType, (lines, submittedPose) -> {
                 if (drawDungeonEntryPaths) {
                     sink.dynamic(() -> emitDungeonEntryPaths(submittedPose, lines, dungeonEntryPaths));
                 }
                 if (!depthTestedLines) return;
                 if (drawRouteLines) {
-                    emitRouteLinePass(sink, submittedPose, lines, groups, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq, true, mc, level);
+                    emitRouteLinePass(sink, submittedPose, lines, groups, camPos, playerPos, true, mc, level);
                 }
                 if ((emitStatic || emitFading) && drawLines) {
                     for (WaypointGroup g : groups) {
-                        emitGroupGeometry(sink, g, () -> emitLineBoxes(submittedPose, lines, level, g, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq,
-                                true, mc));
+                        emitGroupGeometry(sink, g,
+                                () -> emitLineBoxes(submittedPose, lines, level, g, camPos, playerPos, true, mc));
                     }
                 }
             });
             for (DungeonEntryPathController.Submission path : dungeonEntryPaths) {
-                RenderDiagnostics.recordDungeonPathSubmission(
-                        path.group(), submitted && isDrawableDungeonEntryPath(path.points()));
+                boolean drawn = submitted && isDrawableDungeonEntryPath(path.points());
+                DungeonPathTracerHandoff.recordSubmitted(path.group(), drawn);
+                RenderDiagnostics.recordDungeonPathSubmission(path.group(), drawn);
             }
         }
 
-        } finally {
-            ps.popPose();
-        }
         return true;
+    }
+
+    /**
+     * Submits geometry whose vertices are written relative to {@code origin} (the camera, or the
+     * retained mesh's origin). The emitters subtract it in double before narrowing to float:
+     * translating the pose instead would narrow world coordinates first, which far from the
+     * world's centre loses more than a small box is wide.
+     */
+    private boolean submitRebased(GeometrySink sink, Vec3 origin, RenderType renderType,
+                                  RenderSubmission.Geometry geometry) {
+        return sink.submit(renderType, (consumer, pose) -> {
+            originX = origin.x;
+            originY = origin.y;
+            originZ = origin.z;
+            geometry.emit(consumer, pose);
+        });
     }
 
     private void emitDungeonEntryPaths(PoseStack ps, VertexConsumer lines,
@@ -423,8 +434,8 @@ class WaypointWorldRenderer {
                 Vec3 a = points.get(index - 1);
                 Vec3 b = points.get(index);
                 RenderHelpers.emitLine(lines, ps,
-                        (float) a.x, (float) a.y, (float) a.z,
-                        (float) b.x, (float) b.y, (float) b.z,
+                        (float) (a.x - originX), (float) (a.y - originY), (float) (a.z - originZ),
+                        (float) (b.x - originX), (float) (b.y - originY), (float) (b.z - originZ),
                         color, alpha, width);
             }
         }
@@ -445,20 +456,11 @@ class WaypointWorldRenderer {
     }
 
     private void prepareDungeonEntryPathsForRetained(
-            LevelRenderContext ctx, long frameToken, List<WaypointGroup> groups,
-            boolean irisHudFallbackActive) {
-
+            LevelRenderContext ctx, long frameToken, List<WaypointGroup> groups) {
         preparedDungeonEntryPaths = new PreparedDungeonEntryPaths(
                 frameToken, ctx, List.of());
         if (ctx == null || groups == null || groups.isEmpty()
                 || !config.showDungeonEntryPathToFirstWaypoint()) return;
-
-        boolean drawLines = worldBoxOutlinesEnabled(config.effectiveBoxStyle(), irisHudFallbackActive);
-        boolean drawRouteLines = config.showRouteLines()
-                || dungeonConfig != null && dungeonConfig.showDungeonRouteLines();
-        if (!worldRenderOpacityAllowsAnything(
-                config.beaconOpacity(), config.waypointOutlineOpacity(), drawLines,
-                drawRouteLines, true)) return;
 
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
@@ -472,7 +474,7 @@ class WaypointWorldRenderer {
         preparedDungeonEntryPaths = new PreparedDungeonEntryPaths(
                 frameToken, ctx, submissions);
         for (DungeonEntryPathController.Submission path : submissions) {
-            RenderDiagnostics.recordPreparedDungeonPath(
+            DungeonPathTracerHandoff.recordPrepared(
                     path.group(), isDrawableDungeonEntryPath(path.points()));
         }
     }
@@ -494,7 +496,6 @@ class WaypointWorldRenderer {
 
     private void clearPreparedDungeonEntryPaths() {
         preparedDungeonEntryPaths = null;
-        RenderDiagnostics.clearPreparedDungeonPaths();
     }
 
     static boolean isDrawableDungeonEntryPath(List<Vec3> points) {
@@ -508,17 +509,20 @@ class WaypointWorldRenderer {
 
     static boolean routeLinesEnabled(WaypointGroup group, Waypoint point, WaypointerConfig config,
                                       DungeonConfig dungeonConfig) {
-        boolean explicit = config != null && (config.namedStyle(config.preferredStyleId()).values().containsKey("showRouteLines")
-                || group != null && (config.namedStyle(group.stylePresetId()).values().containsKey("showRouteLines")
-                    || group.styleOverride().values().containsKey("showRouteLines"))
-                || point != null && point.styleOverride().values().containsKey("showRouteLines"));
-        if (!explicit && isDungeonRoomRoute(group) && dungeonConfig != null) {
+        // Any style layer that sets route lines (global, zone, preset, route, waypoint) outranks
+        // the dungeon setting, as it outranks the base config.
+        boolean explicit = config != null && (config.namedStyle(config.preferredStyleId()).values().containsKey(SHOW_ROUTE_LINES)
+                || group != null && (WaypointStyles.zoneStyle(config, group.zoneId()).values().containsKey(SHOW_ROUTE_LINES)
+                    || config.namedStyle(group.stylePresetId()).values().containsKey(SHOW_ROUTE_LINES)
+                    || group.styleOverride().values().containsKey(SHOW_ROUTE_LINES))
+                || point != null && point.styleOverride().values().containsKey(SHOW_ROUTE_LINES));
+        if (!explicit && DungeonRoomRoutes.isDungeonRoomRoute(group) && dungeonConfig != null) {
             return dungeonConfig.showDungeonRouteLines();
         }
         return config != null && WaypointStyles.resolve(config, group, point).showRouteLines();
     }
 
-    private boolean anyRouteLines(List<WaypointGroup> groups) {
+    private boolean anyRouteLines(Iterable<WaypointGroup> groups) {
         for (WaypointGroup group : groups) {
             if (routeLinesPossible(group)) return true;
         }
@@ -528,51 +532,15 @@ class WaypointWorldRenderer {
     private boolean routeLinesPossible(WaypointGroup group) {
         if (routeLinesEnabled(group, null, config, dungeonConfig)) return true;
         if (!group.hasWaypointStyleOverrides()) return false;
-        // Per-point styles: the answer only changes with the points, the route's resolved style or
-        // the dungeon route-line setting, so the whole-route walk runs only then.
-        WaypointerConfig routeStyle = styleFor(group, null);
-        boolean dungeonLines = dungeonConfig != null && dungeonConfig.showDungeonRouteLines();
-        long content = group.contentVersion();
-        RouteLinesCache cached = routeStyle != config ? routeLinesCache.get(group) : null;
-        if (cached != null && cached.content() == content && cached.routeStyle() == routeStyle
-                && cached.dungeonLines() == dungeonLines) return cached.possible();
-        boolean possible = false;
-        for (Waypoint waypoint : group.waypoints()) {
-            if (!waypoint.styleOverride().isEmpty()
-                    && routeLinesEnabled(group, waypoint, config, dungeonConfig)) {
-                possible = true;
-                break;
-            }
+        for (Waypoint waypoint : PointStyleIndex.representatives(group)) {
+            if (waypoint != null && routeLinesEnabled(group, waypoint, config, dungeonConfig)) return true;
         }
-        if (routeStyle != config) {
-            routeLinesCache.put(group, new RouteLinesCache(content, routeStyle, dungeonLines, possible));
-        }
-        return possible;
+        return false;
     }
 
-    private record RouteLinesCache(long content, WaypointerConfig routeStyle, boolean dungeonLines,
-                                   boolean possible) {}
-
-    private final java.util.Map<WaypointGroup, RouteLinesCache> routeLinesCache = new java.util.WeakHashMap<>();
-
-    static boolean isDungeonRoomRoute(WaypointGroup group) {
-        return group != null
-                && !group.temp()
-                && group.usesDungeonSteps();
-    }
 
     /** Which connectors one emission covers when a retained sink splits them. */
     enum RouteLinePart { ALL, NEAR, FAR }
-
-    /** Retained connectors are rebuilt when the camera enters another cell this size (blocks). */
-    public static final int ROUTE_LINE_CELL = 8;
-    /**
-     * A connector whose start is this close to the camera cell's centre may need clipping
-     * around the camera somewhere in the cell, so it stays per-frame; every farther connector
-     * is unclipped anywhere in the cell and can be retained.
-     */
-    static final double ROUTE_LINE_NEAR_CELL_DISTANCE_SQ = square(
-            ROUTE_LINE_CAMERA_CLEARANCE + ROUTE_LINE_CELL * Math.sqrt(3) / 2 + 1.0);
 
     private static double square(double value) {
         return value * value;
@@ -588,10 +556,44 @@ class WaypointWorldRenderer {
                 (routeLineCell(camera.z) + 0.5) * ROUTE_LINE_CELL);
     }
 
-    private final java.util.Map<WaypointGroup, Object> routeLineScopes = new java.util.WeakHashMap<>();
+    private record RouteBounds(long content, double minX, double minY, double minZ,
+                               double maxX, double maxY, double maxZ) {}
 
-    /** The retained-geometry scope holding a route's far connector lines (stable per route). */
-    public Object routeLineScope(WaypointGroup group) {
+    /**
+     * What a route's retained connectors depend on of the camera's position: its cell when a
+     * connector may start near that cell, otherwise nothing (every connector is a far one, in
+     * any such cell), so crossing cells far from a route does not rebuild its lines.
+     */
+    long routeLineCellKey(WaypointGroup group, Vec3 camera) {
+        if (group.isEmpty()) return 0L;
+        long content = group.contentVersion();
+        RouteBounds bounds = routeBounds.get(group);
+        if (bounds == null || bounds.content() != content) {
+            double minX = Double.POSITIVE_INFINITY, minY = minX, minZ = minX;
+            double maxX = Double.NEGATIVE_INFINITY, maxY = maxX, maxZ = maxX;
+            for (Waypoint waypoint : group.waypoints()) {
+                minX = Math.min(minX, waypoint.centerX());
+                minY = Math.min(minY, waypoint.centerY());
+                minZ = Math.min(minZ, waypoint.centerZ());
+                maxX = Math.max(maxX, waypoint.centerX());
+                maxY = Math.max(maxY, waypoint.centerY());
+                maxZ = Math.max(maxZ, waypoint.centerZ());
+            }
+            bounds = new RouteBounds(content, minX, minY, minZ, maxX, maxY, maxZ);
+            routeBounds.put(group, bounds);
+        }
+        Vec3 center = routeLineCellCenter(camera);
+        double dx = Math.max(0.0, Math.max(bounds.minX() - center.x, center.x - bounds.maxX()));
+        double dy = Math.max(0.0, Math.max(bounds.minY() - center.y, center.y - bounds.maxY()));
+        double dz = Math.max(0.0, Math.max(bounds.minZ() - center.z, center.z - bounds.maxZ()));
+        if (dx * dx + dy * dy + dz * dz > ROUTE_LINE_NEAR_REACH_SQ) return 0L;
+        long key = 0x9E3779B97F4A7C15L;
+        key = mixFingerprint(key, routeLineCell(camera.x));
+        key = mixFingerprint(key, routeLineCell(camera.y));
+        return mixFingerprint(key, routeLineCell(camera.z)) | 1L;
+    }
+
+    Object routeLineScope(WaypointGroup group) {
         return routeLineScopes.computeIfAbsent(group, g -> new Object());
     }
 
@@ -602,17 +604,19 @@ class WaypointWorldRenderer {
      * lines stay per-frame, as before.
      */
     private void emitRouteLinePass(GeometrySink sink, PoseStack ps, VertexConsumer lines,
-                                   List<WaypointGroup> groups, Vec3 camPos, Vec3 playerPos,
-                                   double maxStaticDistanceSq, double nearHideDistanceSq,
-                                   boolean depthCheckedPass, Minecraft mc, ClientLevel level) {
+            List<WaypointGroup> groups, Vec3 camPos, Vec3 playerPos, boolean depthCheckedPass, Minecraft mc,
+            ClientLevel level) {
         boolean retained = sink.retainsStaticGeometry();
         Vec3 cellCenter = routeLineCellCenter(camPos);
         sink.dynamic(() -> {
             DashBudget dashes = new DashBudget(MAX_DASHES_PER_PASS);
             for (WaypointGroup g : groups) {
                 RouteLinePart part = !retained || routeFading(g) ? RouteLinePart.ALL : RouteLinePart.NEAR;
-                emitRouteLines(ps, lines, g, camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq,
-                        depthCheckedPass, mc, level, dashes, part, cellCenter);
+                // No connector of this route can start near the camera's cell (its bounds are
+                // out of reach), so all of them are retained ones: nothing to walk per frame.
+                if (part == RouteLinePart.NEAR && routeLineCellKey(g, camPos) == 0L) continue;
+                emitRouteLines(ps, lines, g, camPos, playerPos, depthCheckedPass, mc, level, dashes, part,
+                        cellCenter);
             }
         });
         if (!retained) return;
@@ -620,10 +624,16 @@ class WaypointWorldRenderer {
             if (routeFading(g)) continue;
             Object scope = routeLineScope(g);
             if (!sink.staticGeometryNeeded(scope)) continue;
-            sink.staticGroup(scope, () -> emitRouteLines(ps, lines, g, camPos, playerPos,
-                    maxStaticDistanceSq, nearHideDistanceSq, depthCheckedPass, mc, level,
-                    new DashBudget(MAX_DASHES_PER_PASS), RouteLinePart.FAR, cellCenter));
+            sink.staticGroup(scope,
+                    () -> emitRouteLines(ps, lines, g, camPos, playerPos, depthCheckedPass, mc, level, new DashBudget(MAX_DASHES_PER_PASS), RouteLinePart.FAR, cellCenter));
         }
+    }
+
+    private static double centerDistanceSq(Waypoint waypoint, Vec3 point) {
+        double dx = waypoint.centerX() - point.x;
+        double dy = waypoint.centerY() - point.y;
+        double dz = waypoint.centerZ() - point.z;
+        return dx * dx + dy * dy + dz * dz;
     }
 
     private static boolean routeFading(WaypointGroup group) {
@@ -631,16 +641,13 @@ class WaypointWorldRenderer {
         return fade != null && fade.active();
     }
 
-    private void emitRouteLines(PoseStack ps, VertexConsumer lines, WaypointGroup g,
-                                Vec3 camPos, Vec3 playerPos,
-                                double maxStaticDistanceSq, double nearHideDistanceSq,
-                                boolean depthCheckedPass, Minecraft mc, ClientLevel level,
-                                DashBudget dashes, RouteLinePart part, Vec3 cellCenter) {
+    private void emitRouteLines(PoseStack ps, VertexConsumer lines, WaypointGroup g, Vec3 camPos,
+            Vec3 playerPos, boolean depthCheckedPass, Minecraft mc, ClientLevel level, DashBudget dashes,
+            RouteLinePart part, Vec3 cellCenter) {
         if (!routeLinesPossible(g)) return;
         boolean segmentStyles = g.hasWaypointStyleOverrides();
         int currentIdx = g.currentIndex();
-        WaypointerConfig routeStyle = styleFor(g, null);
-        boolean showCompleted = routeStyle.showCompleted();
+        ResolvedStyle routeStyle = styleFor(g, null);
         float crouchingEyeHeight = mc.player == null
                 ? 0.0f : mc.player.getEyeHeight(Pose.CROUCHING);
         var cameraUp = MinecraftCompat.mainCamera(mc.gameRenderer).upVector();
@@ -649,7 +656,10 @@ class WaypointWorldRenderer {
         RouteLineSegmentConsumer emitSegment = (fromIndex, toIndex) -> {
             Waypoint a = g.get(fromIndex);
             Waypoint b = g.get(toIndex);
-            WaypointerConfig style = styleFor(g, a);
+            // A connector starts within the start margin of its waypoint, so one this far from
+            // the camera's cell is a retained (far) one: skip it before the costlier checks.
+            if (part == RouteLinePart.NEAR && centerDistanceSq(a, cellCenter) > ROUTE_LINE_NEAR_REACH_SQ) return;
+            ResolvedStyle style = styleFor(g, a);
             if (segmentStyles && !routeLinesEnabled(g, a, config, dungeonConfig)) return;
             if (!routeSegmentHasDepthVisibility(g, a, b, depthCheckedPass, mc, level)) return;
             Vec3 start = routeLineStart(
@@ -667,16 +677,18 @@ class WaypointWorldRenderer {
             }
             // Retained connectors are drawn from any direction, so only per-frame ones are culled.
             if (part != RouteLinePart.FAR
-                    && !viewCuller.mayBeVisible(Math.min(start.x, end.x), Math.min(start.y, end.y), Math.min(start.z, end.z),
+                    && !viewCuller.mayBeVisible(Math.min(start.x, end.x), Math.min(start.y, end.y),
+                            Math.min(start.z, end.z),
                     Math.max(start.x, end.x), Math.max(start.y, end.y), Math.max(start.z, end.z))) return;
             if (part != RouteLinePart.FAR) start = clipLineStartOutsideCamera(
                     start, end, camPos, screenDown,
                     ROUTE_LINE_CAMERA_CLEARANCE, ROUTE_LINE_CAMERA_SCREEN_OFFSET);
             boolean walkingPath = isStepPathPoint(g, fromIndex) && isStepPathPoint(g, toIndex);
             emitStyledConnector(lines, ps, start, end, style, dashes,
-                    walkingPath ? b.color() & 0xFFFFFF : style.routeLineColor());
+                    walkingPath ? b.color() & 0xFFFFFF : style.routeLineColor(),
+                    originX, originY, originZ);
         };
-        if (isDungeonRoomRoute(g)) {
+        if (DungeonRoomRoutes.isDungeonRoomRoute(g)) {
             forEachFocusedDungeonRouteLineSegment(
                     g, depthCheckedPass, waypoint -> lineOfSight(g, waypoint),
                     i -> withinRouteDistance(styleFor(g, g.get(i)), g.get(i), camPos), emitSegment);
@@ -686,10 +698,9 @@ class WaypointWorldRenderer {
                 g,
                 depthCheckedPass,
                 waypoint -> lineOfSight(g, waypoint),
-                routeStyle.sequenceVisibility(),
-                routeStyle.keepSubwaypointsVisibleUntilNextWaypoint(),
-                i -> shouldRenderRouteLineEndpoint(g, i, currentIdx, showCompleted,
-                        camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq),
+                config.sequenceVisibility(),
+                config.keepSubwaypointsVisibleUntilNextWaypoint(),
+                i -> shouldRenderRouteLineEndpoint(g, i, currentIdx, camPos, playerPos),
                 emitSegment);
     }
 
@@ -905,20 +916,17 @@ class WaypointWorldRenderer {
         return waypoint.hasName() && !waypoint.hasFlag(Waypoint.FLAG_HIDE_NAME);
     }
 
-    private boolean shouldRenderRouteLineEndpoint(WaypointGroup group, int index, int currentIdx,
-                                                  boolean showCompleted, Vec3 camPos,
-                                                  Vec3 playerPos, double maxStaticDistanceSq,
-                                                  double nearHideDistanceSq) {
+    private boolean shouldRenderRouteLineEndpoint(WaypointGroup group, int index, int currentIdx, Vec3 camPos,
+            Vec3 playerPos) {
         if (index < 0 || index >= group.size()) return false;
         if (group.isWaypointDisabled(index)) return false;
         if (shouldHideStaticReached(group, index)) return false;
 
         Waypoint waypoint = group.get(index);
-        WaypointerConfig style = styleFor(group, waypoint);
-        maxStaticDistanceSq = squaredDistanceLimit(style.maxStaticWaypointRenderDistance());
-        nearHideDistanceSq = style.hideWaypointsNearPlayer()
+        ResolvedStyle style = styleFor(group, waypoint);
+        double maxStaticDistanceSq = squaredDistanceLimit(style.maxStaticWaypointRenderDistance());
+        double nearHideDistanceSq = style.hideWaypointsNearPlayer()
                 ? WaypointVisibility.squaredRadius(style.hideWaypointsNearRadius()) : 0;
-        showCompleted = style.showCompleted();
         if (waypoint.hasFlag(Waypoint.FLAG_DUNGEON_PEARL_TARGET)) return false;
         if (!withinRouteDistance(style, waypoint, camPos)) return false;
         if (shouldHideNearPlayer(waypoint, playerPos, nearHideDistanceSq)) return false;
@@ -926,7 +934,7 @@ class WaypointWorldRenderer {
 
         State state = stateFor(group, index, currentIdx);
         return !shouldHideCompletedSequenceWaypoint(group, index, currentIdx, state,
-                showCompleted, waypoint);
+                config.showCompleted(), waypoint);
     }
 
     private boolean routeSegmentHasDepthVisibility(WaypointGroup group, Waypoint a, Waypoint b,
@@ -944,26 +952,21 @@ class WaypointWorldRenderer {
         void accept(int fromIndex, int toIndex);
     }
 
-    boolean shouldRenderWaypointWorld(WaypointGroup group, int index, int currentIdx,
-                                              boolean showCompleted, Vec3 camPos,
-                                              Vec3 playerPos, double maxStaticDistanceSq,
-                                              double nearHideDistanceSq,
-                                              boolean depthCheckedPass, Minecraft mc,
-                                              ClientLevel level) {
-        if (!shouldRenderRouteLineEndpoint(group, index, currentIdx, showCompleted,
-                camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq)) return false;
+    boolean shouldRenderWaypointWorld(WaypointGroup group, int index, int currentIdx, Vec3 camPos,
+                                      Vec3 playerPos, boolean depthCheckedPass, Minecraft mc,
+                                      ClientLevel level) {
+        if (index < 0 || index >= group.size()) return false;
         Waypoint waypoint = group.get(index);
+        // The cheap test first: each waypoint is drawn by only one of the two passes.
         if (lineOfSight(group, waypoint) != depthCheckedPass) return false;
-        if (depthCheckedPass && !shouldRenderDepthCheckedWaypoint(mc, level, waypoint)) {
-            return false;
-        }
-        return true;
+        if (!shouldRenderRouteLineEndpoint(group, index, currentIdx, camPos, playerPos)) return false;
+        return !depthCheckedPass || shouldRenderDepthCheckedWaypoint(mc, level, waypoint);
     }
 
     boolean anyLineOfSight(Iterable<WaypointGroup> groups) {
         for (WaypointGroup group : groups) {
             if (group.anyWaypointHasFlag(Waypoint.FLAG_DEPTH_CHECKED)) return true;
-            if (anyWaypointStyle(group, WaypointerConfig::lineOfSightOnly)) return true;
+            if (anyWaypointStyle(group, ResolvedStyle::lineOfSightOnly)) return true;
         }
         return false;
     }
@@ -975,35 +978,8 @@ class WaypointWorldRenderer {
                 if (!styleFor(group, null).lineOfSightOnly()) return true;
                 continue;
             }
-            Boolean shared = null;
-            for (Waypoint waypoint : group.waypoints()) {
-                if (waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED)) continue;
-                boolean los;
-                if (waypoint.styleOverride().isEmpty()) {
-                    if (shared == null) shared = styleFor(group, waypoint).lineOfSightOnly();
-                    los = shared;
-                } else {
-                    los = styleFor(group, waypoint).lineOfSightOnly();
-                }
-                if (!los) return true;
-            }
-        }
-        return false;
-    }
-
-    static boolean hasDepthCheckedWaypoint(Iterable<WaypointGroup> groups) {
-        for (WaypointGroup group : groups) {
-            for (Waypoint waypoint : group.waypoints()) {
-                if (waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED)) return true;
-            }
-        }
-        return false;
-    }
-
-    static boolean hasThroughWallWaypoint(Iterable<WaypointGroup> groups) {
-        for (WaypointGroup group : groups) {
-            for (Waypoint waypoint : group.waypoints()) {
-                if (!waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED)) return true;
+            for (Waypoint waypoint : PointStyleIndex.representativesWithoutDepthCheck(group)) {
+                if (!styleFor(group, waypoint).lineOfSightOnly()) return true;
             }
         }
         return false;
@@ -1047,38 +1023,29 @@ class WaypointWorldRenderer {
         if (mc == null || level == null || camPos == null
                 || !staticGeometryEnabledFor(groups)) return 0L;
         prepareDepthVisibilityCache(level, camPos);
-        double maxStaticDistanceSq = squaredDistanceLimit(config.maxStaticWaypointRenderDistance());
-        double nearHideDistanceSq = nearHideDistanceSq();
         Vec3 playerPos = mc.player == null ? null : mc.player.position();
         long[] hash = {0x9E3779B97F4A7C15L};
         for (WaypointGroup g : groups) {
             if (!g.anyWaypointHasFlag(Waypoint.FLAG_DEPTH_CHECKED)
-                    && !anyWaypointStyle(g, WaypointerConfig::lineOfSightOnly)) continue;
+                    && !anyWaypointStyle(g, ResolvedStyle::lineOfSightOnly)) continue;
             int currentIdx = g.currentIndex();
-            boolean showCompleted = config.showCompleted();
             forEachFadingVisibleIndex(g, i ->
-                    mixDepthVisibilityCandidate(hash, g, i, currentIdx,
-                            showCompleted, mc, level, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq));
+                    mixDepthVisibilityCandidate(hash, g, i, currentIdx, mc, level, camPos, playerPos));
             if (currentBeamIndex(g) >= 0 && currentBeamIndex(g) < g.size()
                     && effectiveBeaconBeamMode(styleFor(g, g.get(currentBeamIndex(g)))) == WaypointerConfig.BeaconBeamMode.CURRENT) {
-                mixDepthVisibilityCandidate(hash, g, currentBeamIndex(g), currentIdx,
-                        showCompleted, mc, level, camPos, playerPos,
-                        maxStaticDistanceSq, nearHideDistanceSq);
+                mixDepthVisibilityCandidate(hash, g, currentBeamIndex(g), currentIdx, mc, level, camPos,
+                        playerPos);
             }
         }
         return hash[0];
     }
 
-    private void mixDepthVisibilityCandidate(
-            long[] hash, WaypointGroup group, int index, int currentIdx,
-            boolean showCompleted, Minecraft mc, ClientLevel level, Vec3 camPos, Vec3 playerPos,
-            double maxStaticDistanceSq, double nearHideDistanceSq) {
+    private void mixDepthVisibilityCandidate(long[] hash, WaypointGroup group, int index, int currentIdx,
+            Minecraft mc, ClientLevel level, Vec3 camPos, Vec3 playerPos) {
         if (index < 0 || index >= group.size()) return;
         Waypoint waypoint = group.get(index);
         if (!lineOfSight(group, waypoint)) return;
-        if (!shouldRenderRouteLineEndpoint(group, index, currentIdx, showCompleted,
-                camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq)) return;
+        if (!shouldRenderRouteLineEndpoint(group, index, currentIdx, camPos, playerPos)) return;
         boolean visible = shouldRenderDepthCheckedWaypoint(mc, level, waypoint);
         long mixed = hash[0] ^ (index * 0x9E3779B97F4A7C15L) ^ (visible ? 0x1L : 0x2L);
         mixed = (mixed ^ (mixed >>> 30)) * 0xBF58476D1CE4E5B9L;
@@ -1087,49 +1054,48 @@ class WaypointWorldRenderer {
 
     long worldVisibilityFingerprint(Iterable<WaypointGroup> groups, Vec3 camPos, Vec3 playerPos) {
         if (camPos == null || !staticGeometryEnabledFor(groups)) return 0L;
-        double maxStaticDistanceSq = squaredDistanceLimit(config.maxStaticWaypointRenderDistance());
-        double nearHideDistanceSq = nearHideDistanceSq();
         long[] hash = {mixFingerprint(0xA0761D6478BD642FL, effectiveBeaconBeamMode().ordinal())};
         for (WaypointGroup group : groups) {
             if (!visibilityDependsOnPosition(group)) continue;
             int currentIdx = group.currentIndex();
-            boolean showCompleted = config.showCompleted();
             forEachFadingVisibleIndex(group, i ->
-                    mixWorldVisibilityCandidate(hash, group, i, currentIdx,
-                            showCompleted, camPos, playerPos,
-                            maxStaticDistanceSq, nearHideDistanceSq));
+                    mixWorldVisibilityCandidate(hash, group, i, currentIdx, camPos, playerPos));
             if (currentBeamIndex(group) >= 0 && currentBeamIndex(group) < group.size()
                     && effectiveBeaconBeamMode(styleFor(group, group.get(currentBeamIndex(group)))) == WaypointerConfig.BeaconBeamMode.CURRENT) {
-                mixWorldVisibilityCandidate(hash, group, currentBeamIndex(group), currentIdx,
-                        showCompleted, camPos, playerPos,
-                        maxStaticDistanceSq, nearHideDistanceSq);
+                mixWorldVisibilityCandidate(hash, group, currentBeamIndex(group), currentIdx, camPos, playerPos);
             }
         }
         return hash[0];
     }
 
+    /**
+     * Whether a route's visibility fingerprints (depth, world and block shape) can change when only
+     * the camera or the player moves: a distance rule, or line of sight. Keep in step with them.
+     */
+    boolean visibilityFollowsPosition(WaypointGroup group) {
+        return visibilityDependsOnPosition(group)
+                || group.anyWaypointHasFlag(Waypoint.FLAG_DEPTH_CHECKED)
+                || anyWaypointStyle(group, ResolvedStyle::lineOfSightOnly);
+    }
+
     private boolean visibilityDependsOnPosition(WaypointGroup group) {
         if (group.hasWaypointStyleOverrides() || group.usesDungeonSteps()) return true;
-        WaypointerConfig style = styleFor(group, null);
+        ResolvedStyle style = styleFor(group, null);
         return style.routeMinRenderDistance() > 0 || style.routeMaxRenderDistance() > 0
                 || style.hideWaypointsNearPlayer()
                 || usesStaticDistanceLimit(group) && style.maxStaticWaypointRenderDistance() > 0;
     }
 
-    private void mixWorldVisibilityCandidate(
-            long[] hash, WaypointGroup group, int index, int currentIdx,
-            boolean showCompleted, Vec3 camPos, Vec3 playerPos,
-            double maxStaticDistanceSq, double nearHideDistanceSq) {
+    private void mixWorldVisibilityCandidate(long[] hash, WaypointGroup group, int index, int currentIdx,
+            Vec3 camPos, Vec3 playerPos) {
         if (index < 0 || index >= group.size()) return;
-        boolean visible = shouldRenderRouteLineEndpoint(
-                group, index, currentIdx, showCompleted, camPos, playerPos,
-                maxStaticDistanceSq, nearHideDistanceSq);
+        boolean visible = shouldRenderRouteLineEndpoint(group, index, currentIdx, camPos, playerPos);
         hash[0] = mixFingerprint(hash[0], index * 2L + (visible ? 1L : 0L));
     }
 
     int reserveActivePaints(Iterable<WaypointGroup> groups) {
         if (groups == null || !anyStyle(groups, c -> c.beaconOpacity() > 0.0)) {
-            WaypointPaintTextureCache.resetRetainedReservation();
+            WaypointPaintTextureCache.resetReservation();
             return 0;
         }
         activePaintScratch.clear();
@@ -1145,23 +1111,19 @@ class WaypointWorldRenderer {
 
     long blockShapeFingerprint(Iterable<WaypointGroup> groups, ClientLevel level,
                                Vec3 camPos, Vec3 playerPos) {
+        // Connector lines end at the same shaped boxes, so they follow block shapes as boxes do.
         if (groups == null || level == null || camPos == null
-                || !staticBoxGeometryEnabledFor(groups)) return 0L;
+                || !staticBoxGeometryEnabledFor(groups) && !anyRouteLines(groups)) return 0L;
         long[] hash = {0xD6E8FEB86659FD93L};
         int[] shapedWaypoints = {0};
         double[] bounds = waypointBoxBoundsScratch;
         for (WaypointGroup group : groups) {
             if (!group.anyWaypointHasFlag(BLOCK_SHAPE_FLAGS)) continue;
             int currentIdx = group.currentIndex();
-            boolean showCompleted = config.showCompleted();
-            double maxStaticDistanceSq = squaredDistanceLimit(config.maxStaticWaypointRenderDistance());
-            double nearHideDistanceSq = nearHideDistanceSq();
             forEachFadingVisibleIndex(group, i -> {
                 Waypoint waypoint = group.get(i);
                 if (!usesBlockShapeBounds(waypoint)
-                        || !shouldRenderRouteLineEndpoint(
-                                group, i, currentIdx, showCompleted, camPos, playerPos,
-                                maxStaticDistanceSq, nearHideDistanceSq)) return;
+                        || !shouldRenderRouteLineEndpoint(group, i, currentIdx, camPos, playerPos)) return;
                 populateWaypointBoxBounds(level, waypoint, bounds);
                 hash[0] = mixFingerprint(hash[0], i);
                 for (double bound : bounds) {
@@ -1176,9 +1138,11 @@ class WaypointWorldRenderer {
     private boolean staticGeometryEnabledFor(Iterable<WaypointGroup> groups) {
         if (groups == null) return false;
         boolean visibleBoxes = staticBoxGeometryEnabledFor(groups);
-        boolean visibleFlatBeams = anyStyle(groups, c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
+        boolean visibleFlatBeams = anyStyle(groups,
+                c -> effectiveBeaconBeamMode(c) != WaypointerConfig.BeaconBeamMode.OFF
                 && !c.useBeaconBeamTextures() && c.beaconOpacity() > 0.0);
-        return visibleBoxes || visibleFlatBeams;
+        // Far connector lines are retained as well, and drawn between visible endpoints only.
+        return visibleBoxes || visibleFlatBeams || anyRouteLines(groups);
     }
 
     boolean staticBoxGeometryEnabledFor(Iterable<WaypointGroup> groups) {
@@ -1230,10 +1194,10 @@ class WaypointWorldRenderer {
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE,
                 mc.getCameraEntity()));
         if (hit == null || hit.getType() == HitResult.Type.MISS) return true;
-        if (hit instanceof BlockHitResult blockHit
-                && blockHit.getBlockPos().equals(new BlockPos(
-                        waypoint.x(), waypoint.y(), waypoint.z()))) {
-            return true;
+        if (hit instanceof BlockHitResult blockHit) {
+            BlockPos hitBlock = blockHit.getBlockPos();
+            if (hitBlock.getX() == waypoint.x() && hitBlock.getY() == waypoint.y()
+                    && hitBlock.getZ() == waypoint.z()) return true;
         }
 
         return lineOfSightHitReachesSample(hit.getLocation(), target);
@@ -1277,17 +1241,6 @@ class WaypointWorldRenderer {
         return false;
     }
 
-    static boolean hasPaintedGroup(Iterable<WaypointGroup> groups) {
-        return hasPaintedGroup(groups, null);
-    }
-
-    static boolean hasPaintedGroup(Iterable<WaypointGroup> groups, WaypointPaint defaultPaint) {
-        for (WaypointGroup group : groups) {
-            if (effectivePaint(group, defaultPaint) != null && !group.isEmpty()) return true;
-        }
-        return false;
-    }
-
     private boolean anyPainted(Iterable<WaypointGroup> groups) {
         for (WaypointGroup group : groups) {
             if (!paintsFor(group).isEmpty()) return true;
@@ -1295,7 +1248,7 @@ class WaypointWorldRenderer {
         return false;
     }
 
-    static boolean isPaintStyle(WaypointerConfig style) {
+    static boolean isPaintStyle(ResolvedStyle style) {
         return style.effectiveBoxStyle() == WaypointerConfig.BoxStyle.PAINT;
     }
 
@@ -1305,50 +1258,17 @@ class WaypointWorldRenderer {
             WaypointPaint paint = paintFor(group, null);
             return paint == null ? List.of() : List.of(paint);
         }
-        // A frame asks for a route's paints several times (textures, fingerprints, geometry), and
-        // with any per-point style that meant a whole-route walk each time. The answer only
-        // changes with the route's points, its paint settings, its resolved style or the snowman
-        // face, so it is kept until one of those does.
-        WaypointerConfig routeStyle = styleFor(group, null);
-        WaypointPaint snowman = HappySnowmanSession.facePaint();
-        long content = group.contentVersion();
-        boolean cacheable = routeStyle != config; // a resolved snapshot resolves to itself
-        PaintsCache cached = cacheable ? paintsCache.get(group) : null;
-        if (cached != null && cached.content == content && cached.paint == group.paint()
-                && cached.paintEnabled == group.paintEnabled() && cached.routeStyle == routeStyle
-                && cached.snowman == snowman) {
-            return cached.paints;
-        }
         List<WaypointPaint> paints = new ArrayList<>(2);
-        for (Waypoint waypoint : group.waypoints()) {
+        for (Waypoint waypoint : PointStyleIndex.representatives(group)) {
             WaypointPaint paint = paintFor(group, waypoint);
             if (paint != null && !paints.contains(paint)) paints.add(paint);
         }
-        List<WaypointPaint> result = List.copyOf(paints);
-        if (cacheable) {
-            paintsCache.put(group, new PaintsCache(content, group.paint(), group.paintEnabled(),
-                    routeStyle, snowman, result));
-        }
-        return result;
+        return paints;
     }
-
-    private record PaintsCache(long content, WaypointPaint paint, boolean paintEnabled,
-                               WaypointerConfig routeStyle, WaypointPaint snowman,
-                               List<WaypointPaint> paints) {}
-
-    private final java.util.Map<WaypointGroup, PaintsCache> paintsCache = new java.util.WeakHashMap<>();
 
     private WaypointPaint paintFor(WaypointGroup group, Waypoint waypoint) {
-        WaypointerConfig style = styleFor(group, waypoint);
+        ResolvedStyle style = styleFor(group, waypoint);
         return effectivePaint(group, waypoint, style.waypointPainterDefaultPaint(), isPaintStyle(style));
-    }
-
-    static WaypointPaint effectivePaint(WaypointGroup group, WaypointPaint defaultPaint) {
-        return effectivePaint(group, defaultPaint, false);
-    }
-
-    static WaypointPaint effectivePaint(WaypointGroup group, WaypointPaint defaultPaint, boolean paintStyle) {
-        return effectivePaint(group, null, defaultPaint, paintStyle);
     }
 
     static WaypointPaint effectivePaint(WaypointGroup group, Waypoint waypoint,
@@ -1358,39 +1278,12 @@ class WaypointWorldRenderer {
         if (group == null) return null;
         if (styledPaint != null && waypoint != null
                 && waypoint.styleOverride().values().containsKey(WaypointStyles.PAINT)) return styledPaint;
-        if (!group.paintEnabled() && !paintStyle) return null;
+        // A route's own design shows while its Paint mode is on. The default design only shows
+        // where the box style is Paint: a route never paints just because a default exists.
+        if (group.paintEnabled() && group.paint() != null) return group.paint();
+        if (!paintStyle) return null;
         WaypointPaint paint = group.paint() != null ? group.paint() : styledPaint;
-        return paint != null ? paint : paintStyle ? WaypointPaint.missing() : null;
-    }
-
-    static boolean shouldEmitRgbFill(WaypointGroup group, WaypointPaint defaultPaint) {
-        return shouldEmitRgbFill(group, defaultPaint, false);
-    }
-
-    static boolean shouldEmitRgbFill(WaypointGroup group, WaypointPaint defaultPaint, boolean paintStyle) {
-        return effectivePaint(group, defaultPaint, paintStyle) == null;
-    }
-
-    static boolean usesRgbPaintFallback(WaypointGroup group, WaypointPaint defaultPaint) {
-        return usesRgbPaintFallback(group, defaultPaint, false);
-    }
-
-    static boolean usesRgbPaintFallback(WaypointGroup group, WaypointPaint defaultPaint, boolean paintStyle) {
-        WaypointPaint paint = effectivePaint(group, defaultPaint, paintStyle);
-        return paint != null && !WaypointPaintTextureCache.isRetained(paint);
-    }
-
-    static boolean usesSequenceRoleColorPaintFallback(
-            WaypointGroup group, WaypointPaint defaultPaint, boolean roleColorsEnabled) {
-        return usesSequenceRoleColorPaintFallback(group, defaultPaint, roleColorsEnabled, false);
-    }
-
-    static boolean usesSequenceRoleColorPaintFallback(
-            WaypointGroup group, WaypointPaint defaultPaint, boolean roleColorsEnabled, boolean paintStyle) {
-        return roleColorsEnabled
-                && group != null
-                && group.loadMode() == WaypointGroup.LoadMode.SEQUENCE
-                && effectivePaint(group, defaultPaint, paintStyle) != null;
+        return paint != null ? paint : WaypointPaint.missing();
     }
 
     private static boolean isSmallSubwaypoint(Waypoint waypoint) {
@@ -1424,15 +1317,12 @@ class WaypointWorldRenderer {
         VoxelShape shape = state.getShape(level, pos);
         if (shape.isEmpty()) return false;
 
-        AABB shapeBounds = blockShapeWaypointBounds(waypoint, shape.bounds());
-        if (shapeBounds == null) return false;
-
-        setAabbBounds(shapeBounds, bounds);
-        return true;
+        // The shape's extents read directly: this runs per waypoint, so no box objects.
+        return populateBlockShapeBounds(waypoint,
+                shape.min(Direction.Axis.X), shape.min(Direction.Axis.Y), shape.min(Direction.Axis.Z),
+                shape.max(Direction.Axis.X), shape.max(Direction.Axis.Y), shape.max(Direction.Axis.Z),
+                bounds);
     }
-
-    private static final int BLOCK_SHAPE_FLAGS =
-            Waypoint.FLAG_SKIP_ON_INTERACT | Waypoint.FLAG_SKIP_ON_MINE | Waypoint.FLAG_SUBWAYPOINT;
 
     static boolean usesBlockShapeBounds(Waypoint waypoint) {
         if (waypoint == null) return false;
@@ -1443,53 +1333,59 @@ class WaypointWorldRenderer {
     }
 
     static AABB blockShapeWaypointBounds(Waypoint waypoint, AABB localBounds) {
-        if (!usesBlockShapeBounds(waypoint)) return null;
-        if (!hasUsableShapeBounds(localBounds) || isFullBlockShapeBounds(localBounds)) {
-            return null;
-        }
+        if (localBounds == null) return null;
+        double[] bounds = new double[6];
+        if (!populateBlockShapeBounds(waypoint,
+                localBounds.minX, localBounds.minY, localBounds.minZ,
+                localBounds.maxX, localBounds.maxY, localBounds.maxZ, bounds)) return null;
         return new AABB(
-                waypoint.x() + localBounds.minX,
-                waypoint.y() + localBounds.minY,
-                waypoint.z() + localBounds.minZ,
-                waypoint.x() + localBounds.maxX,
-                waypoint.y() + localBounds.maxY,
-                waypoint.z() + localBounds.maxZ);
+                bounds[BOX_MIN_X], bounds[BOX_MIN_Y], bounds[BOX_MIN_Z],
+                bounds[BOX_MAX_X], bounds[BOX_MAX_Y], bounds[BOX_MAX_Z]);
     }
 
-    static AABB subwaypointShapeBounds(Waypoint waypoint, AABB localBounds) {
-        if (waypoint == null || !waypoint.isSubwaypoint()) return null;
-        return blockShapeWaypointBounds(waypoint, localBounds);
+    /**
+     * Fills {@code bounds} with the waypoint's box for a block whose shape has these local
+     * extents; false (bounds untouched) when the waypoint keeps its plain block box.
+     */
+    private static boolean populateBlockShapeBounds(Waypoint waypoint,
+                                                    double minX, double minY, double minZ,
+                                                    double maxX, double maxY, double maxZ,
+                                                    double[] bounds) {
+        if (!usesBlockShapeBounds(waypoint)) return false;
+        if (!hasUsableShapeBounds(minX, minY, minZ, maxX, maxY, maxZ)
+                || isFullBlockShapeBounds(minX, minY, minZ, maxX, maxY, maxZ)) {
+            return false;
+        }
+        bounds[BOX_MIN_X] = waypoint.x() + minX;
+        bounds[BOX_MIN_Y] = waypoint.y() + minY;
+        bounds[BOX_MIN_Z] = waypoint.z() + minZ;
+        bounds[BOX_MAX_X] = waypoint.x() + maxX;
+        bounds[BOX_MAX_Y] = waypoint.y() + maxY;
+        bounds[BOX_MAX_Z] = waypoint.z() + maxZ;
+        return true;
     }
 
-    private static boolean hasUsableShapeBounds(AABB localBounds) {
-        return localBounds != null
-                && Double.isFinite(localBounds.minX)
-                && Double.isFinite(localBounds.minY)
-                && Double.isFinite(localBounds.minZ)
-                && Double.isFinite(localBounds.maxX)
-                && Double.isFinite(localBounds.maxY)
-                && Double.isFinite(localBounds.maxZ)
-                && localBounds.maxX > localBounds.minX
-                && localBounds.maxY > localBounds.minY
-                && localBounds.maxZ > localBounds.minZ;
+    private static boolean hasUsableShapeBounds(double minX, double minY, double minZ,
+                                                double maxX, double maxY, double maxZ) {
+        return Double.isFinite(minX)
+                && Double.isFinite(minY)
+                && Double.isFinite(minZ)
+                && Double.isFinite(maxX)
+                && Double.isFinite(maxY)
+                && Double.isFinite(maxZ)
+                && maxX > minX
+                && maxY > minY
+                && maxZ > minZ;
     }
 
-    private static boolean isFullBlockShapeBounds(AABB localBounds) {
-        return Math.abs(localBounds.minX) <= BLOCK_SHAPE_EPSILON
-                && Math.abs(localBounds.minY) <= BLOCK_SHAPE_EPSILON
-                && Math.abs(localBounds.minZ) <= BLOCK_SHAPE_EPSILON
-                && Math.abs(localBounds.maxX - 1.0) <= BLOCK_SHAPE_EPSILON
-                && Math.abs(localBounds.maxY - 1.0) <= BLOCK_SHAPE_EPSILON
-                && Math.abs(localBounds.maxZ - 1.0) <= BLOCK_SHAPE_EPSILON;
-    }
-
-    private static void setAabbBounds(AABB source, double[] bounds) {
-        bounds[BOX_MIN_X] = source.minX;
-        bounds[BOX_MIN_Y] = source.minY;
-        bounds[BOX_MIN_Z] = source.minZ;
-        bounds[BOX_MAX_X] = source.maxX;
-        bounds[BOX_MAX_Y] = source.maxY;
-        bounds[BOX_MAX_Z] = source.maxZ;
+    private static boolean isFullBlockShapeBounds(double minX, double minY, double minZ,
+                                                  double maxX, double maxY, double maxZ) {
+        return Math.abs(minX) <= BLOCK_SHAPE_EPSILON
+                && Math.abs(minY) <= BLOCK_SHAPE_EPSILON
+                && Math.abs(minZ) <= BLOCK_SHAPE_EPSILON
+                && Math.abs(maxX - 1.0) <= BLOCK_SHAPE_EPSILON
+                && Math.abs(maxY - 1.0) <= BLOCK_SHAPE_EPSILON
+                && Math.abs(maxZ - 1.0) <= BLOCK_SHAPE_EPSILON;
     }
 
     private static void setSmallSubwaypointBounds(Waypoint waypoint, double[] bounds) {
@@ -1510,13 +1406,20 @@ class WaypointWorldRenderer {
         bounds[BOX_MAX_Z] = waypoint.z() + 1.0;
     }
 
-    void populateVisualWaypointBoxBounds(ClientLevel level, Waypoint waypoint,
-                                                  double[] bounds) {
+    /**
+     * Fills {@link #waypointBoxBoundsScratch} with the waypoint's drawn box; false when the
+     * immediate-mode renderer can skip it as outside the view (retained geometry is drawn from
+     * every direction, so it is never culled here).
+     */
+    private boolean visualBoxInView(ClientLevel level, Waypoint waypoint, ResolvedStyle style) {
+        double[] bounds = waypointBoxBoundsScratch;
         populateWaypointBoxBounds(level, waypoint, bounds);
-        scaleBoundsAroundCenter(bounds, config.waypointMarkerScale());
+        scaleBoundsAroundCenter(bounds, style.waypointMarkerScale());
+        return !cullToView || viewCuller.mayBeVisible(bounds[BOX_MIN_X], bounds[BOX_MIN_Y], bounds[BOX_MIN_Z],
+                bounds[BOX_MAX_X], bounds[BOX_MAX_Y], bounds[BOX_MAX_Z]);
     }
 
-    protected void populateVisualWaypointBoxBounds(ClientLevel level, WaypointGroup group,
+    void populateVisualWaypointBoxBounds(ClientLevel level, WaypointGroup group,
                                                     Waypoint waypoint, double[] bounds) {
         populateWaypointBoxBounds(level, waypoint, bounds);
         scaleBoundsAroundCenter(bounds, styleFor(group, waypoint).waypointMarkerScale());
@@ -1540,105 +1443,90 @@ class WaypointWorldRenderer {
     }
 
     private void emitLineBoxes(PoseStack ps, VertexConsumer lines, ClientLevel level, WaypointGroup g,
-                               Vec3 camPos, Vec3 playerPos,
-                               double maxStaticDistanceSq, double nearHideDistanceSq,
-                               boolean depthCheckedPass, Minecraft mc) {
+            Vec3 camPos, Vec3 playerPos, boolean depthCheckedPass, Minecraft mc) {
         int currentIdx = g.currentIndex();
-        boolean showCompleted = config.showCompleted();
 
         forEachFadingVisibleIndex(g,
                 i -> {
-            if (!shouldRenderWaypointWorld(g, i, currentIdx, showCompleted,
-                    camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq,
-                    depthCheckedPass, mc, level)) {
+            if (!shouldRenderWaypointWorld(g, i, currentIdx, camPos, playerPos, depthCheckedPass, mc, level)) {
                 return;
             }
 
             Waypoint w = g.get(i);
-            WaypointerConfig config = styleFor(g, w);
-            if (!boxStyleDrawsOutline(config.effectiveBoxStyle())) return;
+            ResolvedStyle style = styleFor(g, w);
+            if (!boxStyleDrawsOutline(style.effectiveBoxStyle())) return;
             State state = stateFor(g, i, currentIdx);
-            float alpha = alphaFor(g, i, state);
-            if (alpha * config.waypointOutlineOpacity() <= 0) return;
-            populateVisualWaypointBoxBounds(level, g, w, waypointBoxBoundsScratch);
+            float alpha = alphaFor(g, i, state, style);
+            if (alpha * style.waypointOutlineOpacity() <= 0) return;
+            if (!visualBoxInView(level, w, style)) return;
             emitStyledMarker(lines, ps, waypointBoxBoundsScratch,
-                    resolvedWaypointColor(g, i, w.color()), alpha, config, true);
+                    resolvedWaypointColor(g, i, w.color()), alpha, style, true,
+                    originX, originY, originZ);
         });
     }
 
     private void emitFilledBoxes(PoseStack ps, VertexConsumer quads, ClientLevel level, WaypointGroup g,
-                                 Vec3 camPos, Vec3 playerPos,
-                                 double maxStaticDistanceSq, double nearHideDistanceSq,
-                                 boolean depthCheckedPass,
-                                 Minecraft mc) {
+            Vec3 camPos, Vec3 playerPos, boolean depthCheckedPass, Minecraft mc) {
         int currentIdx = g.currentIndex();
-        boolean showCompleted = config.showCompleted();
 
         forEachFadingVisibleIndex(g,
                 i -> {
-            if (!shouldRenderWaypointWorld(g, i, currentIdx, showCompleted,
-                    camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq,
-                    depthCheckedPass, mc, level)) {
+            if (!shouldRenderWaypointWorld(g, i, currentIdx, camPos, playerPos, depthCheckedPass, mc, level)) {
                 return;
             }
 
             Waypoint w = g.get(i);
-            WaypointerConfig config = styleFor(g, w);
+            ResolvedStyle style = styleFor(g, w);
             WaypointPaint paint = paintFor(g, w);
-            boolean paintFallback = paint != null && (!WaypointPaintTextureCache.isRetained(paint)
-                    || config.colorSequenceWaypointsByRole() && g.loadMode() == WaypointGroup.LoadMode.SEQUENCE);
+            boolean paintFallback = paint != null && (!WaypointPaintTextureCache.isReserved(paint)
+                    || style.colorSequenceWaypointsByRole() && g.loadMode() == WaypointGroup.LoadMode.SEQUENCE);
             if (!paintFallback && paint != null) return;
-            if (!paintFallback && !boxStyleDrawsRgbFill(config.effectiveBoxStyle())
-                    && config.effectiveBoxStyle() != WaypointerConfig.BoxStyle.PAINT
+            if (!paintFallback && !boxStyleDrawsRgbFill(style.effectiveBoxStyle())
+                    && style.effectiveBoxStyle() != WaypointerConfig.BoxStyle.PAINT
                     && !isFilledSubwaypoint(w)) return;
 
             State state = stateFor(g, i, currentIdx);
-            float alpha = alphaFor(g, i, state);
-            if (alpha * config.beaconOpacity() <= 0) return;
-            populateVisualWaypointBoxBounds(level, g, w, waypointBoxBoundsScratch);
+            float alpha = alphaFor(g, i, state, style);
+            if (alpha * style.beaconOpacity() <= 0) return;
+            if (!visualBoxInView(level, w, style)) return;
             emitStyledMarker(quads, ps, waypointBoxBoundsScratch,
-                    resolvedWaypointColor(g, i, w.color()), alpha, config, false);
+                    resolvedWaypointColor(g, i, w.color()), alpha, style, false,
+                    originX, originY, originZ);
         });
     }
 
-    private void emitPaintedBoxes(PoseStack ps, VertexConsumer quads,
-                                  ClientLevel level, WaypointGroup group, WaypointPaint only,
-                                   Vec3 camPos, Vec3 playerPos,
-                                    double maxStaticDistanceSq, double nearHideDistanceSq,
-                                    boolean depthCheckedPass, Minecraft mc,
-                                    boolean retainCameraIndependentGeometry) {
+    private void emitPaintedBoxes(PoseStack ps, VertexConsumer quads, ClientLevel level, WaypointGroup group,
+            WaypointPaint only, Vec3 camPos, Vec3 playerPos, boolean depthCheckedPass, Minecraft mc,
+            boolean retainCameraIndependentGeometry) {
         int currentIndex = group.currentIndex();
-        boolean showCompleted = config.showCompleted();
 
         forEachFadingVisibleIndex(group, i -> {
-            if (!shouldRenderWaypointWorld(group, i, currentIndex, showCompleted,
-                    camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq,
-                    depthCheckedPass, mc, level)) {
+            if (!shouldRenderWaypointWorld(group, i, currentIndex, camPos, playerPos, depthCheckedPass, mc, level)) {
                 return;
             }
 
             Waypoint waypoint = group.get(i);
-            WaypointerConfig config = styleFor(group, waypoint);
-            if (config.colorSequenceWaypointsByRole()
+            ResolvedStyle style = styleFor(group, waypoint);
+            if (style.colorSequenceWaypointsByRole()
                     && group.loadMode() == WaypointGroup.LoadMode.SEQUENCE) return;
             if (group.hasWaypointStyleOverrides() && !only.equals(paintFor(group, waypoint))) return;
             State state = stateFor(group, i, currentIndex);
-            float alpha = alphaFor(group, i, state) * (float) config.beaconOpacity() * PAINTED_ALPHA_SCALE;
+            float alpha = alphaFor(group, i, state, style) * (float) style.beaconOpacity();
             if (alpha <= 0) return;
-            populateVisualWaypointBoxBounds(level, group, waypoint, waypointBoxBoundsScratch);
-            float x1 = (float) waypointBoxBoundsScratch[BOX_MIN_X];
-            float y1 = (float) waypointBoxBoundsScratch[BOX_MIN_Y];
-            float z1 = (float) waypointBoxBoundsScratch[BOX_MIN_Z];
-            float x2 = (float) waypointBoxBoundsScratch[BOX_MAX_X];
-            float y2 = (float) waypointBoxBoundsScratch[BOX_MAX_Y];
-            float z2 = (float) waypointBoxBoundsScratch[BOX_MAX_Z];
+            if (!visualBoxInView(level, waypoint, style)) return;
+            float x1 = (float) (waypointBoxBoundsScratch[BOX_MIN_X] - originX);
+            float y1 = (float) (waypointBoxBoundsScratch[BOX_MIN_Y] - originY);
+            float z1 = (float) (waypointBoxBoundsScratch[BOX_MIN_Z] - originZ);
+            float x2 = (float) (waypointBoxBoundsScratch[BOX_MAX_X] - originX);
+            float y2 = (float) (waypointBoxBoundsScratch[BOX_MAX_Y] - originY);
+            float z2 = (float) (waypointBoxBoundsScratch[BOX_MAX_Z] - originZ);
             if (retainCameraIndependentGeometry) {
                 RenderHelpers.emitTexturedBoxAllFaces(
                         quads, ps, x1, y1, z1, x2, y2, z2, alpha);
             } else {
                 RenderHelpers.emitTexturedBox(
                         quads, ps, x1, y1, z1, x2, y2, z2,
-                        alpha, camPos.x, camPos.y, camPos.z);
+                        alpha, camPos.x - originX, camPos.y - originY, camPos.z - originZ);
             }
         });
     }
@@ -1647,38 +1535,33 @@ class WaypointWorldRenderer {
         return effectiveBeaconBeamMode(config);
     }
 
-    private WaypointerConfig.BeaconBeamMode effectiveBeaconBeamMode(WaypointerConfig config) {
-        WaypointerConfig.BeaconBeamMode mode = config.beaconBeamMode();
+    private WaypointerConfig.BeaconBeamMode effectiveBeaconBeamMode(ResolvedStyle style) {
+        WaypointerConfig.BeaconBeamMode mode = style.beaconBeamMode();
         return mode == WaypointerConfig.BeaconBeamMode.OFF && manager.tempWaypointFocusActive()
                 ? WaypointerConfig.BeaconBeamMode.CURRENT : mode;
     }
 
-    private void emitBeaconBeams(PoseStack ps, VertexConsumer quads, WaypointGroup g,
-                                  Vec3 camPos, Vec3 playerPos,
-                                  double maxStaticDistanceSq, double nearHideDistanceSq,
-                                  int minY, int maxY, boolean depthCheckedPass,
-                                  Minecraft mc, ClientLevel level,
-                                  boolean texturedBeams) {
+    void emitBeaconBeams(PoseStack ps, VertexConsumer quads, WaypointGroup g, Vec3 camPos,
+            Vec3 playerPos, int minY, int maxY, boolean depthCheckedPass, Minecraft mc, ClientLevel level,
+            boolean texturedBeams) {
         if (g.isEmpty()) return;
         int currentIdx = g.currentIndex();
-        boolean showCompleted = styleFor(g, null).showCompleted();
         int beamIndex = currentBeamIndex(g);
         if (!g.hasWaypointStyleOverrides()) {
             // Every point shares the route's beam settings, so OFF draws nothing and CURRENT can
             // only draw the current point and a fading outgoing one: don't walk the whole route.
-            WaypointerConfig routeStyle = styleFor(g, null);
+            ResolvedStyle routeStyle = styleFor(g, null);
             WaypointerConfig.BeaconBeamMode routeMode = effectiveBeaconBeamMode(routeStyle);
             if (routeMode == WaypointerConfig.BeaconBeamMode.OFF
                     || routeStyle.useBeaconBeamTextures() != texturedBeams) return;
             WaypointSkipFade fade = WaypointSkipFade.get(g);
             // While a skip fade runs, the full walk below also records whether the outgoing point
             // was normally visible, which marker drawing reads; fades last a fraction of a second.
-            boolean fading = fade != null && fade.active() && routeStyle.showCurrentSequenceWaypoint();
+            boolean fading = fade != null && fade.active() && config.showCurrentSequenceWaypoint();
             if (routeMode == WaypointerConfig.BeaconBeamMode.CURRENT && !fading) {
                 if (beamIndex >= 0 && beamIndex < g.size()) {
-                    emitBeaconBeamIfVisible(ps, quads, g, beamIndex,
-                            currentIdx, showCompleted, camPos, playerPos, maxStaticDistanceSq,
-                            nearHideDistanceSq, minY, maxY, depthCheckedPass, mc, level, texturedBeams);
+                    emitBeaconBeamIfVisible(ps, quads, g, beamIndex, currentIdx, camPos, playerPos, minY,
+                            maxY, depthCheckedPass, mc, level, texturedBeams);
                 }
                 return;
             }
@@ -1686,36 +1569,27 @@ class WaypointWorldRenderer {
         boolean[] currentVisited = {false};
         forEachFadingVisibleIndex(g, i -> {
             if (i == beamIndex) currentVisited[0] = true;
-            emitBeaconBeamIfVisible(ps, quads, g, i,
-                    currentIdx, showCompleted, camPos, playerPos, maxStaticDistanceSq,
-                    nearHideDistanceSq, minY, maxY, depthCheckedPass, mc, level, texturedBeams);
+            emitBeaconBeamIfVisible(ps, quads, g, i, currentIdx, camPos, playerPos, minY, maxY,
+                    depthCheckedPass, mc, level, texturedBeams);
         });
         if (!currentVisited[0] && beamIndex >= 0 && beamIndex < g.size()
                 && effectiveBeaconBeamMode(styleFor(g, g.get(beamIndex))) == WaypointerConfig.BeaconBeamMode.CURRENT) {
-            emitBeaconBeamIfVisible(ps, quads, g, beamIndex,
-                    currentIdx, showCompleted, camPos, playerPos, maxStaticDistanceSq,
-                    nearHideDistanceSq, minY, maxY, depthCheckedPass, mc, level, texturedBeams);
+            emitBeaconBeamIfVisible(ps, quads, g, beamIndex, currentIdx, camPos, playerPos, minY, maxY,
+                    depthCheckedPass, mc, level, texturedBeams);
         }
     }
 
-    private void emitBeaconBeamIfVisible(PoseStack ps, VertexConsumer quads,
-                                         WaypointGroup g, int i, int currentIdx,
-                                         boolean showCompleted, Vec3 camPos,
-                                           Vec3 playerPos, double maxStaticDistanceSq,
-                                           double nearHideDistanceSq, int minY, int maxY,
-                                           boolean depthCheckedPass, Minecraft mc,
-                                           ClientLevel level,
-                                           boolean texturedBeams) {
-        if (!shouldRenderWaypointWorld(g, i, currentIdx, showCompleted,
-                camPos, playerPos, maxStaticDistanceSq, nearHideDistanceSq,
-                depthCheckedPass, mc, level)) {
+    private void emitBeaconBeamIfVisible(PoseStack ps, VertexConsumer quads, WaypointGroup g, int i,
+            int currentIdx, Vec3 camPos, Vec3 playerPos, int minY, int maxY, boolean depthCheckedPass,
+            Minecraft mc, ClientLevel level, boolean texturedBeams) {
+        if (!shouldRenderWaypointWorld(g, i, currentIdx, camPos, playerPos, depthCheckedPass, mc, level)) {
             return;
         }
 
         Waypoint w = g.get(i);
-        WaypointerConfig config = styleFor(g, w);
-        WaypointerConfig.BeaconBeamMode mode = effectiveBeaconBeamMode(config);
-        if (mode == WaypointerConfig.BeaconBeamMode.OFF || config.useBeaconBeamTextures() != texturedBeams) return;
+        ResolvedStyle style = styleFor(g, w);
+        WaypointerConfig.BeaconBeamMode mode = effectiveBeaconBeamMode(style);
+        if (mode == WaypointerConfig.BeaconBeamMode.OFF || style.useBeaconBeamTextures() != texturedBeams) return;
         State state = stateFor(g, i, currentIdx);
         WaypointSkipFade fade = WaypointSkipFade.get(g);
         if (mode == WaypointerConfig.BeaconBeamMode.CURRENT && i != currentBeamIndex(g)
@@ -1724,41 +1598,43 @@ class WaypointWorldRenderer {
         if (mode == WaypointerConfig.BeaconBeamMode.CURRENT && fade != null && fade.active()) {
             outgoingBeamNormallyVisible = currentBeamIndex(g) == fade.outgoing() && config.showCompleted();
         }
-        float factor = fade == null ? styleStateAlpha(config, g, state)
-                : fade.beamAlpha(i, styleStateAlpha(config, g, state),
+        float factor = fade == null ? styleStateAlpha(style, g, state)
+                : fade.beamAlpha(i, styleStateAlpha(style, g, state),
                         !fade.isOutgoing(i) || outgoingBeamNormallyVisible);
-        float alpha = factor * (float) config.beaconOpacity();
+        float alpha = factor * (float) style.beaconOpacity();
         if (alpha <= 0.0f) return;
 
-        float y1 = config.beaconBeamExtendsBelowWaypoint() ? minY : w.y();
+        float y1 = style.beaconBeamExtendsBelowWaypoint() ? minY : w.y();
         float y2 = beaconBeamTop(w.y(), y1, maxY);
         int waypointColor = resolvedWaypointColor(g, i, w.color());
         float animationTime = mc.level == null
                 ? 0.0f
                 : beaconAnimationTime(mc.level.getGameTime(),
-                        mc.getDeltaTracker().getGameTimeDeltaPartialTick(false), config.beaconMotionSpeed());
+                        mc.getDeltaTracker().getGameTimeDeltaPartialTick(false), style.beaconMotionSpeed());
         float radiusScale = beaconTextureRadiusScale(
                 w, camPos, mc.player != null && mc.player.isScoping());
 
-        double reach = BeaconRenderer.BEAM_GLOW_RADIUS * radiusScale * config.beaconWidthScale();
-        if (texturedBeams && !viewCuller.mayBeVisible(w.centerX() - reach, y1, w.centerZ() - reach,
+        double reach = BeaconRenderer.BEAM_GLOW_RADIUS * radiusScale * style.beaconWidthScale();
+        // Textured beams are always emitted per frame; flat ones only in immediate mode.
+        if ((texturedBeams || cullToView) && !viewCuller.mayBeVisible(w.centerX() - reach, y1, w.centerZ() - reach,
                 w.centerX() + reach, y2, w.centerZ() + reach)) return;
-        emitStyledBeacon(quads, ps, (float) w.centerX(), (float) w.centerZ(),
-                y1, y2, waypointColor, alpha, animationTime, radiusScale, config);
+        emitStyledBeacon(quads, ps, (float) (w.centerX() - originX), (float) (w.centerZ() - originZ),
+                (float) (y1 - originY), (float) (y2 - originY), waypointColor, alpha, animationTime,
+                radiusScale, style);
     }
 
     public static void emitStyledBeacon(VertexConsumer consumer, PoseStack ps,
                                          float cx, float cz, float y1, float y2, int waypointColor,
                                          float alpha, float animationTime, float radiusScale,
-                                         WaypointerConfig config) {
+                                         ResolvedStyle style) {
         float height = y2 - y1;
         if (height <= 0.0f || alpha <= 0) return;
-        if (!config.useBeaconBeamTextures()) {
+        if (!style.useBeaconBeamTextures()) {
             RenderHelpers.emitVerticalColumn(consumer, ps, cx, y1, cz, y2,
-                    BEAM_HALF_WIDTH * (float) config.beaconWidthScale(), waypointColor, alpha * BEAM_ALPHA_SCALE);
+                    BEAM_HALF_WIDTH * (float) style.beaconWidthScale(), waypointColor, alpha * BEAM_ALPHA_SCALE);
             return;
         }
-        radiusScale *= (float) config.beaconWidthScale();
+        radiusScale *= (float) style.beaconWidthScale();
         int coreColor = RenderHelpers.withAlpha(0xFF000000 | waypointColor, alpha);
         int glowColor = RenderHelpers.withAlpha(BEACON_GLOW_BASE_ALPHA_ARGB | waypointColor, alpha);
 
@@ -1862,7 +1738,7 @@ class WaypointWorldRenderer {
                 .setColor(argb)
                 .setUv(u, v)
                 .setOverlay(OverlayTexture.NO_OVERLAY)
-                .setLight(FULL_BRIGHT_LIGHT)
+                .setLight(RenderHelpers.FULL_BRIGHT_LIGHT)
                 .setNormal(pose, 0.0F, 1.0F, 0.0F);
     }
 
@@ -1878,15 +1754,6 @@ class WaypointWorldRenderer {
 
     private static int beamMaxY(Minecraft mc) {
         return mc.level == null ? DEFAULT_MAX_BUILD_Y : mc.level.getMaxY();
-    }
-
-    static boolean worldRenderOpacityAllowsAnything(double fillOpacity, double outlineOpacity,
-                                                     boolean drawLines, boolean drawRouteLines,
-                                                     boolean drawDungeonEntryPaths) {
-        return fillOpacity > 0.0
-                || drawLines && outlineOpacity > 0.0
-                || drawRouteLines
-                || drawDungeonEntryPaths;
     }
 
     static WaypointerConfig.BoxStyle hudFallbackBoxStyle(WaypointerConfig.BoxStyle style) {
@@ -1911,19 +1778,19 @@ class WaypointWorldRenderer {
         return boxStyleDrawsOutline(style) && !irisHudFallbackActive;
     }
 
-    protected int resolvedWaypointColor(
+    int resolvedWaypointColor(
             WaypointGroup group, int waypointIndex, int fallbackColor) {
         Waypoint waypoint = group == null || waypointIndex < 0 || waypointIndex >= group.size()
                 ? null : group.get(waypointIndex);
-        WaypointerConfig config = styleFor(group, waypoint);
-        if (waypoint != null) fallbackColor = WaypointStyles.waypointColor(this.config, group, waypoint);
+        ResolvedStyle style = styleFor(group, waypoint);
+        if (waypoint != null) fallbackColor = WaypointStyles.waypointColor(config, group, waypoint);
         return SequenceRoleColor.resolve(
                 group,
                 waypointIndex,
-                config.colorSequenceWaypointsByRole(),
-                config.sequencePreviousWaypointColor(),
-                config.sequenceCurrentWaypointColor(),
-                config.sequenceNextWaypointColor(),
+                style.colorSequenceWaypointsByRole(),
+                style.sequencePreviousWaypointColor(),
+                style.sequenceCurrentWaypointColor(),
+                style.sequenceNextWaypointColor(),
                 fallbackColor);
     }
 
@@ -1978,23 +1845,10 @@ class WaypointWorldRenderer {
     }
 
     boolean shouldHideStaticReached(WaypointGroup group, int index) {
-        WaypointerConfig config = styleFor(group, group.get(index));
         return !CompassMarkerState.navigationStopped(group.get(index))
                 && config.hideReachedStaticWaypointsUntilCycleComplete()
                 && group.loadMode() == WaypointGroup.LoadMode.STATIC
                 && group.isStaticWaypointReached(index);
-    }
-
-    double nearHideDistanceSq() {
-        return config.hideWaypointsNearPlayer()
-                ? WaypointVisibility.squaredRadius(config.hideWaypointsNearRadius())
-                : 0.0;
-    }
-
-    double labelNearHideDistanceSq() {
-        return config.hideWaypointLabelsNearPlayer()
-                ? WaypointVisibility.squaredRadius(config.hideWaypointLabelsNearRadius())
-                : 0.0;
     }
 
     static boolean shouldHideNearPlayer(Waypoint waypoint, Vec3 playerPos,
@@ -2037,7 +1891,7 @@ class WaypointWorldRenderer {
                         && group.id().startsWith(CrystalHollowsStructureFolder.GROUP_PREFIX));
     }
 
-    protected void prepareSkipFades(List<WaypointGroup> groups) {
+    void prepareSkipFades(List<WaypointGroup> groups) {
         for (WaypointGroup group : groups) WaypointSkipFade.observe(group, config);
     }
 
@@ -2055,8 +1909,7 @@ class WaypointWorldRenderer {
         else if (sink.staticGeometryNeeded(group)) sink.staticGroup(group, body);
     }
 
-    protected void forEachFadingVisibleIndex(WaypointGroup group, IntConsumer action) {
-        WaypointerConfig config = styleFor(group, null);
+    void forEachFadingVisibleIndex(WaypointGroup group, IntConsumer action) {
         WaypointSkipFade fade = WaypointSkipFade.get(group);
         if (fade == null || !fade.active() || !config.showCurrentSequenceWaypoint()) {
             group.forEachVisibleIndex(config.sequenceVisibility(),
@@ -2078,7 +1931,12 @@ class WaypointWorldRenderer {
     }
 
     float alphaFor(WaypointGroup group, int index, State state) {
-        float normal = styleStateAlpha(styleFor(group, group.get(index)), group, state);
+        return alphaFor(group, index, state, styleFor(group, group.get(index)));
+    }
+
+    /** As above, with the point's style already resolved. */
+    float alphaFor(WaypointGroup group, int index, State state, ResolvedStyle style) {
+        float normal = styleStateAlpha(style, group, state);
         WaypointSkipFade fade = WaypointSkipFade.get(group);
         return fade == null ? normal : fade.alpha(index, normal,
                 !fade.isOutgoing(index) || fade.outgoingNormallyVisible);
@@ -2088,25 +1946,25 @@ class WaypointWorldRenderer {
         return styleStateAlpha(styleFor(group, null), group, state);
     }
 
-    public static float styleStateAlpha(WaypointerConfig config, WaypointGroup group, int index) {
-        return styleStateAlpha(config, group, stateFor(group, index, group.currentIndex()));
+    public static float styleStateAlpha(ResolvedStyle style, WaypointGroup group, int index) {
+        return styleStateAlpha(style, group, stateFor(group, index, group.currentIndex()));
     }
 
-    public static float styleStateAlpha(WaypointerConfig config, WaypointGroup group, State state) {
+    public static float styleStateAlpha(ResolvedStyle style, WaypointGroup group, State state) {
         float alpha = (float) switch (state) {
-            case CURRENT -> config.currentWaypointOpacity();
-            case COMPLETED -> config.completedWaypointOpacity();
-            case UPCOMING -> config.upcomingWaypointOpacity();
+            case CURRENT -> style.currentWaypointOpacity();
+            case COMPLETED -> style.completedWaypointOpacity();
+            case UPCOMING -> style.upcomingWaypointOpacity();
         };
-        if (config.dimSequenceContextWaypoints() && group != null
+        if (style.dimSequenceContextWaypoints() && group != null
                 && group.loadMode() == WaypointGroup.LoadMode.SEQUENCE && state != State.CURRENT) {
-
-            alpha = (float) config.sequenceContextOpacity();
+            alpha = (float) (state == State.COMPLETED
+                    ? style.sequencePreviousOpacity() : style.sequenceContextOpacity());
         }
         return alpha;
     }
 
-    protected WaypointerConfig styleFor(WaypointGroup group, Waypoint waypoint) {
+    ResolvedStyle styleFor(WaypointGroup group, Waypoint waypoint) {
         return WaypointStyles.resolve(config, group, waypoint);
     }
 
@@ -2114,34 +1972,27 @@ class WaypointWorldRenderer {
         return waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED) || styleFor(group, waypoint).lineOfSightOnly();
     }
 
-    static final Predicate<Waypoint> FLAG_LINE_OF_SIGHT = waypoint -> waypoint.hasFlag(Waypoint.FLAG_DEPTH_CHECKED);
-
-    private boolean anyStyle(Iterable<WaypointGroup> groups, Predicate<WaypointerConfig> predicate) {
+    private boolean anyStyle(Iterable<WaypointGroup> groups, Predicate<ResolvedStyle> predicate) {
         for (WaypointGroup group : groups) {
             if (anyWaypointStyle(group, predicate)) return true;
         }
         return false;
     }
 
-    private boolean anyWaypointStyle(WaypointGroup group, Predicate<WaypointerConfig> predicate) {
+    private boolean anyWaypointStyle(WaypointGroup group, Predicate<ResolvedStyle> predicate) {
         if (!group.hasWaypointStyleOverrides()) {
             return !group.isEmpty() && predicate.test(styleFor(group, null));
         }
-        boolean sharedChecked = false;
-        for (Waypoint waypoint : group.waypoints()) {
-            if (waypoint.styleOverride().isEmpty()) {
-                if (sharedChecked) continue;
-                sharedChecked = true;
-            }
+        for (Waypoint waypoint : PointStyleIndex.representatives(group)) {
             if (predicate.test(styleFor(group, waypoint))) return true;
         }
         return false;
     }
 
-    public static boolean withinRouteDistance(WaypointerConfig config, Waypoint waypoint, Vec3 camera) {
+    public static boolean withinRouteDistance(ResolvedStyle style, Waypoint waypoint, Vec3 camera) {
         if (camera == null) return true;
-        double min = config.routeMinRenderDistance();
-        double max = config.routeMaxRenderDistance();
+        double min = style.routeMinRenderDistance();
+        double max = style.routeMaxRenderDistance();
         if (min <= 0 && max <= 0) return true;
         double dx = waypoint.centerX() - camera.x;
         double dy = waypoint.centerY() - camera.y;
@@ -2151,42 +2002,55 @@ class WaypointWorldRenderer {
     }
 
     public static void emitStyledConnector(VertexConsumer vertices, PoseStack pose,
-                                            Vec3 start, Vec3 end, WaypointerConfig config) {
-        emitStyledConnector(vertices, pose, start, end, config, new DashBudget(MAX_DASHES_PER_CONNECTOR));
+                                            Vec3 start, Vec3 end, ResolvedStyle style) {
+        emitStyledConnector(vertices, pose, start, end, style, new DashBudget(MAX_DASHES_PER_CONNECTOR));
     }
 
     static void emitStyledConnector(VertexConsumer vertices, PoseStack pose,
-                                    Vec3 start, Vec3 end, WaypointerConfig config, DashBudget dashes) {
-        emitStyledConnector(vertices, pose, start, end, config, dashes, config.routeLineColor());
+                                    Vec3 start, Vec3 end, ResolvedStyle style, DashBudget dashes) {
+        emitStyledConnector(vertices, pose, start, end, style, dashes, style.routeLineColor());
     }
 
     static void emitStyledConnector(VertexConsumer vertices, PoseStack pose,
-                                    Vec3 start, Vec3 end, WaypointerConfig config, DashBudget dashes,
+                                    Vec3 start, Vec3 end, ResolvedStyle style, DashBudget dashes,
                                     int color) {
-        float width = (float) (config.routeLineWidth() > 0
-                ? config.routeLineWidth() : config.waypointOutlineThickness());
-        float alpha = 0.85f * (float) config.routeLineOpacity();
+        emitStyledConnector(vertices, pose, start, end, style, dashes, color, 0.0, 0.0, 0.0);
+    }
+
+    /** As above, with the vertices written relative to an origin. */
+    static void emitStyledConnector(VertexConsumer vertices, PoseStack pose,
+                                    Vec3 start, Vec3 end, ResolvedStyle style, DashBudget dashes,
+                                    int color, double originX, double originY, double originZ) {
+        float width = (float) (style.routeLineWidth() > 0
+                ? style.routeLineWidth() : style.waypointOutlineThickness());
+        float alpha = 0.85f * (float) style.routeLineOpacity();
         if (alpha <= 0) return;
         double length = start.distanceTo(end);
-        int count = config.routeLineDashed() && length > 0
-                ? dashes.take((int) Math.min(MAX_DASHES_PER_CONNECTOR, Math.ceil(length))) : 0;
-        if (count == 0) {
+        double startX = start.x - originX;
+        double startY = start.y - originY;
+        double startZ = start.z - originZ;
+        if (!style.routeLineDashed() || length <= 0) {
             RenderHelpers.emitLine(vertices, pose,
-                    (float) start.x, (float) start.y, (float) start.z,
-                    (float) end.x, (float) end.y, (float) end.z,
+                    (float) startX, (float) startY, (float) startZ,
+                    (float) (end.x - originX), (float) (end.y - originY), (float) (end.z - originZ),
                     color, alpha, width);
             return;
         }
-
+        // One dash per block, up to the connector's and the pass's share: past those the dashes
+        // get longer, and once the pass has none left its remaining dashed lines are skipped
+        // rather than drawn solid.
+        int count = dashes.take((int) Math.min(MAX_DASHES_PER_CONNECTOR, Math.ceil(length)));
+        if (count == 0) return;
         double period = Math.max(1, length / count);
-        Vec3 direction = end.subtract(start).scale(1 / length);
+        double ux = (end.x - start.x) / length;
+        double uy = (end.y - start.y) / length;
+        double uz = (end.z - start.z) / length;
         for (int dash = 0; dash < count; dash++) {
-            double offset = dash * period;
-            Vec3 a = start.add(direction.scale(offset));
-            Vec3 b = start.add(direction.scale(Math.min(length, offset + period * 0.6)));
+            double from = dash * period;
+            double to = Math.min(length, from + period * 0.6);
             RenderHelpers.emitLine(vertices, pose,
-                    (float) a.x, (float) a.y, (float) a.z,
-                    (float) b.x, (float) b.y, (float) b.z,
+                    (float) (startX + ux * from), (float) (startY + uy * from), (float) (startZ + uz * from),
+                    (float) (startX + ux * to), (float) (startY + uy * to), (float) (startZ + uz * to),
                     color, alpha, width);
         }
     }
@@ -2206,40 +2070,35 @@ class WaypointWorldRenderer {
     }
 
     public static void emitStyledMarker(VertexConsumer vertices, PoseStack pose, double[] bounds,
-                                         int color, float alpha, WaypointerConfig config, boolean outlinePass) {
-        if (alpha * (outlinePass ? config.waypointOutlineOpacity() : config.beaconOpacity()) <= 0) return;
-        float x1 = (float) bounds[BOX_MIN_X], y1 = (float) bounds[BOX_MIN_Y], z1 = (float) bounds[BOX_MIN_Z];
-        float x2 = (float) bounds[BOX_MAX_X], y2 = (float) bounds[BOX_MAX_Y], z2 = (float) bounds[BOX_MAX_Z];
-        if (outlinePass) {
-            RenderHelpers.emitLineBox(vertices, pose, x1, y1, z1, x2, y2, z2,
-                    config.resolvedWaypointOutlineColor(color), alpha * (float) config.waypointOutlineOpacity(),
-                    (float) config.waypointOutlineThickness());
-        } else {
-            RenderHelpers.emitFilledBox(vertices, pose, x1, y1, z1, x2, y2, z2,
-                    color, alpha * (float) config.beaconOpacity() * FILLED_ALPHA_SCALE);
-        }
+                                         int color, float alpha, ResolvedStyle style, boolean outlinePass) {
+        emitStyledMarker(vertices, pose, bounds, color, alpha, style, outlinePass, 0.0, 0.0, 0.0);
     }
 
-    static float roleAlpha(WaypointGroup group, State state, boolean dimContext) {
-        if (dimContext
-                && group.loadMode() == WaypointGroup.LoadMode.SEQUENCE
-                && state != State.CURRENT) {
-            return SEQUENCE_CONTEXT_ALPHA;
+    /** As above, with the vertices written relative to an origin. */
+    static void emitStyledMarker(VertexConsumer vertices, PoseStack pose, double[] bounds,
+                                 int color, float alpha, ResolvedStyle style, boolean outlinePass,
+                                 double originX, double originY, double originZ) {
+        if (alpha * (outlinePass ? style.waypointOutlineOpacity() : style.beaconOpacity()) <= 0) return;
+        float x1 = (float) (bounds[BOX_MIN_X] - originX);
+        float y1 = (float) (bounds[BOX_MIN_Y] - originY);
+        float z1 = (float) (bounds[BOX_MIN_Z] - originZ);
+        float x2 = (float) (bounds[BOX_MAX_X] - originX);
+        float y2 = (float) (bounds[BOX_MAX_Y] - originY);
+        float z2 = (float) (bounds[BOX_MAX_Z] - originZ);
+        if (outlinePass) {
+            RenderHelpers.emitLineBox(vertices, pose, x1, y1, z1, x2, y2, z2,
+                    style.resolvedWaypointOutlineColor(color), alpha * (float) style.waypointOutlineOpacity(),
+                    (float) style.waypointOutlineThickness());
+        } else {
+            RenderHelpers.emitFilledBox(vertices, pose, x1, y1, z1, x2, y2, z2,
+                    color, alpha * (float) style.beaconOpacity());
         }
-        return state.alpha;
     }
 
     private float effectiveOutlineThickness() {
         return (float) config.waypointOutlineThickness();
     }
 
-    public enum State {
-        COMPLETED(0.25f),
-        CURRENT(1.0f),
-        UPCOMING(0.65f);
-
-        final float alpha;
-        State(float a) { this.alpha = a; }
-    }
+    public enum State { COMPLETED, CURRENT, UPCOMING }
 
 }

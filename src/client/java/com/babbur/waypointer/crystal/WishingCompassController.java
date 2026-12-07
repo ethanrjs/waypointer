@@ -225,9 +225,9 @@ public final class WishingCompassController {
         String note = "";
         if (structure == CrystalHollowsStructure.JUNGLE_TEMPLE) {
             note = "crystal at " + x + " " + y + " " + z;
-            x -= 57;
-            y += 36;
-            z -= 21;
+            x += CrystalHollowsGeometry.JUNGLE_TEMPLE_PIVOT_FROM_CRYSTAL_X;
+            y += CrystalHollowsGeometry.JUNGLE_TEMPLE_PIVOT_FROM_CRYSTAL_Y;
+            z += CrystalHollowsGeometry.JUNGLE_TEMPLE_PIVOT_FROM_CRYSTAL_Z;
         }
         return new StructureSighting(structure, x, y, z, SightingConfidence.COMPASS,
                 "compass", System.currentTimeMillis(), candidates, note);

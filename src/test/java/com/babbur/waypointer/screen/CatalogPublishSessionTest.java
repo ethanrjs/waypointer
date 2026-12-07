@@ -239,6 +239,28 @@ class CatalogPublishSessionTest {
     }
 
     @Test
+    void aMissingIdentityOrResultFailsInsteadOfStayingBusy() {
+        CatalogPublishSession noIdentity = new CatalogPublishSession(
+                route(), () -> null,
+                (request, identity, prepared, progress, bodySent) -> {
+                    throw new AssertionError("publish must not run");
+                }, Runnable::run);
+        completeForm(noIdentity.form());
+        noIdentity.beginPublish();
+        assertEquals(CatalogPublishSession.Phase.FAILED, noIdentity.snapshot().phase());
+
+        PublisherIdentity named = namedIdentity("no-result", "Tester_1");
+        CatalogPublishSession noResult = new CatalogPublishSession(
+                route(), () -> named,
+                (request, identity, prepared, progress, bodySent) ->
+                        CompletableFuture.completedFuture(null), Runnable::run);
+        completeForm(noResult.form());
+        noResult.beginPublish();
+        assertEquals(CatalogPublishSession.Phase.FAILED, noResult.snapshot().phase());
+        assertNotNull(noResult.snapshot().failure());
+    }
+
+    @Test
     void aRouteChangedWhileTheIdentityLoadsPublishesWhatWasConfirmedInsteadOfStalling() {
         PublisherIdentity named = namedIdentity("snapshot", "Tester_1");
         List<Runnable> queued = new ArrayList<>();
@@ -281,8 +303,8 @@ class CatalogPublishSessionTest {
                 new CatalogRouteSummary(
                         id, "Published route", "A useful route description.",
                         "Tester_1", identity.accountPublisherId(), true,
-                        "unlisted", "hub", "Hub", 1, 1, 9, 1,
-                        0, "", "", "/r/" + id), "");
+                        CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1,
+                        0, "", "", "/r/" + id, List.of(), "", "", false));
         return new CatalogPublishLifecycle.Completion(
                 result, identity, null, false);
     }

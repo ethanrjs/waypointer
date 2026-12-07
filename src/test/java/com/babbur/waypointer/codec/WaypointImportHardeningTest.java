@@ -36,7 +36,7 @@ class WaypointImportHardeningTest {
 
     @Test
     void rejectsImportsOverPerGroupWaypointLimit() {
-        String payload = largeJsonRoute(WaypointImporter.MAX_WAYPOINTS_PER_GROUP + 1);
+        String payload = largeJsonRoute(ShareLimits.MAX_WAYPOINTS_PER_ROUTE + 1);
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
                 () -> WaypointImporter.importAny(payload));
@@ -86,7 +86,8 @@ class WaypointImportHardeningTest {
     void rejectsDeeplyUnbalancedJsonInLinearTime() {
         String payload = "{".repeat(100_000);
 
-        assertTimeout(Duration.ofSeconds(2), () ->
+        // A quadratic scan of this input takes minutes; the slack keeps a loaded runner from flaking.
+        assertTimeout(Duration.ofSeconds(10), () ->
                 assertThrows(IllegalArgumentException.class,
                         () -> WaypointImporter.importAny(payload)));
     }

@@ -25,40 +25,32 @@ class MetalDetectorControllerTest {
     void everyCandidateIsShownWithoutClaimingAnUnconfirmedSingleton() throws Exception {
         ActiveGroupManager manager = new ActiveGroupManager();
         MetalDetectorController controller = new MetalDetectorController(manager, null, new WaypointerConfig());
-        var show = MetalDetectorController.class.getDeclaredMethod("show", List.class);
-        show.setAccessible(true);
         List<CrystalHollowsPosition> positions = IntStream.range(0, 12)
                 .mapToObj(x -> new CrystalHollowsPosition(650 + x, 78, 426)).toList();
-        show.invoke(controller, positions);
+        controller.show(positions);
         WaypointGroup group = manager.get(MetalDetectorController.GROUP_ID);
         assertEquals(12, group.size());
         assertEquals(WaypointGroup.LoadMode.STATIC, group.loadMode());
-        show.invoke(controller, List.of(positions.getFirst()));
+        controller.show(List.of(positions.getFirst()));
         assertEquals(WaypointGroup.LoadMode.STATIC, manager.get(MetalDetectorController.GROUP_ID).loadMode());
 
-        var solverField = MetalDetectorController.class.getDeclaredField("solver");
-        solverField.setAccessible(true);
-        MetalDetectorSolver solver = (MetalDetectorSolver) solverField.get(controller);
+        MetalDetectorSolver solver = controller.solver;
         var centre = new CrystalHollowsPosition(700, 100, 400);
         solver.accept(centre, 663, 79, 426, 1);
         solver.accept(centre, 663, 79, 426, 1);
         assertTrue(solver.solved());
-        show.invoke(controller, solver.candidates());
+        controller.show(solver.candidates());
         assertEquals(WaypointGroup.LoadMode.SEQUENCE, manager.get(MetalDetectorController.GROUP_ID).loadMode());
     }
 
     @Test
     void soundDeduplicatesUntilReset() throws Exception {
         MetalDetectorController controller = new MetalDetectorController(new ActiveGroupManager(), null, new WaypointerConfig());
-        var announce = MetalDetectorController.class.getDeclaredMethod("shouldAnnounce", CrystalHollowsPosition.class);
-        announce.setAccessible(true);
         var position = new CrystalHollowsPosition(662, 78, 426);
-        assertEquals(true, announce.invoke(controller, position));
-        assertEquals(false, announce.invoke(controller, position));
-        var clear = MetalDetectorController.class.getDeclaredMethod("clear");
-        clear.setAccessible(true);
-        clear.invoke(controller);
-        assertEquals(true, announce.invoke(controller, position));
+        assertTrue(controller.shouldAnnounce(position));
+        assertFalse(controller.shouldAnnounce(position));
+        controller.clear();
+        assertTrue(controller.shouldAnnounce(position));
     }
 
     @Test
@@ -70,9 +62,7 @@ class MetalDetectorControllerTest {
         manager.add(route);
         WaypointerConfig config = new WaypointerConfig();
         MetalDetectorController controller = new MetalDetectorController(manager, null, config);
-        var show = MetalDetectorController.class.getDeclaredMethod("show", List.class);
-        show.setAccessible(true);
-        show.invoke(controller, List.of(new CrystalHollowsPosition(662, 78, 426)));
+        controller.show(List.of(new CrystalHollowsPosition(662, 78, 426)));
         WaypointGroup treasure = manager.get("crystal_hollows:metal_detector");
         assertNotNull(treasure);
         assertTrue(treasure.runtimeOnly());
@@ -81,9 +71,7 @@ class MetalDetectorControllerTest {
         assertFalse(manager.tempWaypointFocusActive());
 
         config.setCrystalHollowsMetalDetector(false);
-        var message = MetalDetectorController.class.getDeclaredMethod("onMessage", Component.class, boolean.class);
-        message.setAccessible(true);
-        message.invoke(controller, Component.literal("TREASURE: 12m"), true);
+        controller.onMessage(Component.literal("TREASURE: 12m"), true);
         assertNull(manager.get(treasure.id()));
         assertTrue(manager.activeGroups().contains(route));
     }

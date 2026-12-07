@@ -1,7 +1,8 @@
 package com.babbur.waypointer.debug;
 
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.config.WaypointerConfig;
+import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.dungeon.Direction;
 import com.babbur.waypointer.dungeon.DungeonDetectionConfidence;
@@ -25,23 +26,32 @@ import java.util.List;
 
 public final class DebugSignals {
 
+    private static volatile CatalogFailure catalogFailure;
+
     private DebugSignals() {}
 
-    private static volatile String catalogFailure = "None";
+    /** The last failed community route request, reduced to what is safe to report. */
+    public record CatalogFailure(String method, int status, String code) {
+        @Override
+        public String toString() {
+            return method + " / HTTP " + status + " / " + code;
+        }
+    }
 
-    public static String catalogFailureLine() {
+    /** The last failed community route request this session, or null when none failed. */
+    public static CatalogFailure catalogFailure() {
         return catalogFailure;
     }
 
     public static void recordCatalogFailure(String method, int status, String code) {
         String safeMethod = List.of("GET", "POST", "PATCH", "DELETE").contains(method) ? method : "REQUEST";
         String safeCode = code != null && code.matches("[a-z_]{1,80}") ? code : "unknown";
-        catalogFailure = safeMethod + " / HTTP " + status + " / " + safeCode;
-        Waypointer.LOGGER.warn("Catalog request failed: {}", catalogFailure);
+        CatalogFailure failure = new CatalogFailure(safeMethod, status, safeCode);
+        catalogFailure = failure;
+        Waypointer.LOGGER.warn("Catalog request failed: {}", failure);
     }
 
-    public static DungeonDebugSnapshot dungeonDebugSnapshot() {
-        DungeonStateTracker tracker = WaypointerClient.dungeonTracker();
+    public static DungeonDebugSnapshot dungeonDebugSnapshot(DungeonStateTracker tracker) {
         DungeonStateTracker.DebugSnapshot trackerSnapshot = tracker == null
                 ? null
                 : tracker.debugSnapshot();
@@ -51,8 +61,7 @@ public final class DebugSignals {
                 DebugEventLog.snapshot());
     }
 
-    public static String dungeonRoomLine() {
-        DungeonStateTracker tracker = WaypointerClient.dungeonTracker();
+    public static String dungeonRoomLine(DungeonStateTracker tracker) {
         if (tracker == null) return "not installed";
 
         return dungeonRoomLine(tracker.debugSnapshot());
@@ -107,12 +116,11 @@ public final class DebugSignals {
         };
     }
 
-    public static String dungeonConfigLine() {
-        boolean legacyFeatureFlag = WaypointerClient.config() != null
-                && WaypointerClient.config().dungeonWaypointsFeatureEnabled();
-        String dungeonEnabled = WaypointerClient.dungeonConfig() == null
+    public static String dungeonConfigLine(WaypointerConfig config, DungeonConfig dungeonConfig) {
+        boolean legacyFeatureFlag = config != null && config.dungeonWaypointsFeatureEnabled();
+        String dungeonEnabled = dungeonConfig == null
                 ? "(not loaded)"
-                : String.valueOf(WaypointerClient.dungeonConfig().enabled());
+                : String.valueOf(dungeonConfig.enabled());
         return "legacyFeatureFlag=" + legacyFeatureFlag
                 + ", dungeonConfigEnabled=" + dungeonEnabled;
     }
@@ -131,9 +139,7 @@ public final class DebugSignals {
                 + ", at=" + snapshot.capturedAt();
     }
 
-    public static String crystalHollowsLine() {
-        CrystalHollowsTracker tracker = WaypointerClient.crystalHollowsTracker();
-        WishingCompassController compass = WaypointerClient.crystalHollowsCompass();
+    public static String crystalHollowsLine(CrystalHollowsTracker tracker, WishingCompassController compass) {
         CrystalHollowsTracker.DebugSnapshot snapshot = tracker == null
                 ? null
                 : tracker.debugSnapshot();
@@ -172,7 +178,7 @@ public final class DebugSignals {
     public static String compassSolutionLine(WishingCompassSolver.SolveResult result) {
         if (result == null) return "No solution captured.";
         return "position=" + result.solution() + ", rayGapBlocks=" + result.gap()
-                + ", confidence=" + result.confidence() + ", targets=" + result.targets();
+                + ", targets=" + result.targets();
     }
 
     public static String structureEvidenceLine(StructureSighting sighting) {

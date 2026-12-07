@@ -1,12 +1,21 @@
 package com.babbur.waypointer.api;
 
-
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 
 public interface WaypointerApi {
+
+    /**
+     * The version of this contract the running Waypointer implements. It goes up when behaviour
+     * callers rely on changes; check it at runtime, since a compiled-in constant would not move.
+     * Version 2: {@link WaypointSpec} drops flags outside {@link WaypointFlags#ALL} and rejects
+     * block coordinates that disagree with the precise ones.
+     */
+    default int apiVersion() {
+        return 2;
+    }
 
     ZoneSnapshot currentZone();
 

@@ -18,28 +18,40 @@ final class GitHubReleaseIndex {
     }
 
     static Optional<AvailableUpdate> findUpdate(List<String> pages, String currentVersionText) {
-        Optional<StableVersion> parsedCurrent = StableVersion.parse(currentVersionText);
-        if (parsedCurrent.isEmpty()) return Optional.empty();
+        Releases releases = new Releases();
+        for (String page : pages) releases.add(page);
+        return releases.findUpdate(currentVersionText);
+    }
 
-        NavigableMap<StableVersion, Release> stableReleases = new TreeMap<>();
-        for (String page : pages) {
-            collectStableReleases(page, stableReleases);
+    /** Stable releases gathered page by page; each page is parsed once. */
+    static final class Releases {
+        private final NavigableMap<StableVersion, Release> stable = new TreeMap<>();
+
+        /** Adds one page of the release listing and returns how many entries it had. */
+        int add(String page) {
+            JsonArray entries = parseArray(page);
+            collectStableReleases(entries, stable);
+            return entries.size();
         }
 
-        StableVersion currentVersion = parsedCurrent.orElseThrow();
-        Release currentRelease = stableReleases.get(currentVersion);
-        if (currentRelease == null || stableReleases.isEmpty()) return Optional.empty();
+        Optional<AvailableUpdate> findUpdate(String currentVersionText) {
+            Optional<StableVersion> parsedCurrent = StableVersion.parse(currentVersionText);
+            if (parsedCurrent.isEmpty()) return Optional.empty();
+            StableVersion currentVersion = parsedCurrent.orElseThrow();
+            Release currentRelease = stable.get(currentVersion);
+            if (currentRelease == null) return Optional.empty();
 
-        var latestEntry = stableReleases.lastEntry();
-        if (latestEntry.getKey().compareTo(currentVersion) <= 0) return Optional.empty();
+            var latestEntry = stable.lastEntry();
+            if (latestEntry.getKey().compareTo(currentVersion) <= 0) return Optional.empty();
 
-        int versionsBehind = stableReleases.tailMap(currentVersion, false).size();
-        return Optional.of(new AvailableUpdate(
-                currentVersion.toString(),
-                currentRelease.publishedAt(),
-                latestEntry.getKey().toString(),
-                latestEntry.getValue().publishedAt(),
-                versionsBehind));
+            int versionsBehind = stable.tailMap(currentVersion, false).size();
+            return Optional.of(new AvailableUpdate(
+                    currentVersion.toString(),
+                    currentRelease.publishedAt(),
+                    latestEntry.getKey().toString(),
+                    latestEntry.getValue().publishedAt(),
+                    versionsBehind));
+        }
     }
 
     static Optional<String> assetSha256(String releaseJson, String version, String fileName, long size) {
@@ -55,7 +67,8 @@ final class GitHubReleaseIndex {
             JsonObject asset = element.getAsJsonObject();
             if (!fileName.equals(stringValue(asset, "name"))) continue;
             JsonElement assetSize = asset.get("size");
-            if (assetSize == null || !assetSize.isJsonPrimitive() || assetSize.getAsLong() != size) {
+            if (assetSize == null || !assetSize.isJsonPrimitive()
+                    || !assetSize.getAsJsonPrimitive().isNumber() || assetSize.getAsLong() != size) {
                 return Optional.empty();
             }
             String digest = stringValue(asset, "digest");
@@ -65,13 +78,9 @@ final class GitHubReleaseIndex {
         return Optional.empty();
     }
 
-    static int releaseCount(String page) {
-        return parseArray(page).size();
-    }
-
     private static void collectStableReleases(
-            String page, NavigableMap<StableVersion, Release> stableReleases) {
-        for (JsonElement element : parseArray(page)) {
+            JsonArray page, NavigableMap<StableVersion, Release> stableReleases) {
+        for (JsonElement element : page) {
             if (!element.isJsonObject()) continue;
             JsonObject release = element.getAsJsonObject();
             if (booleanValue(release, "draft") || booleanValue(release, "prerelease")) continue;
@@ -97,12 +106,12 @@ final class GitHubReleaseIndex {
 
     private static boolean booleanValue(JsonObject object, String key) {
         JsonElement value = object.get(key);
-        return value != null && !value.isJsonNull() && value.getAsBoolean();
+        return value != null && value.isJsonPrimitive() && value.getAsBoolean();
     }
 
     private static String stringValue(JsonObject object, String key) {
         JsonElement value = object.get(key);
-        return value == null || value.isJsonNull() ? null : value.getAsString();
+        return value == null || !value.isJsonPrimitive() ? null : value.getAsString();
     }
 
     private static Optional<Instant> instantValue(JsonObject object, String key) {

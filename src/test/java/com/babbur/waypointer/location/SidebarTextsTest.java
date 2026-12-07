@@ -16,21 +16,21 @@ class SidebarTextsTest {
     @Test
     void stripsVanillaAndHypixelFormattingPairsFromVisibleText() {
         String stripped = SidebarTexts.buildStrippedText(List.of(
-                "§aVisible §lName",
-                "Dwarven B§uase Camp",
-                "TU§xNG§u_1",
-                "trailing§"
+                "\u00A7aVisible \u00A7lName",
+                "Dwarven B\u00A7uase Camp",
+                "TU\u00A7xNG\u00A7u_1",
+                "trailing\u00A7"
         ));
 
         assertEquals("Visible Name\nDwarven Base Camp\nTUNG_1\ntrailing", stripped);
-        assertFalse(stripped.contains("§"));
+        assertFalse(stripped.contains("\u00A7"));
     }
 
     @Test
     void hiddenOwnerTokensDoNotBlockTungstenMineshaftActivation() {
         String sidebar = SidebarTexts.buildStrippedText(List.of(
-                "§6⏣ Glacite Mineshafts",
-                "07/23/26 m87§yD TU§xNG§u_1"
+                "\u00A76⏣ Glacite Mineshafts",
+                "07/23/26 m87\u00A7yD TU\u00A7xNG\u00A7u_1"
         ));
         Zone detected = Zone.refineIfDwarvenMinesContext(Zone.fromId("mineshaft"), sidebar);
         WaypointGroup route = new WaypointGroup(

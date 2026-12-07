@@ -17,16 +17,34 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.HOVER;
-import static com.babbur.waypointer.screen.GuiTokens.SELECTED;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.HOVER;
+import static com.babbur.waypointer.screen.ui.Theme.SELECTED;
 
+/** Text, colours and hit areas for the route menu's rows; pure functions, no state. */
 public final class RouteListPresentation {
+
+    static final int CURRENT_DUNGEON_ROOM_ACCENT = WaypointerScreen.TEMPORARY_ACCENT;
+
+    private static final int CURRENT_DUNGEON_ROOM_BG = 0x332A7040;
+    private static final int CURRENT_DUNGEON_ROOM_SELECTED_BG = 0x553A8A50;
+    private static final int STRUCTURE_FOLDER_TINT_ALPHA = 0x50000000;
+    private static final int FOLDER_TINT_ALPHA = 0x24000000;
+    private static final double READABLE_LUMA_FLOOR = 0.45;
+    private static final int ROUTE_TOGGLE_CHIP_W = 54;
+    private static final int ROUTE_TOGGLE_HIT_PAD = 2;
+    private static final int DUNGEON_ROUTE_CHILD_INDENT = 18;
+    private static final int FOLDER_ROUTE_BAND_INDENT = 18;
+    private static final int FOLDER_ROUTE_TEXT_INDENT = 15;
+    private static final int FOLDER_CONTROL_WIDTH = 54;
+    private static final String LEGACY_TEMP_NAME_PREFIX = "Temp --";
+
+    private RouteListPresentation() {}
 
     static int folderBackgroundTint(RouteFolder folder) {
         boolean structures = folder.runtimeOnly()
                 && CrystalHollowsStructureFolder.FOLDER_ID.equals(folder.id());
-        return (structures ? 0x50000000 : 0x24000000) | folder.color();
+        return (structures ? STRUCTURE_FOLDER_TINT_ALPHA : FOLDER_TINT_ALPHA) | folder.color();
     }
 
     static Component waypointCount(int count) {
@@ -46,7 +64,7 @@ public final class RouteListPresentation {
         int g = (rgb >> 8) & 0xFF;
         int b = rgb & 0xFF;
         double luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
-        double floor = 0.45;
+        double floor = READABLE_LUMA_FLOOR;
         if (luma < floor) {
             double t = (floor - luma) / (1.0 - luma);
             r = (int) Math.round(r + (255 - r) * t);
@@ -56,19 +74,20 @@ public final class RouteListPresentation {
         return 0xFF000000 | r << 16 | g << 8 | b;
     }
 
-    static final int CURRENT_DUNGEON_ROOM_ACCENT = 0xFF58C878;
-
-    private static final int DUNGEON_ROOM_ACCENT = 0xFFFF8A8A;
-    private static final int CURRENT_DUNGEON_ROOM_BG = 0x332A7040;
-    private static final int CURRENT_DUNGEON_ROOM_SELECTED_BG = 0x553A8A50;
-    private static final int ROUTE_TOGGLE_CHIP_W = 54;
-    private static final int ROUTE_TOGGLE_HIT_PAD = 2;
-    private static final int DUNGEON_ROUTE_CHILD_INDENT = 18;
-    private static final int FOLDER_ROUTE_BAND_INDENT = 18;
-    private static final int FOLDER_ROUTE_TEXT_INDENT = 15;
-    private static final int FOLDER_CONTROL_WIDTH = 54;
-
-    private RouteListPresentation() {}
+    /**
+     * The progress a sequence route shows in the menu, such as "2/5 done" or "complete"; empty
+     * before the first waypoint and for other routes. Search matches it too.
+     */
+    static String progressText(WaypointGroup group) {
+        if (group.loadMode() != WaypointGroup.LoadMode.SEQUENCE) return "";
+        RouteProgress.Snapshot snapshot = RouteProgress.snapshot(group);
+        if (snapshot.total == 0 || snapshot.completed == 0 && !snapshot.complete) return "";
+        if (snapshot.complete) {
+            return Component.translatable("waypointer.screen.main.route.progress.complete").getString();
+        }
+        return Component.translatable("waypointer.screen.main.route.progress",
+                snapshot.completed, snapshot.total).getString();
+    }
 
     static boolean groupMatchesSearch(WaypointGroup group, String query, String zoneLabel) {
         if (group == null) return false;
@@ -76,7 +95,8 @@ public final class RouteListPresentation {
                 || contains(group.zoneId(), query)
                 || contains(zoneLabel, query)
                 || contains(group.loadMode().name(), query)
-                || contains(RouteProgress.summary(group), query)) {
+                || contains(RouteProgress.summary(group), query)
+                || contains(progressText(group), query)) {
             return true;
         }
         for (int i = 0; i < group.size(); i++) {
@@ -91,17 +111,6 @@ public final class RouteListPresentation {
         return contains(waypoint.name(), query)
                 || contains(group.displayIndexLabel(index), query)
                 || contains(waypoint.x() + "," + waypoint.y() + "," + waypoint.z(), query);
-    }
-
-    static int hideRoutes(Iterable<WaypointGroup> groups) {
-        int changed = 0;
-        if (groups == null) return changed;
-        for (WaypointGroup group : groups) {
-            if (group == null || !group.enabled()) continue;
-            group.setEnabled(false);
-            changed++;
-        }
-        return changed;
     }
 
     public static String nextRouteName(Iterable<WaypointGroup> zoneGroups) {
@@ -162,7 +171,7 @@ public final class RouteListPresentation {
     }
 
     static boolean rowControlHit(boolean routeRow, boolean folderRow, double mouseX, int rowRight) {
-        if (routeRow) return mouseX >= routeToggleHitLeft(rowRight) && mouseX <= rowRight;
+        if (routeRow) return mouseX >= routeToggleHitLeft(rowRight) && mouseX < rowRight;
         return folderRow && (isFolderEditControlHit(mouseX, rowRight)
                 || isFolderSelectControlHit(mouseX, rowRight));
     }
@@ -196,11 +205,9 @@ public final class RouteListPresentation {
     }
 
     static String routeToggleLabel(boolean enabled) {
-        return enabled
-                ? Component.translatableWithFallback(
-                        "waypointer.screen.main.route.shown", "Shown").getString()
-                : Component.translatableWithFallback(
-                        "waypointer.screen.main.route.hidden", "Hidden").getString();
+        return Component.translatable(enabled
+                ? "waypointer.screen.main.route.shown"
+                : "waypointer.screen.main.route.hidden").getString();
     }
 
     static Component folderSubtitle(int routeCount, boolean searchReveal) {
@@ -228,7 +235,7 @@ public final class RouteListPresentation {
     }
 
     static int roomHeaderAccent(boolean currentRoom) {
-        return currentRoom ? CURRENT_DUNGEON_ROOM_ACCENT : DUNGEON_ROOM_ACCENT;
+        return currentRoom ? CURRENT_DUNGEON_ROOM_ACCENT : WaypointerScreen.DUNGEON_ROOM_ACCENT;
     }
 
     static int roomHeaderBackground(boolean selected, boolean hovered, boolean currentRoom) {
@@ -249,48 +256,26 @@ public final class RouteListPresentation {
     static String roomRouteSubtitle(String routeName, int secretCount, boolean currentRoom) {
         List<String> parts = new ArrayList<>();
         if (routeName != null && !routeName.isBlank()) parts.add(routeName);
-        if (secretCount > 0) {
-            parts.add(secretCount == 1
-                    ? Component.translatableWithFallback(
-                            "waypointer.screen.main.room.secrets.one", "%1$s secret", secretCount).getString()
-                    : Component.translatableWithFallback(
-                            "waypointer.screen.main.room.secrets.many", "%1$s secrets", secretCount).getString());
-        }
-        if (currentRoom) {
-            parts.add(Component.translatableWithFallback(
-                    "waypointer.screen.main.room.current", "current").getString());
-        }
+        if (secretCount > 0) parts.add(secretCount(secretCount));
+        if (currentRoom) parts.add(Component.translatable("waypointer.screen.main.room.current").getString());
         return joinParts(parts);
     }
 
-    static String roomHeaderSubtitle(
-            int routeCount, int secretCount, boolean currentRoom, boolean searchOnly) {
-        StringBuilder subtitle = new StringBuilder();
-        subtitle.append(routeCount == 1
-                ? Component.translatableWithFallback(
-                        "waypointer.screen.main.room.routes.one",
-                        "%1$s route", routeCount).getString()
-                : Component.translatableWithFallback(
-                        "waypointer.screen.main.room.routes.many",
-                        "%1$s routes", routeCount).getString());
-        if (secretCount > 0) {
-            subtitle.append("  ").append(secretCount == 1
-                    ? Component.translatableWithFallback(
-                            "waypointer.screen.main.room.secrets.one",
-                            "%1$s secret", secretCount).getString()
-                    : Component.translatableWithFallback(
-                            "waypointer.screen.main.room.secrets.many",
-                            "%1$s secrets", secretCount).getString());
-        }
+    static String roomHeaderSubtitle(int routeCount, int secretCount, boolean currentRoom) {
+        StringBuilder subtitle = new StringBuilder(Component.translatable(routeCount == 1
+                ? "waypointer.screen.main.room.routes.one"
+                : "waypointer.screen.main.room.routes.many", routeCount).getString());
+        if (secretCount > 0) subtitle.append("  ").append(secretCount(secretCount));
         if (currentRoom) {
-            subtitle.append("  ").append(Component.translatableWithFallback(
-                    "waypointer.screen.main.room.current", "current").getString());
-        }
-        if (searchOnly) {
-            subtitle.append("  ").append(Component.translatableWithFallback(
-                    "waypointer.screen.main.room.search", "search").getString());
+            subtitle.append("  ").append(Component.translatable("waypointer.screen.main.room.current").getString());
         }
         return subtitle.toString();
+    }
+
+    private static String secretCount(int secretCount) {
+        return Component.translatable(secretCount == 1
+                ? "waypointer.screen.main.room.secrets.one"
+                : "waypointer.screen.main.room.secrets.many", secretCount).getString();
     }
 
     static int displayedInstalledSecretCount(
@@ -310,19 +295,18 @@ public final class RouteListPresentation {
         return text.toLowerCase(Locale.ROOT).contains(query.toLowerCase(Locale.ROOT));
     }
 
-    private static String displayGroupName(WaypointGroup group) {
+    /** A route's name for the menu: "(unnamed)" for a blank name, "Temporary" for the temp bucket. */
+    static String displayGroupName(WaypointGroup group) {
         if (group == null) return unnamedRouteLabel();
         String name = group.name().trim();
         if (!group.temp()) return name.isEmpty() ? unnamedRouteLabel() : name;
-        if (name.isEmpty() || name.startsWith("Temp --")) {
-            return Component.translatableWithFallback(
-                    "waypointer.screen.main.route.temporary", "Temporary").getString();
+        if (name.isEmpty() || name.startsWith(LEGACY_TEMP_NAME_PREFIX)) {
+            return Component.translatable("waypointer.screen.main.route.temporary").getString();
         }
         return name;
     }
 
     private static String unnamedRouteLabel() {
-        return Component.translatableWithFallback(
-                "waypointer.screen.main.route.unnamed", "(unnamed)").getString();
+        return Component.translatable("waypointer.screen.main.route.unnamed").getString();
     }
 }

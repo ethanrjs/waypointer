@@ -1,6 +1,7 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.catalog.CatalogPublicationManager;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
@@ -9,6 +10,9 @@ import com.babbur.waypointer.catalog.CatalogRouteUpdate;
 import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.MultiLineEditBox;
@@ -18,24 +22,23 @@ import net.minecraft.network.chat.Component;
 import static com.babbur.waypointer.screen.CatalogPublishFormModel.DESCRIPTION_MAX;
 import static com.babbur.waypointer.screen.CatalogPublishFormModel.DESCRIPTION_MIN;
 import static com.babbur.waypointer.screen.CatalogPublishFormModel.TITLE_MAX;
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.DANGER;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.DANGER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 /** Edits a published route's name, description and visibility, laid out like the publish flow. */
 final class PublishedRouteEditScreen extends Screen {
     private static final int CONTENT_W = 392;
     private static final int MARGIN = 16;
-    private static final int LINE_H = 10;
+    private static final int LINE_H = Theme.LINE_H;
     private static final int LABEL_H = LINE_H + GAP_TIGHT;
     private static final int FIELD_GAP = 12;
     private static final int TIGHT_FIELD_GAP = 6;
@@ -47,6 +50,7 @@ final class PublishedRouteEditScreen extends Screen {
     private static final int COUNTER_AT_PERCENT = 75;
 
     private final PublishedRoutesScreen parent;
+    private final ClientServices services;
     private final RouteCatalogClient catalogClient;
     private final PublisherIdentity identity;
     private final CatalogPublicationRegistry registry;
@@ -55,7 +59,6 @@ final class PublishedRouteEditScreen extends Screen {
     private String title;
     private String description;
     private CatalogPublishRequest.Visibility visibility;
-    private boolean normalizingDescription;
 
     private EditBox titleBox;
     private MultiLineEditBox descriptionBox;
@@ -66,11 +69,12 @@ final class PublishedRouteEditScreen extends Screen {
     private int titleY, bodyTop, fieldGap, descriptionH, tilesY, tileH, statusY, footerY;
 
     PublishedRouteEditScreen(
-            PublishedRoutesScreen parent, RouteCatalogClient catalogClient,
+            PublishedRoutesScreen parent, ClientServices services, RouteCatalogClient catalogClient,
             PublisherIdentity identity, CatalogPublicationRegistry registry,
             CatalogPublication publication) {
         super(Component.translatable("waypointer.screen.route_edit.title"));
         this.parent = parent;
+        this.services = services;
         this.catalogClient = catalogClient;
         this.identity = identity;
         this.registry = registry;
@@ -100,18 +104,15 @@ final class PublishedRouteEditScreen extends Screen {
                 .setY(y)
                 .setPlaceholder(Component.translatable(
                         "waypointer.screen.route_publish.field.description.hint", DESCRIPTION_MIN))
+                .setShowDecorations(false)
                 .build(font, contentW, descriptionH,
                         Component.translatable("waypointer.screen.route_publish.field.description"));
+        // The box refuses text past the limit itself, so the caret never jumps to the end.
+        descriptionBox.setCharacterLimit(CatalogPublishFormModel.descriptionBoxLimit(description));
         descriptionBox.setValue(description);
         descriptionBox.setValueListener(value -> {
-            if (normalizingDescription) return;
-            String normalized = CatalogPublishFormModel.normalizeDescriptionInput(value);
-            if (!normalized.equals(value)) {
-                normalizingDescription = true;
-                descriptionBox.setValue(normalized);
-                normalizingDescription = false;
-            }
-            description = normalized;
+            descriptionBox.setCharacterLimit(CatalogPublishFormModel.descriptionBoxLimit(value));
+            description = CatalogPublishFormModel.normalizeDescriptionInput(value);
             refreshButtons();
         });
         addRenderableWidget(descriptionBox);
@@ -131,15 +132,20 @@ final class PublishedRouteEditScreen extends Screen {
         addRenderableWidget(publicTile);
         addRenderableWidget(unlistedTile);
 
-        int columnW = Math.max(1, (contentW - GAP * 2) / 3);
+        int columnW = Math.max(1, (contentW - GAP * 3) / 4);
         addRenderableWidget(GuiTokens.styledButton(contentX, footerY, columnW, BTN_H,
                 Component.translatable("gui.back"), button -> onClose(), null, Icons.Icon.ARROW_LEFT));
-        addRenderableWidget(((GuiTokens.StyledButton) GuiTokens.styledButton(contentX + columnW + GAP, footerY,
-                columnW, BTN_H, Component.translatable("waypointer.screen.route_edit.action.update"),
-                button -> new RouteReuploadScreen(this, WaypointerClient.config(), catalogClient,
-                        identity, registry, publication).openPicker(minecraft), null, Icons.Icon.ROUTE))
+        addRenderableWidget(GuiTokens.styledButton(contentX + columnW + GAP, footerY,
+                columnW, BTN_H, Component.translatable("waypointer.screen.route_edit.action.routes"),
+                button -> MinecraftCompat.setScreen(minecraft, PublishedRouteSettingsScreen.forOwner(this, parent,
+                        catalogClient, identity, registry, publication)), null, Icons.Icon.PENCIL)
                 .fitLabel(font));
-        saveButton = new GuiTokens.StyledButton(contentX + (columnW + GAP) * 2, footerY, columnW, BTN_H,
+        addRenderableWidget(GuiTokens.styledButton(contentX + (columnW + GAP) * 2, footerY,
+                columnW, BTN_H, Component.translatable("waypointer.screen.route_edit.action.update"),
+                button -> new RouteReuploadScreen(this, services, catalogClient,
+                        identity, registry, publication).openPicker(minecraft), null, Icons.Icon.ROUTE)
+                .fitLabel(font));
+        saveButton = new GuiTokens.StyledButton(contentX + (columnW + GAP) * 3, footerY, columnW, BTN_H,
                 GuiTokens.colored(Component.translatable("waypointer.screen.route_edit.action.save"), ACCENT),
                 button -> save());
         saveButton.icon(Icons.Icon.CHECK).fitLabel(font);
@@ -167,8 +173,8 @@ final class PublishedRouteEditScreen extends Screen {
         statusY = footerY - GAP - LINE_H;
         int flex = Math.max(0, statusY - GAP - bodyTop - fixed);
         // The description keeps its room first; the visibility tiles take what is left.
-        descriptionH = Math.max(MIN_DESCRIPTION_H, Math.min(DESCRIPTION_H, flex - MIN_TILE_H));
-        tileH = Math.max(MIN_TILE_H, Math.min(TILE_H, flex - descriptionH));
+        descriptionH = MathUtil.clamp(flex - MIN_TILE_H, MIN_DESCRIPTION_H, DESCRIPTION_H);
+        tileH = MathUtil.clamp(flex - descriptionH, MIN_TILE_H, TILE_H);
         tilesY = bodyTop + LABEL_H + BTN_H + fieldGap + LABEL_H + descriptionH + fieldGap + LABEL_H;
     }
 
@@ -226,10 +232,9 @@ final class PublishedRouteEditScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0x80000000);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
-        graphics.text(font, GuiTokens.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
-        graphics.text(font, GuiTokens.ellipsize(font, publication.title(), contentW),
+        Surfaces.dialog(graphics, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
+        graphics.text(font, TextFit.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
+        graphics.text(font, TextFit.ellipsize(font, publication.title(), contentW),
                 contentX, titleY + LINE_H + 1, TEXT_MUTED, false);
         int dividerY = bodyTop - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
         graphics.fill(contentX, dividerY, contentX + contentW, dividerY + 1, BORDER);
@@ -245,7 +250,7 @@ final class PublishedRouteEditScreen extends Screen {
         Component status = problem != null ? problem : changed() ? null
                 : Component.translatable("waypointer.screen.route_edit.status.unchanged");
         if (status != null) {
-            graphics.text(font, GuiTokens.ellipsize(font, status.getString(), contentW), contentX, statusY,
+            graphics.text(font, TextFit.ellipsize(font, status.getString(), contentW), contentX, statusY,
                     problem != null ? DANGER : TEXT_MUTED, false);
         }
         super.extractRenderState(graphics, mouseX, mouseY, partialTick);
@@ -264,7 +269,7 @@ final class PublishedRouteEditScreen extends Screen {
                     limit == maximum && used >= maximum ? DANGER : TEXT_MUTED, false);
             labelMaxW = Math.max(0, contentW - counterW - GAP);
         }
-        graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), contentX, y, TEXT_DIM, false);
+        graphics.text(font, TextFit.ellipsize(font, label.getString(), labelMaxW), contentX, y, TEXT_DIM, false);
     }
 
     @Override

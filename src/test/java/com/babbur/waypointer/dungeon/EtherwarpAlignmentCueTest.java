@@ -70,8 +70,8 @@ class EtherwarpAlignmentCueTest {
         EtherwarpAlignmentCue cue = new EtherwarpAlignmentCue(manager,
                 () -> WaypointerConfig.EtherwarpAlignmentSound.EXPERIENCE.id());
 
-        assertEquals(List.of(new EtherwarpAlignmentCue.Target("regular:0", route.get(0))),
-                cue.activeTargets());
+        assertEquals(new EtherwarpAlignmentCue.Target("regular", 0, route.get(0)),
+                cue.alignedTarget(new BlockPos(waypoint.x(), waypoint.y() - 1, waypoint.z())));
     }
 
     @Test
@@ -89,13 +89,13 @@ class EtherwarpAlignmentCueTest {
         EtherwarpAlignmentCue cue = new EtherwarpAlignmentCue(manager,
                 () -> WaypointerConfig.EtherwarpAlignmentSound.EXPERIENCE.id());
 
-        assertEquals(List.of(
-                        new EtherwarpAlignmentCue.Target("regular:0", route.get(0)),
-                        new EtherwarpAlignmentCue.Target("regular:1", route.get(1))),
-                cue.activeTargets());
-        assertEquals("regular:1", EtherwarpAlignmentCue.matchedTarget(
-                new BlockPos(second.x(), second.y() - 1, second.z()),
-                cue.activeTargets()).key());
+        assertEquals(new EtherwarpAlignmentCue.Target("regular", 0, route.get(0)),
+                cue.alignedTarget(new BlockPos(first.x(), first.y() - 1, first.z())));
+        assertEquals(new EtherwarpAlignmentCue.Target("regular", 1, route.get(1)),
+                cue.alignedTarget(new BlockPos(second.x(), second.y() - 1, second.z())));
+        assertNull(cue.alignedTarget(
+                new BlockPos(disabled.x(), disabled.y() - 1, disabled.z())));
+        assertNull(cue.alignedTarget(null));
     }
 
     @Test
@@ -112,28 +112,24 @@ class EtherwarpAlignmentCueTest {
         EtherwarpAlignmentCue cue = new EtherwarpAlignmentCue(manager,
                 () -> WaypointerConfig.EtherwarpAlignmentSound.EXPERIENCE.id());
 
-        List<EtherwarpAlignmentCue.Target> targets = cue.activeTargets();
-        EtherwarpAlignmentCue.Target matched = EtherwarpAlignmentCue.matchedTarget(
-                new BlockPos(second.x(), second.y() - 1, second.z()), targets);
+        EtherwarpAlignmentCue.Target matched = cue.alignedTarget(
+                new BlockPos(second.x(), second.y() - 1, second.z()));
 
-        assertEquals(2, targets.size());
         assertNotNull(matched);
         assertEquals("second:0", matched.key());
+        assertEquals("first:0", cue.alignedTarget(
+                new BlockPos(first.x(), first.y() - 1, first.z())).key());
     }
 
     @Test
     void alignmentCheckRequiresSneakingAndAnEtherwarpItem() {
-        EtherwarpAlignmentCue.Target target = new EtherwarpAlignmentCue.Target(
-                "route:0", Waypoint.at(1, 2, 3));
         Optional<EtherwarpAbility> ability = Optional.of(
                 new EtherwarpAbility(EtherwarpAbility.BASE_RANGE));
 
-        assertTrue(EtherwarpAlignmentCue.canCheckAlignment(
-                ability, true, List.of(target)));
-        assertFalse(EtherwarpAlignmentCue.canCheckAlignment(
-                ability, false, List.of(target)));
-        assertFalse(EtherwarpAlignmentCue.canCheckAlignment(
-                Optional.empty(), true, List.of(target)));
+        assertTrue(EtherwarpAlignmentCue.canCheckAlignment(ability, true, true));
+        assertFalse(EtherwarpAlignmentCue.canCheckAlignment(ability, false, true));
+        assertFalse(EtherwarpAlignmentCue.canCheckAlignment(Optional.empty(), true, true));
+        assertFalse(EtherwarpAlignmentCue.canCheckAlignment(ability, true, false));
     }
 
     @Test

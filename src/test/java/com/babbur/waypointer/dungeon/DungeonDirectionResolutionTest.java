@@ -156,9 +156,81 @@ class DungeonDirectionResolutionTest {
     }
 
     @Test
-    void odinPhysicalSegmentCornerUsesOdinTruncationAtNegativeBoundary() {
+    void everyBlockOfARoomBelongsToThatRoom() {
+        // A room covers 31 blocks from its corner, and its marker sits on the last of them. This
+        // used to follow Odin in cutting the coordinate towards zero, which at negative
+        // coordinates names the next block east and south: standing on a room's last column or
+        // row (-169.1 is in block -170, the last of the room at -200) gave the room after it.
+        for (int corner = -200; corner <= -40; corner += DungeonMapMath.SEGMENT_BLOCKS) {
+            for (int offset = 0; offset <= 30; offset++) {
+                double inBlock = corner + offset + 0.9;
+                assertArrayEquals(new int[] { corner, corner },
+                        DungeonStateTracker.odinPhysicalSegmentCorner(inBlock, inBlock),
+                        "block " + (corner + offset));
+            }
+        }
+    }
+
+    @Test
+    void theGapBetweenRoomsBelongsToTheRoomAfterIt() {
         assertArrayEquals(new int[] { -168, -168 },
-                DungeonStateTracker.odinPhysicalSegmentCorner(-169.1, -169.1));
+                DungeonStateTracker.odinPhysicalSegmentCorner(-168.5, -168.5));
+    }
+
+    @Test
+    void markerIsNotTrustedWhileACandidateCornerIsUnloaded() {
+        DungeonRoomData.BlockLookup partlyLoaded = new DungeonRoomData.BlockLookup() {
+            @Override
+            public String blockIdAt(int x, int y, int z) {
+                return x == -74 && y == 69 && z == -168 ? "minecraft:blue_terracotta" : "minecraft:air";
+            }
+
+            @Override
+            public boolean isLoaded(int x, int z) {
+                return x != -104 || z != -138;
+            }
+        };
+
+        assertNull(DungeonRoomOrientation.detectDirectionFromRoomMarker(
+                List.of(DungeonRoom.packSegment(-104, -168)), 69, partlyLoaded));
+    }
+
+    @Test
+    void clearingAnOverrideOnAnLShapedRoomRestoresItsMarkerCorner() {
+        DungeonStateTracker tracker = new DungeonStateTracker(
+                new ActiveGroupManager(),
+                new DungeonConfig());
+        // The marker is on the east arm's south-east corner, which no bounding box corner matches.
+        tracker.setCurrentRoom(lShapedRoom(Direction.SE, -138, -170));
+
+        assertTrue(tracker.setDirectionOverride(Direction.NW));
+        assertTrue(tracker.setDirectionOverride(Direction.SE));
+        assertEquals(-138, tracker.currentRoom().physicalCornerX());
+        assertEquals(-170, tracker.currentRoom().physicalCornerZ());
+
+        assertTrue(tracker.setDirectionOverride(Direction.NW));
+        assertTrue(tracker.setDirectionOverride(null));
+
+        DungeonRoom restored = tracker.currentRoom();
+        assertEquals(Direction.SE, restored.direction());
+        assertEquals(-138, restored.physicalCornerX());
+        assertEquals(-170, restored.physicalCornerZ());
+    }
+
+    @Test
+    void overridingAnLShapedRoomNeverAnchorsInItsEmptyQuarter() {
+        DungeonStateTracker tracker = new DungeonStateTracker(
+                new ActiveGroupManager(),
+                new DungeonConfig());
+        DungeonRoom room = lShapedRoom(Direction.NE, -138, -200);
+        tracker.setCurrentRoom(room);
+
+        for (Direction direction : Direction.values()) {
+            assertTrue(tracker.setDirectionOverride(direction));
+            DungeonRoom rotated = tracker.currentRoom();
+            assertTrue(insideASegment(room, rotated.physicalCornerX(), rotated.physicalCornerZ()),
+                    direction + " anchored at " + rotated.physicalCornerX() + "," + rotated.physicalCornerZ());
+        }
     }
 
     @Test
@@ -295,6 +367,32 @@ class DungeonDirectionResolutionTest {
                 id,
                 id,
                 DungeonDetectionConfidence.CORE_CONFIRMED);
+    }
+
+    /** Three segments around a missing south-east quarter. */
+    private static DungeonRoom lShapedRoom(Direction direction, int cornerX, int cornerZ) {
+        return new DungeonRoom(
+                DungeonRoomType.ROOM,
+                DungeonRoomShape.L_SHAPE,
+                direction,
+                cornerX,
+                cornerZ,
+                List.of(
+                        DungeonRoom.packSegment(-200, -200),
+                        DungeonRoom.packSegment(-168, -200),
+                        DungeonRoom.packSegment(-200, -168)),
+                "l-room",
+                "L Room",
+                DungeonDetectionConfidence.CORE_CONFIRMED);
+    }
+
+    private static boolean insideASegment(DungeonRoom room, int x, int z) {
+        for (long segment : room.segments()) {
+            int segmentX = DungeonRoom.segmentX(segment);
+            int segmentZ = DungeonRoom.segmentZ(segment);
+            if (x >= segmentX && x <= segmentX + 30 && z >= segmentZ && z <= segmentZ + 30) return true;
+        }
+        return false;
     }
 
     private static DungeonWaypoint waypointAt(int x, int y, int z) {

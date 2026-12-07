@@ -62,8 +62,13 @@ final class HudCacheDetector {
         return detected;
     }
 
-    /** Redraws and frames of the last full window, for the debug report. */
+    /** Redraws and frames of the last full window, for the log. */
     String lastWindow() {
         return lastFrames < 0 ? "not measured yet" : lastRedraws + " redraws in " + lastFrames + " frames";
+    }
+
+    /** The last full window, for the debug report; {@code frames} is negative before the first. */
+    HudCaching.Window lastWindowCounts() {
+        return new HudCaching.Window(lastRedraws, lastFrames);
     }
 }

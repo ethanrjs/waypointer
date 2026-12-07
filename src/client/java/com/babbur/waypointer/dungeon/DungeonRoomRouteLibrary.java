@@ -64,7 +64,11 @@ public final class DungeonRoomRouteLibrary {
             return manager.get(CrystalHollowsStructureRouteSync
                     .generatedId(source.id()));
         }
-        return manager.get(DungeonRoomRouteProjection.generatedGroupId(source.zoneId()));
+        // A room has one generated route however many stored routes it has, so it is this
+        // route's mirror only while it is drawn from it.
+        WaypointGroup mirror = manager.get(
+                DungeonRoomRouteProjection.generatedGroupId(source.zoneId()));
+        return storedSourceForMirror(manager, mirror) == source ? mirror : null;
     }
 
     public static WaypointGroup durableEditTarget(ActiveGroupManager manager,

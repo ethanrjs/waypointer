@@ -208,6 +208,6 @@ class PublishStepperTest {
     private static CatalogPublishSession.Snapshot snapshot(
             CatalogPublishSession.Phase phase, Throwable failure, boolean bodySent) {
         return new CatalogPublishSession.Snapshot(
-                phase, null, null, null, failure, false, false, bodySent, 1);
+                phase, null, null, null, failure, false, false, false, bodySent, 1);
     }
 }

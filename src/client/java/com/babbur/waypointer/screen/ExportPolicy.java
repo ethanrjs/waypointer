@@ -1,7 +1,6 @@
 package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.codec.WaypointCodec;
-import com.babbur.waypointer.codec.WaypointExportCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.WaypointGroup;
 import net.minecraft.network.chat.Component;
@@ -60,12 +59,6 @@ final class ExportPolicy {
                 .includeZone(config.exportIncludeZone());
     }
 
-    static boolean showSubwaypointWarning(
-            WaypointExportCodec.Target target, List<WaypointGroup> selectedGroups) {
-        return target != WaypointExportCodec.Target.WAYPOINTER
-                && containsSubwaypoints(selectedGroups);
-    }
-
     static boolean containsSubwaypoints(List<WaypointGroup> groups) {
         if (groups == null) return false;
         for (WaypointGroup group : groups) {
@@ -76,13 +69,9 @@ final class ExportPolicy {
 
     static String previewOverflowText(int hiddenLines) {
         int safeHidden = Math.max(0, hiddenLines);
-        return safeHidden == 1
-                ? Component.translatableWithFallback(
-                        "waypointer.screen.export.preview.more.one",
-                        "...%1$s more line", safeHidden).getString()
-                : Component.translatableWithFallback(
-                        "waypointer.screen.export.preview.more.many",
-                        "...%1$s more lines", safeHidden).getString();
+        return Component.translatable(safeHidden == 1
+                ? "waypointer.screen.export.preview.more.one"
+                : "waypointer.screen.export.preview.more.many", safeHidden).getString();
     }
 
     record FitSummary(int characters, int wireBytes, int commandBytes,

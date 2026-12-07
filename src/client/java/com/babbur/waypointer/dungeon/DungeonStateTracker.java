@@ -30,12 +30,16 @@ public final class DungeonStateTracker {
     private static final int ODIN_ROOM_CENTER_CHUNK_MIN = -12;
     private static final int ODIN_ROOM_CENTER_CHUNK_MAX = -2;
     private static final int ROOM_CENTER_CHUNK_OFFSET = 7;
+    private static final int UNSETTLED_RESCAN_TICKS = 20;
 
     private final ActiveGroupManager manager;
     private final DungeonConfig config;
     private final DungeonRoomResolver resolver = new DungeonRoomResolver();
     private final List<Consumer<DungeonRoom>> listeners = new ArrayList<>();
+    private final List<Runnable> runResetListeners = new ArrayList<>();
     private final Map<Long, LevelChunk> pendingChunks = new HashMap<>();
+    /** Room chunks whose core column was still empty when read; they are read again until it fills. */
+    private final Map<Long, LevelChunk> unsettledChunks = new HashMap<>();
 
     private volatile boolean inDungeon;
     private volatile DungeonRoom currentRoom;
@@ -63,7 +67,7 @@ public final class DungeonStateTracker {
         ClientChunkEvents.CHUNK_UNLOAD.register(this::onChunkUnload);
         ClientTickEvents.END_CLIENT_TICK.register(this::onClientTick);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> onDisconnect());
-        Zone currentZone = manager.currentZone();
+        Zone currentZone = manager.locationZone();
         if (currentZone != null) onZoneChanged(currentZone);
     }
 
@@ -73,6 +77,18 @@ public final class DungeonStateTracker {
 
     public void removeRoomListener(Consumer<DungeonRoom> l) {
         listeners.remove(l);
+    }
+
+    /**
+     * Hears when the dungeon world is replaced or the connection ends. Nothing of the run before may
+     * carry over then, even when the next world is the same floor and the zone never changed.
+     */
+    public void addRunResetListener(Runnable l) {
+        runResetListeners.add(Objects.requireNonNull(l, "listener"));
+    }
+
+    public void removeRunResetListener(Runnable l) {
+        runResetListeners.remove(l);
     }
 
     public boolean inDungeon() {
@@ -145,8 +161,7 @@ public final class DungeonStateTracker {
     }
 
     void onZoneChanged(Zone zone) {
-        boolean nowDungeon = DungeonRoomZoneBridge.isBroadDungeonZone(zone)
-                || DungeonRoomZoneBridge.isRoomZone(zone);
+        boolean nowDungeon = DungeonRoomZoneBridge.isDungeonContextZone(zone);
         if (nowDungeon == inDungeon) {
             rememberPassiveScanState("zone unchanged", describeZoneForDebug(zone));
             return;
@@ -188,6 +203,7 @@ public final class DungeonStateTracker {
         }
         rememberLevel(level);
         flushPendingChunks(level);
+        if (dungeonTick % UNSETTLED_RESCAN_TICKS == 0) rescanUnsettledChunks(level);
         retryUnresolvedAssemblies(level);
 
         int[] physRoomCorner = odinPhysicalSegmentCorner(player.getX(), player.getZ());
@@ -212,8 +228,11 @@ public final class DungeonStateTracker {
     }
 
     static int[] odinPhysicalSegmentCorner(double x, double z) {
-        int centerX = odinRoomCenter((int) x);
-        int centerZ = odinRoomCenter((int) z);
+        // The block the player stands in. Cutting the coordinate towards zero names the block one
+        // further east and south at the Catacombs' negative coordinates, which hands every room's
+        // last column and row to the next room.
+        int centerX = odinRoomCenter((int) Math.floor(x));
+        int centerZ = odinRoomCenter((int) Math.floor(z));
         return new int[] {
                 centerX - ODIN_ROOM_CENTER_TO_SEGMENT_CORNER_OFFSET,
                 centerZ - ODIN_ROOM_CENTER_TO_SEGMENT_CORNER_OFFSET
@@ -229,10 +248,11 @@ public final class DungeonStateTracker {
     private void onChunkLoad(ClientLevel level, LevelChunk chunk) {
         rememberLevel(level);
         if (chunk == null) return;
-        if (inDungeon && resolver.hasUnresolvedAssemblies()) resolver.requestRetry();
-        if (!isRoomCenterChunk(chunk.getPos())) return;
-        if (!inDungeon) {
-            pendingChunks.put(chunkKey(chunk.getPos()), chunk);
+        ChunkPos pos = chunk.getPos();
+        if (inDungeon) resolver.requestRetryForChunk(pos.x(), pos.z());
+        if (!isRoomCenterChunk(pos)) return;
+        if (!inDungeon || !config.enabled()) {
+            pendingChunks.put(chunkKey(pos), chunk);
             return;
         }
         scanLoadedRoomChunk(level, chunk);
@@ -240,7 +260,9 @@ public final class DungeonStateTracker {
 
     private void onChunkUnload(ClientLevel level, LevelChunk chunk) {
         if (chunk != null) {
-            pendingChunks.remove(chunkKey(chunk.getPos()));
+            long key = chunkKey(chunk.getPos());
+            pendingChunks.remove(key);
+            unsettledChunks.remove(key);
         }
     }
 
@@ -258,6 +280,7 @@ public final class DungeonStateTracker {
             currentRoom = null;
             fireRoomChanged(null);
         }
+        fireRunReset();
         rememberPassiveScanState("world changed", "cleared dungeon room state");
     }
 
@@ -269,16 +292,18 @@ public final class DungeonStateTracker {
             currentRoom = null;
             fireRoomChanged(null);
         }
+        fireRunReset();
         rememberPassiveScanState("disconnected", "cleared dungeon room state");
     }
 
     private void clearResolvedRoomState(boolean keepPendingChunks) {
         resolver.clear();
+        unsettledChunks.clear();
         if (!keepPendingChunks) pendingChunks.clear();
     }
 
     private void flushPendingChunks(ClientLevel level) {
-        if (!inDungeon || level == null || pendingChunks.isEmpty()) return;
+        if (!inDungeon || !config.enabled() || level == null || pendingChunks.isEmpty()) return;
         List<LevelChunk> chunks = new ArrayList<>(pendingChunks.values());
         pendingChunks.clear();
         for (LevelChunk chunk : chunks) {
@@ -286,10 +311,21 @@ public final class DungeonStateTracker {
         }
     }
 
+    private void rescanUnsettledChunks(ClientLevel level) {
+        if (unsettledChunks.isEmpty()) return;
+        for (LevelChunk chunk : new ArrayList<>(unsettledChunks.values())) {
+            scanLoadedRoomChunk(level, chunk);
+        }
+    }
+
     private void scanLoadedRoomChunk(ClientLevel level, LevelChunk chunk) {
         if (level == null || chunk == null || !isRoomCenterChunk(chunk.getPos())) return;
-        long segment = segmentForRoomCenterChunk(chunk.getPos());
-        resolver.scan(chunk, segment);
+        long key = chunkKey(chunk.getPos());
+        if (resolver.scan(chunk, segmentForRoomCenterChunk(chunk.getPos()))) {
+            unsettledChunks.remove(key);
+        } else {
+            unsettledChunks.put(key, chunk);
+        }
     }
 
     private void retryUnresolvedAssemblies(ClientLevel level) {
@@ -467,6 +503,16 @@ public final class DungeonStateTracker {
             this.lastMatchedRoomId = debugText(lastMatchedRoomId, "(none)");
             this.lastMatchedRoomName = debugText(lastMatchedRoomName, "(none)");
             this.lastMatchedComponentCount = lastMatchedComponentCount;
+        }
+    }
+
+    private void fireRunReset() {
+        for (Runnable listener : List.copyOf(runResetListeners)) {
+            try {
+                listener.run();
+            } catch (RuntimeException failure) {
+                Waypointer.LOGGER.error("Dungeon run reset listener failed", failure);
+            }
         }
     }
 

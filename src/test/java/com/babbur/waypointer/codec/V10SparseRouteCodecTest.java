@@ -32,7 +32,7 @@ class V10SparseRouteCodecTest {
             .build();
 
     @Test
-    void python_locked_tiny_golden_is_byte_identical() throws Exception {
+    void pythonLockedTinyGoldenIsByteIdentical() throws Exception {
         assertFalse(DEFAULT_SPARSE.isBareCoordinateProjection());
         WaypointGroup route = WaypointGroup.create("", "unknown");
         route.add(Waypoint.at(0, 70, 0));
@@ -42,14 +42,14 @@ class V10SparseRouteCodecTest {
                         | Waypoint.FLAG_FILLED_SUBWAYPOINT)
                 .withPreciseSixteenths(22, 1130, 0));
 
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, DEFAULT_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, DEFAULT_SPARSE).transport();
         assertEquals("WP:~!Y9Kl$QC!K)$!N{P9KP)", code);
         WaypointGroup decoded = WaypointCodec.decode(code).getFirst();
         assertRouteFields(route, decoded, true);
     }
 
     @Test
-    void crc_outside_split_deflate_golden_is_byte_identical() throws Exception {
+    void crcOutsideSplitDeflateGoldenIsByteIdentical() throws Exception {
         WaypointGroup route = WaypointGroup.create("", "unknown");
         for (int index = 0; index < 96; index++) {
             int flags = index > 0 && index % 4 == 0
@@ -65,13 +65,13 @@ class V10SparseRouteCodecTest {
                             (index % 5 - 2) * 16 + 8));
         }
 
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         assertEquals("WP:Cr:4IPM8>Fh'OXYQ'9=3:eP(J-TgvVx!<bh?n#hSX>@AfI{ajT:fK[/1P*%!rl&", code);
         assertRouteFields(route, WaypointCodec.decode(code).getFirst(), true);
     }
 
     @Test
-    void legacy_unified_golden_remains_readable_and_new_selection_is_no_larger() throws Exception {
+    void legacyUnifiedGoldenRemainsReadableAndNewSelectionIsNoLarger() throws Exception {
         WaypointGroup route = WaypointGroup.create("", "unknown");
         for (int index = 0; index < 11; index++) {
             int flags = index == 4
@@ -80,7 +80,7 @@ class V10SparseRouteCodecTest {
             route.add(Waypoint.at(index, 70, index % 3).withFlags(flags));
         }
 
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         String legacy = "WP:p+OXOhwFd5LPR%JE*\"^)a\"SE?A'!Wv%";
         assertTrue(code.length() <= legacy.length());
         V10Transport.CheckedFrame frame = V10Transport.probe(
@@ -91,9 +91,9 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void alternate_standards_conforming_raw_deflate_is_accepted() throws Exception {
+    void alternateStandardsConformingRawDeflateIsAccepted() throws Exception {
         WaypointGroup route = sparseFixture();
-        String canonical = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String canonical = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         V10Transport.CheckedFrame frame = V10Transport.probe(
                 canonical.substring(WaypointCodec.MAGIC.length()));
         String alternate = WaypointCodec.MAGIC + V10Transport.encode(
@@ -105,7 +105,7 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void default_projection_keeps_only_persistent_structure_and_sub_precision() {
+    void defaultProjectionKeepsOnlyPersistentStructureAndSubPrecision() {
         WaypointGroup route = WaypointGroup.create("", "unknown");
         route.add(Waypoint.at(0, 70, 0)
                 .withFlags(Waypoint.FLAG_SKIP_ON_STAND
@@ -121,7 +121,7 @@ class V10SparseRouteCodecTest {
                 .withPreciseSixteenths(17, 1122, 3));
 
         String code = WaypointCodec.MAGIC
-                + assertDoesNotThrow(() -> V10SparseRouteCodec.encode(route, DEFAULT_SPARSE));
+                + assertDoesNotThrow(() -> V10SparseRouteCodec.encodeCandidate(route, DEFAULT_SPARSE).transport());
         assertEquals(V10SparseRouteCodec.CONTENT_KIND, assertDoesNotThrow(
                 () -> V10Transport.probe(
                         code.substring(WaypointCodec.MAGIC.length()))).contentKind());
@@ -140,9 +140,9 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void full_sparse_round_trips_unsigned_flags_and_ordinary_precision() throws Exception {
+    void fullSparseRoundTripsUnsignedFlagsAndOrdinaryPrecision() throws Exception {
         WaypointGroup route = sparseFixture();
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         V10Transport.CheckedFrame frame = V10Transport.probe(
                 code.substring(WaypointCodec.MAGIC.length()));
         assertEquals(V10SparseRouteCodec.CONTENT_KIND, frame.contentKind());
@@ -150,7 +150,7 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void quotient_direct_body_competes_for_sparse_route() throws Exception {
+    void quotientDirectBodyCompetesForSparseRoute() throws Exception {
         JsonArray fixture;
         try (var stream = V10SparseRouteCodecTest.class.getResourceAsStream(
                 "/fixtures/v10-equal-text-tie-coordinates.json")) {
@@ -167,7 +167,7 @@ class V10SparseRouteCodecTest {
             route.add(waypoint);
         }
 
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         V10Transport.CheckedFrame frame = V10Transport.probe(
                 code.substring(WaypointCodec.MAGIC.length()));
         assertEquals(V10SparseRouteCodec.CONTENT_KIND, frame.contentKind());
@@ -182,7 +182,7 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void explicit_bare_coordinates_never_compete_with_semantics_retaining_kind5() throws Exception {
+    void explicitBareCoordinatesNeverCompeteWithSemanticsRetainingKind5() throws Exception {
         WaypointGroup route = sparseFixture();
         String code = WaypointCodec.encode(List.of(route), WaypointCodec.Options.BARE_COORDINATES);
         V10Transport.CheckedFrame frame = V10Transport.probe(
@@ -196,9 +196,9 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void universal_dispatch_reports_kind5_as_waypoints() throws Exception {
+    void universalDispatchReportsKind5AsWaypoints() throws Exception {
         WaypointGroup route = sparseFixture();
-        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encode(route, FULL_SPARSE);
+        String code = WaypointCodec.MAGIC + V10SparseRouteCodec.encodeCandidate(route, FULL_SPARSE).transport();
         UniversalShareCodec.Decoded decoded = UniversalShareCodec.decode(code);
         UniversalShareCodec.Waypoints waypoints =
                 assertInstanceOf(UniversalShareCodec.Waypoints.class, decoded);
@@ -207,7 +207,7 @@ class V10SparseRouteCodecTest {
     }
 
     @Test
-    void kind5_body_rejects_noncanonical_selectors_padding_and_first_subwaypoint() {
+    void kind5BodyRejectsNoncanonicalSelectorsPaddingAndFirstSubwaypoint() {
         assertCommittedKind5Failure(
                 new byte[]{0x5A, (byte) 0x80, 0x00},
                 "non-canonical v10 kind-5 uvarint");

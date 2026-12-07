@@ -1,6 +1,6 @@
 package com.babbur.waypointer;
 
-import com.babbur.waypointer.api.DefaultWaypointerApi;
+import com.babbur.waypointer.api.internal.DefaultWaypointerApi;
 import com.babbur.waypointer.api.WaypointerApi;
 import com.babbur.waypointer.api.WaypointerApiEntrypoints;
 import com.babbur.waypointer.catalog.PublishedSources;
@@ -38,12 +38,17 @@ import com.babbur.waypointer.dungeon.DungeonStateTracker;
 import com.babbur.waypointer.dungeon.DungeonTriggerDetector;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.input.WaypointRepositionMode;
 import com.babbur.waypointer.input.WaypointerKeybinds;
+import com.babbur.waypointer.catalog.MinecraftAccountAutoLink;
+import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
+import com.babbur.waypointer.dungeon.DungeonRoomWaypointPlacement;
+import com.babbur.waypointer.screen.ui.Surfaces;
 import com.babbur.waypointer.i18n.RemoteLocales;
 import com.babbur.waypointer.location.LocationTracker;
+import com.babbur.waypointer.progression.DungeonRoomRoutes;
 import com.babbur.waypointer.progression.ProximityTracker;
 import com.babbur.waypointer.progression.TempWaypointCleaner;
 import com.babbur.waypointer.progression.WorldJoinProgressReset;
@@ -55,6 +60,7 @@ import com.babbur.waypointer.screen.WaypointerGuiScreens;
 import com.babbur.waypointer.screen.WaypointerScreen;
 import com.babbur.waypointer.screen.WaypointerZoneCatalog;
 import com.babbur.waypointer.update.WaypointerUpdateChecker;
+import com.babbur.waypointer.util.FileMoves;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -67,108 +73,118 @@ import net.fabricmc.loader.api.FabricLoader;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Locale;
 import java.util.UUID;
 
 public final class WaypointerClient implements ClientModInitializer {
 
     private static final String LEGACY_PERF_BACKUP = "perf-test-backup.wpc";
 
-    private static ActiveGroupManager manager;
-    private static Storage storage;
-    private static WaypointerConfig config;
-    private static WaypointerApi api;
-    private static DungeonConfig dungeonConfig;
-    private static DungeonStateTracker dungeonTracker;
-    private static ChatImportDetector chatImportDetector;
-    private static CrystalHollowsStore crystalHollowsStore;
-    private static CrystalHollowsTracker crystalHollowsTracker;
-    private static WishingCompassController crystalHollowsCompass;
-    private static WaypointerKeybinds keybinds;
-    private static OverlayRenderer overlayRenderer;
-    private static boolean dungeonRouteInDungeonContext;
-    private static Screen suspendedWaypointerGuiScreen;
+    /** Set once when the client has started; see {@link #services()}. */
+    private static volatile ClientServices services;
 
-    public static ActiveGroupManager manager() {
-        return manager;
+    private ClientServices built;
+    private OverlayRenderer overlayRenderer;
+    private boolean dungeonRouteInDungeonContext;
+    private Screen suspendedWaypointerGuiScreen;
+    private String lastMenuArea;
+
+    /**
+     * The client's services, or null before the client has started. Only for code Minecraft or
+     * Fabric calls with no way to pass them in (mixins, static callbacks) and for game tests;
+     * everything else is handed what it needs when it is made.
+     */
+    public static ClientServices services() {
+        return services;
     }
 
-    public static Storage storage() {
-        return storage;
-    }
+    /** Route names the manager makes itself, in the player's language when they are made. */
+    private static ActiveGroupManager.RouteNamer translatedRouteNamer() {
+        return new ActiveGroupManager.RouteNamer() {
+            @Override
+            public String newRoute(Zone zone) {
+                return Component.translatable("waypointer.route.default_name",
+                        zone.displayName().toLowerCase(Locale.ROOT)).getString();
+            }
 
-    public static WaypointerConfig config() {
-        return config;
-    }
-
-    private static void followDefaultReachRadius(double previous, double current) {
-        if (config.routesFollowDefaultReachRadius()) manager.followDefaultReachRadius(previous, current);
-    }
-
-    private static void adoptDefaultReachRadius() {
-        if (config.routesFollowDefaultReachRadius()) manager.adoptDefaultReachRadius(config.defaultReachRadius());
+            @Override
+            public String temporary() {
+                return Component.translatable("waypointer.screen.main.route.temporary").getString();
+            }
+        };
     }
 
     static boolean shouldResetAfterDisconnect(Object disconnected, Object current) {
         return current == null || current == disconnected;
     }
 
-    public static WaypointerApi api() {
-        return api;
-    }
-
-    public static DungeonConfig dungeonConfig() {
-        return dungeonConfig;
-    }
-
-    public static DungeonStateTracker dungeonTracker() {
-        return dungeonTracker;
-    }
-
-    public static Component decorateChatImport(Component message) {
-        ChatImportDetector detector = chatImportDetector;
-        return detector == null ? message : detector.decorate(message);
-    }
-
-    public static CrystalHollowsTracker crystalHollowsTracker() {
-        return crystalHollowsTracker;
-    }
-
-    public static WishingCompassController crystalHollowsCompass() {
-        return crystalHollowsCompass;
-    }
-
-    public static WaypointerKeybinds keybinds() {
-        return keybinds;
-    }
-
     @Override
     public void onInitializeClient() {
-        config = WaypointerConfig.load();
+        WaypointerConfig config = WaypointerConfig.load();
         recoverLegacyPerfTestBackup(config, legacyPerfBackupPath());
-        dungeonConfig = DungeonConfig.load();
-        manager = new ActiveGroupManager();
-        storage = Storage.defaultLocation();
+        DungeonConfig dungeonConfig = DungeonConfig.load();
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.setRouteNamer(translatedRouteNamer());
+        manager.setDungeonRoomZones(zoneId -> DungeonRoomData.entry(zoneId) != null);
+        Storage storage = Storage.defaultLocation();
         storage.load(manager);
-        migrateLegacyDungeonRoutes();
+        migrateLegacyDungeonRoutes(manager, storage, FabricLoader.getInstance().getConfigDir()
+                .resolve(Waypointer.MOD_ID)
+                .resolve("dungeon_rooms.json"));
         storage.attach(manager);
-        manager.addZoneListener(WaypointerClient::onMenuAreaChanged);
-        config.setDefaultReachRadiusListener(WaypointerClient::followDefaultReachRadius);
-        UniversalShareCodec.shareWithoutAngleBracketsWhen(() -> config.shareCodesWithoutAngleBrackets());
-        adoptDefaultReachRadius();
-        manager.addPersistentDataListener(WaypointerClient::adoptDefaultReachRadius);
+        manager.addZoneListener(this::onMenuAreaChanged);
+        config.setDefaultReachRadiusListener((previous, current) -> {
+            if (config.routesFollowDefaultReachRadius()) manager.followDefaultReachRadius(previous, current);
+        });
+        UniversalShareCodec.shareWithoutAngleBracketsWhen(config::shareCodesWithoutAngleBrackets);
+        Runnable adoptDefaultReachRadius = () -> {
+            if (config.routesFollowDefaultReachRadius()) manager.adoptDefaultReachRadius(config.defaultReachRadius());
+        };
+        adoptDefaultReachRadius.run();
+        manager.addPersistentDataListener(adoptDefaultReachRadius);
         Minecraft minecraft = Minecraft.getInstance();
+        WaypointGroup.setOwnerThread(minecraft::isSameThread);
         ServerTimingDiagnostics.install();
-        api = new DefaultWaypointerApi(manager, minecraft::isSameThread, minecraft, config);
+        WaypointerApi api = new DefaultWaypointerApi(manager, minecraft::isSameThread, minecraft, config);
+        Surfaces.useMenuOpacity(config::menuOpacity);
 
-        new LocationTracker(manager, config).install();
-        installCrystalHollowsSubsystem();
+        new LocationTracker(manager).install();
+        CrystalHollowsStore crystalHollowsStore = CrystalHollowsStore.loadDefault();
+        CrystalHollowsTracker crystalHollowsTracker = new CrystalHollowsTracker(manager, config, crystalHollowsStore);
+        CrystalHollowsStructureRoutes.usePivotsFrom(crystalHollowsTracker);
+        crystalHollowsTracker.install();
+        CrystalHollowsStructureRouteSync structureRouteSync =
+                new CrystalHollowsStructureRouteSync(manager, crystalHollowsTracker);
+        structureRouteSync.install();
+        FairyGrottoRoutes.install(manager, crystalHollowsTracker, structureRouteSync::sync);
+        new CrystalHollowsMinimap(crystalHollowsTracker, config).install();
+        WishingCompassController crystalHollowsCompass = new WishingCompassController(crystalHollowsTracker, config);
+        crystalHollowsCompass.install();
+        new MetalDetectorController(manager, crystalHollowsTracker, config).install();
+        new FrozenCorpseController(manager, config).install();
+        PublishedSources.install(FabricLoader.getInstance().getConfigDir()
+                .resolve(Waypointer.MOD_ID).resolve("publisher").resolve("published-sources.json"));
+        new StructureRelayController(crystalHollowsTracker, config).install();
+        new CrystalHollowsCommands(crystalHollowsTracker, crystalHollowsCompass, config).install();
+
+        DungeonStateTracker dungeonTracker = new DungeonStateTracker(manager, dungeonConfig);
+        DungeonRoomWaypointPlacement.useRoomsFrom(dungeonTracker::currentRoom);
+        WaypointRepositionMode repositionMode = new WaypointRepositionMode(config, () -> built);
+        WaypointerKeybinds keybinds = new WaypointerKeybinds(this::openGui, manager, config, repositionMode);
+        ChatImportCache chatImportCache = new ChatImportCache();
+        ChatImportDetector chatImportDetector = new ChatImportDetector(config, chatImportCache);
+        built = new ClientServices(config, dungeonConfig, manager, storage, api, dungeonTracker,
+                crystalHollowsTracker, crystalHollowsCompass, repositionMode, keybinds, chatImportDetector);
+        services = built;
+
         DungeonChestInteractionGuard chestInteractionGuard = new DungeonChestInteractionGuard();
         chestInteractionGuard.install();
         new ProximityTracker(manager, config, chestInteractionGuard, dungeonConfig).install();
         new TempWaypointCleaner(manager).install();
         new WorldJoinProgressReset(manager, config).install();
         HappySnowmanSession.install();
-        WaypointRenderer waypointRenderer = new WaypointRenderer(manager, config, dungeonConfig);
+        WaypointRenderer waypointRenderer = new WaypointRenderer(manager, config, dungeonConfig,
+                repositionMode::isEditModeEnabled);
         waypointRenderer.install();
         overlayRenderer = OverlayRenderer.install(waypointRenderer, manager, config);
         ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {
@@ -182,31 +198,24 @@ public final class WaypointerClient implements ClientModInitializer {
         });
         new TracerRenderer(manager, config, dungeonConfig).install();
         new EtherwarpAlignmentCue(manager, config::etherwarpAlignmentSound).install();
-        WaypointRepositionMode.install();
+        repositionMode.install();
 
-        installDungeonSubsystem(chestInteractionGuard);
-        if (!config.dungeonWaypointsFeatureEnabled()) {
-            Waypointer.LOGGER.info("Legacy dungeon feature flag is off; dungeon room detection still installs.");
-        }
+        installDungeonSubsystem(built, chestInteractionGuard);
 
-        ChatImportCache chatImportCache = new ChatImportCache();
-        new WaypointerCommands(manager, storage, config, chatImportCache, WaypointerClient::openGui).install();
-        keybinds = new WaypointerKeybinds(WaypointerClient::openGui, manager, config);
+        new WaypointerCommands(built, chatImportCache, this::openGui).install();
         keybinds.install();
         new ChatCoordDetector(config, manager).install();
-        chatImportDetector = new ChatImportDetector(config, chatImportCache);
         chatImportDetector.install();
         RemoteLocales.install();
-        WaypointerUpdateChecker.install();
+        WaypointerUpdateChecker.install(config);
         int apiEntrypoints = WaypointerApiEntrypoints.invokeFabricEntrypoints(api);
         if (apiEntrypoints > 0) {
             Waypointer.LOGGER.info("Invoked {} Waypointer API integration(s)", apiEntrypoints);
         }
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> storage.pumpPendingSnapshot());
-        ClientLifecycleEvents.CLIENT_STOPPING.register(WaypointerClient::onClientStopping);
-        ClientLifecycleEvents.CLIENT_STARTED.register(
-                client -> com.babbur.waypointer.catalog.MinecraftAccountAutoLink.onClientStarted());
+        ClientLifecycleEvents.CLIENT_STOPPING.register(this::onClientStopping);
+        ClientLifecycleEvents.CLIENT_STARTED.register(client -> MinecraftAccountAutoLink.onClientStarted());
 
         Waypointer.LOGGER.info("Waypointer client ready -- {} route(s) loaded", manager.allGroups().size());
     }
@@ -221,9 +230,7 @@ public final class WaypointerClient implements ClientModInitializer {
         Path recovery = backup.resolveSibling(backup.getFileName() + ".recovery");
         try {
             if (Files.exists(backup)) {
-                Files.move(backup, recovery,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
+                FileMoves.replace(backup, recovery);
             } else if (!Files.exists(recovery)) {
                 return;
             }
@@ -233,7 +240,7 @@ public final class WaypointerClient implements ClientModInitializer {
             config.replaceWith(recovered);
             Path archived = recovery.resolveSibling(
                     recovery.getFileName() + ".recovered-" + UUID.randomUUID());
-            Files.move(recovery, archived, StandardCopyOption.ATOMIC_MOVE);
+            FileMoves.replace(recovery, archived);
             Waypointer.LOGGER.info(
                     "Recovered settings from an interrupted performance test; archived snapshot at {}",
                     archived);
@@ -244,25 +251,15 @@ public final class WaypointerClient implements ClientModInitializer {
         }
     }
 
-    private static void onClientStopping(Minecraft client) {
+    private void onClientStopping(Minecraft client) {
         if (overlayRenderer != null) {
             runShutdownStep("overlay renderer", overlayRenderer::close);
             overlayRenderer = null;
         }
-        runShutdownStep("waypoint storage", storage::flush);
-        runShutdownStep("configuration", config::flush);
-        if (dungeonConfig != null) {
-            runShutdownStep("dungeon configuration", dungeonConfig::flush);
-        }
-        if (crystalHollowsTracker != null) {
-            runShutdownStep("Crystal Hollows storage", crystalHollowsTracker::flush);
-        }
-    }
-
-    private static void migrateLegacyDungeonRoutes() {
-        migrateLegacyDungeonRoutes(manager, storage, FabricLoader.getInstance().getConfigDir()
-                .resolve(Waypointer.MOD_ID)
-                .resolve("dungeon_rooms.json"));
+        runShutdownStep("waypoint storage", built.storage()::flush);
+        runShutdownStep("configuration", built.config()::flush);
+        runShutdownStep("dungeon configuration", built.dungeonConfig()::flush);
+        runShutdownStep("Crystal Hollows storage", built.crystalHollowsTracker()::flush);
     }
 
     static void migrateLegacyDungeonRoutes(ActiveGroupManager manager, Storage storage, Path legacyFile) {
@@ -305,7 +302,7 @@ public final class WaypointerClient implements ClientModInitializer {
         }
     }
 
-    public static void openGui() {
+    private void openGui() {
         Minecraft mc = Minecraft.getInstance();
         Screen currentScreen = MinecraftCompat.screen(mc);
         if (WaypointerGuiScreens.owns(currentScreen)) {
@@ -321,14 +318,14 @@ public final class WaypointerClient implements ClientModInitializer {
             return;
         }
 
-        WaypointerScreen.open(manager, config);
+        WaypointerScreen.open(built);
     }
 
     /**
      * Leaving an area makes the menu open on the new island again (issue #198): a main menu put
      * away with the keybind is not resumed, and the island picked in the menu is forgotten.
      */
-    private static void onMenuAreaChanged(Zone zone) {
+    private void onMenuAreaChanged(Zone zone) {
         String area = WaypointerZoneCatalog.areaKey(zone == null ? Zone.UNKNOWN.id() : zone.id());
         if (!area.equals(lastMenuArea) && suspendedWaypointerGuiScreen instanceof WaypointerScreen) {
             suspendedWaypointerGuiScreen = null;
@@ -337,9 +334,7 @@ public final class WaypointerClient implements ClientModInitializer {
         WaypointerZoneCatalog.onZoneChanged(zone);
     }
 
-    private static String lastMenuArea;
-
-    private static Screen resumableWaypointerGuiScreen() {
+    private Screen resumableWaypointerGuiScreen() {
         Screen screen = suspendedWaypointerGuiScreen;
         if (screen == null) return null;
         if (!WaypointerGuiScreens.owns(screen)) {
@@ -349,55 +344,37 @@ public final class WaypointerClient implements ClientModInitializer {
         return screen;
     }
 
-    private static void installDungeonSubsystem(DungeonChestInteractionGuard chestInteractionGuard) {
-        dungeonTracker = new DungeonStateTracker(manager, dungeonConfig);
+    private void installDungeonSubsystem(ClientServices services, DungeonChestInteractionGuard chestInteractionGuard) {
+        ActiveGroupManager manager = services.manager();
+        DungeonConfig dungeonConfig = services.dungeonConfig();
+        DungeonStateTracker dungeonTracker = services.dungeonTracker();
         dungeonRouteInDungeonContext = false;
-        manager.addZoneListener(WaypointerClient::onDungeonRouteContextChanged);
+        manager.addZoneListener(zone -> onDungeonRouteContextChanged(manager, zone));
         Zone currentZone = manager.currentZone();
-        if (currentZone != null) onDungeonRouteContextChanged(currentZone);
+        if (currentZone != null) onDungeonRouteContextChanged(manager, currentZone);
         dungeonTracker.install();
         new DungeonRoomZoneBridge(manager, dungeonTracker).install();
-        new DungeonRoomRouteSync(manager, dungeonTracker, dungeonConfig).install();
+        new DungeonRoomRouteSync(manager, dungeonTracker, dungeonConfig,
+                services.repositionMode()::isEditModeEnabled).install();
         new DungeonTriggerDetector(dungeonTracker, dungeonConfig, manager).install();
         new DungeonRoomTimer(manager, dungeonTracker, dungeonConfig).install();
         new DungeonBossGate(manager, dungeonTracker).install();
-        new DungeonCommands(dungeonTracker, dungeonConfig, manager).install();
+        new DungeonCommands(manager, () -> WaypointerScreen.openDungeonRooms(services)).install();
     }
 
-    private static void installCrystalHollowsSubsystem() {
-        crystalHollowsStore = CrystalHollowsStore.loadDefault();
-        crystalHollowsTracker = new CrystalHollowsTracker(manager, config, crystalHollowsStore);
-        crystalHollowsTracker.install();
-        CrystalHollowsStructureRouteSync structureRouteSync =
-                new CrystalHollowsStructureRouteSync(manager, crystalHollowsTracker);
-        structureRouteSync.install();
-        FairyGrottoRoutes.install(manager, crystalHollowsTracker, structureRouteSync::sync);
-        new CrystalHollowsMinimap(crystalHollowsTracker, config).install();
-        crystalHollowsCompass = new WishingCompassController(crystalHollowsTracker, config);
-        crystalHollowsCompass.install();
-        new MetalDetectorController(manager, crystalHollowsTracker, config).install();
-        new FrozenCorpseController(manager, config).install();
-        PublishedSources.install(FabricLoader.getInstance().getConfigDir()
-                .resolve(Waypointer.MOD_ID).resolve("publisher").resolve("published-sources.json"));
-        new StructureRelayController(crystalHollowsTracker, config).install();
-        new CrystalHollowsCommands(crystalHollowsTracker, crystalHollowsCompass, config).install();
-    }
-
-    private static void onDungeonRouteContextChanged(Zone zone) {
+    private void onDungeonRouteContextChanged(ActiveGroupManager manager, Zone zone) {
         boolean nowBroadDungeon = isBroadDungeonRouteZone(zone);
         boolean nowDungeonContext = isDungeonRouteContextZone(zone);
         if (nowBroadDungeon && !dungeonRouteInDungeonContext) {
-            resetDungeonRoomRouteGroupProgress();
+            resetDungeonRoomRouteGroupProgress(manager);
         }
         dungeonRouteInDungeonContext = nowDungeonContext;
     }
 
-    private static void resetDungeonRoomRouteGroupProgress() {
-        if (manager == null) return;
-
+    private static void resetDungeonRoomRouteGroupProgress(ActiveGroupManager manager) {
         boolean changed = false;
         for (var group : manager.allGroups()) {
-            if (!isDungeonRoomRouteGroup(group)) continue;
+            if (!DungeonRoomRoutes.isDungeonRoomRoute(group)) continue;
             int beforeIndex = group.currentIndex();
             boolean beforeComplete = group.isComplete();
             group.resetProgress();
@@ -410,20 +387,11 @@ public final class WaypointerClient implements ClientModInitializer {
         }
     }
 
-    private static boolean isDungeonRoomRouteGroup(WaypointGroup group) {
-        return group != null
-                && !group.temp()
-                && group.usesDungeonSteps();
-    }
-
     private static boolean isDungeonRouteContextZone(Zone zone) {
-        if (isBroadDungeonRouteZone(zone)) return true;
-        return zone != null && DungeonRoomData.entry(zone.id()) != null;
+        return DungeonRoomZoneBridge.isDungeonContextZone(zone);
     }
 
     private static boolean isBroadDungeonRouteZone(Zone zone) {
-        if (zone == null || zone.id() == null) return false;
-        String id = zone.id();
-        return id.equals("dungeon") || id.startsWith("dungeon_f") || id.startsWith("dungeon_m");
+        return zone != null && Zone.isCatacombsFloor(zone.id());
     }
 }

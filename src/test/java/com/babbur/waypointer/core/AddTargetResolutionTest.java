@@ -22,7 +22,7 @@ class AddTargetResolutionTest {
         manager.noteRouteEdited(second);
 
         assertSame(second, manager.getOrCreateActiveGroup());
-        assertSame(second, manager.activeRouteGroupOrNull());
+        assertSame(second, manager.targetRoute());
     }
 
     @Test
@@ -36,9 +36,10 @@ class AddTargetResolutionTest {
         manager.add(other);
 
         manager.onZoneChanged(Zone.fromId("dungeon_m7"));
+        manager.setInDungeonBoss(true);
 
         assertEquals(List.of(boss), manager.activeGroups());
-        assertSame(boss, manager.activeRouteGroupOrNull());
+        assertSame(boss, manager.targetRoute());
     }
 
     @Test
@@ -99,13 +100,14 @@ class AddTargetResolutionTest {
         assertSame(pinned, manager.getOrCreateActiveGroup());
 
         manager.onZoneChanged(Zone.fromId("dungeon_m6"));
-        assertNotSame(pinned, manager.activeRouteGroupOrNull(), "a pin does not follow into another floor");
+        assertNotSame(pinned, manager.targetRoute(), "a pin does not follow into another floor");
     }
 
     @Test
     void dungeonRoomAddsGoToTheRouteBeingDrawn() {
         assertNotNull(DungeonRoomData.entry("spider"));
         ActiveGroupManager manager = new ActiveGroupManager();
+        manager.setDungeonRoomZones(zoneId -> DungeonRoomData.entry(zoneId) != null);
         manager.onZoneChanged(new Zone("spider", "Spider"));
         WaypointGroup hidden = storedRoomRoute("Hidden", "spider");
         WaypointGroup drawn = storedRoomRoute("Drawn", "spider");
@@ -144,6 +146,7 @@ class AddTargetResolutionTest {
     void routeCreatedInsideADungeonRoomIsADungeonRoute() {
         assertNotNull(DungeonRoomData.entry("spider"));
         ActiveGroupManager manager = new ActiveGroupManager();
+        manager.setDungeonRoomZones(zoneId -> DungeonRoomData.entry(zoneId) != null);
         manager.onZoneChanged(new Zone("spider", "Spider"));
 
         WaypointGroup created = manager.getOrCreateActiveGroup();

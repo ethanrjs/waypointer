@@ -1,4 +1,8 @@
 package com.babbur.waypointer.screen;
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -7,18 +11,18 @@ import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.withAlpha;
+import static com.babbur.waypointer.screen.ui.Theme.withAlpha;
 
 /** Draws the upload, review and published tiles for both a first publish and an update. */
 final class PublishStepperView {
-    private static final int OK = GuiTokens.SUCCESS;
-    private static final int ERROR = GuiTokens.DANGER;
+    private static final int OK = Theme.SUCCESS;
+    private static final int ERROR = Theme.DANGER;
     private static final int PENDING_BORDER = 0x48FFFFFF;
     private static final int PENDING_LINE = 0x40FFFFFF;
     private static final int PENDING_FILL = 0x50000000;
     private static final int PENDING_ICON = 0xA080868E;
     private static final long PULSE_MS = 1_400L;
-    private static final int LINE_H = 10;
+    private static final int LINE_H = Theme.LINE_H;
 
     private PublishStepperView() {
     }
@@ -45,10 +49,10 @@ final class PublishStepperView {
         }
         Component label = label(view.label());
         if (label == null || view.labelStep() == null) return;
-        String text = GuiTokens.ellipsize(font, label.getString(), width);
+        String text = TextFit.ellipsize(font, label.getString(), width);
         int textW = font.width(text);
         int center = left + view.labelStep().ordinal() * stride + tile / 2;
-        int textX = Math.max(x, Math.min(x + width - textW, center - textW / 2));
+        int textX = MathUtil.clampLowWins(center - textW / 2, x, x + width - textW);
         int color = view.state(view.labelStep()) == PublishStepper.StepState.FAILED ? ERROR : OK;
         graphics.text(font, text, textX, y + tile + PublishStepper.Size.LABEL_GAP, color, false);
     }
@@ -67,7 +71,7 @@ final class PublishStepperView {
     }
 
     static int messageLines(Font font, Component message, int width, int maxLines) {
-        if (message == null || font == null || message.getString().isBlank()) return 0;
+        if (message == null || message.getString().isBlank()) return 0;
         return Math.min(font.split(message, width).size(), maxLines);
     }
 
@@ -101,9 +105,9 @@ final class PublishStepperView {
         }
         int x2 = x + size.tile;
         int y2 = y + size.tile;
-        graphics.fill(x + 1, y + 1, x2 - 1, y2 - 1, GuiTokens.OVERLAY);
+        graphics.fill(x + 1, y + 1, x2 - 1, y2 - 1, Theme.OVERLAY);
         graphics.fill(x + 1, y + 1, x2 - 1, y2 - 1, fill);
-        GuiTokens.drawOutline(graphics, x, y, x2, y2, border);
+        Surfaces.outline(graphics, x, y, x2, y2, border);
         int iconSize = Icons.SIZE * size.iconScale;
         Icons.drawScaled(graphics, icon(step), x + (size.tile - iconSize) / 2,
                 y + (size.tile - iconSize) / 2, size.iconScale, icon);

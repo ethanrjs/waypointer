@@ -9,7 +9,6 @@ import javax.imageio.metadata.IIOMetadataNode;
 import java.awt.Color;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -102,11 +101,11 @@ class FeedbackImageTest {
     @Test void unsupportedAndOversizedFilesAreRejectedBeforeUpload() throws Exception {
         Path text = directory.resolve("fake.png");
         Files.writeString(text, "not an image");
-        assertThrows(IOException.class, () -> FeedbackImage.read(text));
+        assertThrows(FeedbackImage.RejectedImageException.class, () -> FeedbackImage.read(text));
         Path large = directory.resolve("large.png");
         try (var out = new RandomAccessFile(large.toFile(), "rw")) {
             out.setLength(FeedbackSubmission.MAX_IMAGE_BYTES + 1L);
         }
-        assertThrows(IOException.class, () -> FeedbackImage.read(large));
+        assertThrows(FeedbackImage.RejectedImageException.class, () -> FeedbackImage.read(large));
     }
 }

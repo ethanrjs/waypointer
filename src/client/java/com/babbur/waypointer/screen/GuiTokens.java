@@ -1,12 +1,15 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.screen.ui.FooterLayout;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Checkbox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.TextColor;
@@ -15,35 +18,36 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER_STRONG;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.DANGER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.LINE_H;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.withAlpha;
+
 public final class GuiTokens {
 
-    private GuiTokens() {}
-
-    public static final int GAP_TIGHT = 4;
-    public static final int GAP = 8;
-    public static final int GAP_SECTION = 16;
-    public static final int PAD_OUTER = 16;
-
-    public static final int BTN_H = 20;
-    public static final int ROW_H = 22;
     public static final int SIDEBAR_W = 156;
-    public static final int FOOTER_H = 28;
+    public static final int CHIP_H = 11;
+    private static final int CHIP_PAD = 4;
+    public static final int MINI_CHECK = 9;
+    private static final int TIGHT_BUTTON_MIN_W = 36;
+    private static final int MIN_FOOTER_BUTTON_W = 60;
+    private static final int CONTROL_IDLE = 0xE0181D22;
+    private static final int CONTROL_HOVER = 0xF026343A;
+    private static final int CONTROL_DISABLED = 0xB0121519;
+    private static final int CONTROL_BORDER = 0x5AFFFFFF;
+    private static final int CONTROL_HIGHLIGHT = 0x24FFFFFF;
 
-    public static final int SURFACE        = 0xC0101216;
-    public static final int SURFACE_SUBTLE = 0x60000000;
-    public static final int OVERLAY        = 0xFF101216;
-    public static final int BORDER         = 0x30FFFFFF;
-    public static final int HOVER          = 0x18FFFFFF;
-    public static final int SELECTED       = 0x30FFFFFF;
-    public static final int ACCENT         = 0xFF4FB3C4;
-
-    public static final int TEXT       = 0xFFE6E9EC;
-    public static final int TEXT_DIM   = 0xFFB0B6BE;
-    public static final int TEXT_MUTED = 0xFF80868E;
-
-    public static final int SUCCESS = 0xFF7ACB89;
-    public static final int WARNING = 0xFFFFB060;
-    public static final int DANGER  = 0xFFE47B7B;
+    private GuiTokens() {}
 
     static void drawDragOutline(GuiGraphicsExtractor graphics, int left, int top,
                                 int right, int bottom, int color, boolean dashed) {
@@ -60,21 +64,6 @@ public final class GuiTokens {
         }
     }
 
-    public static int withAlpha(int argb, int alpha) {
-        return (alpha << 24) | (argb & 0xFFFFFF);
-    }
-
-    /** A one-pixel, square-cornered outline inside {@code [x1, x2) x [y1, y2)}. */
-    public static void drawOutline(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2, int color) {
-        g.fill(x1, y1, x2, y1 + 1, color);
-        g.fill(x1, y2 - 1, x2, y2, color);
-        g.fill(x1, y1 + 1, x1 + 1, y2 - 1, color);
-        g.fill(x2 - 1, y1 + 1, x2, y2 - 1, color);
-    }
-
-    public static final int CHIP_H = 11;
-    private static final int CHIP_PAD = 4;
-
     public static int chipWidth(Font font, String label) {
         return font.width(label) + CHIP_PAD * 2;
     }
@@ -86,7 +75,7 @@ public final class GuiTokens {
     public static int drawChip(GuiGraphicsExtractor g, Font font, String label, int x, int y, int color) {
         int w = chipWidth(font, label);
         g.fill(x + 1, y + 1, x + w - 1, y + CHIP_H - 1, withAlpha(color, 0x26));
-        drawOutline(g, x, y, x + w, y + CHIP_H, withAlpha(color, 0xC0));
+        Surfaces.outline(g, x, y, x + w, y + CHIP_H, withAlpha(color, 0xC0));
         g.text(font, label, x + CHIP_PAD, y + 2, color, false);
         return w;
     }
@@ -95,11 +84,11 @@ public final class GuiTokens {
     public static void drawPlaceholder(GuiGraphicsExtractor g, Font font, int x1, int y1, int x2, int y2,
                                        Icons.Icon icon, Component message, int color) {
         g.fill(x1, y1, x2, y2, 0x40000000);
-        drawOutline(g, x1, y1, x2, y2, BORDER);
+        Surfaces.outline(g, x1, y1, x2, y2, BORDER);
         int scale = y2 - y1 >= 72 && x2 - x1 >= 96 ? 2 : 1;
         int iconSize = Icons.SIZE * scale;
         boolean showIcon = icon != null && y2 - y1 >= iconSize + 24;
-        String text = message == null ? "" : ellipsize(font, message.getString(), Math.max(10, x2 - x1 - GAP * 2));
+        String text = message == null ? "" : TextFit.ellipsize(font, message.getString(), Math.max(10, x2 - x1 - GAP * 2));
         int blockH = (showIcon ? iconSize + GAP_TIGHT + 2 : 0) + (text.isEmpty() ? 0 : 9);
         int y = y1 + (y2 - y1 - blockH) / 2;
         if (showIcon) {
@@ -119,60 +108,19 @@ public final class GuiTokens {
         var lines = font.split(text, Math.max(10, x + width - GAP - textX));
         int count = Math.min(lines.size(), maxLines);
         if (count <= 0) return 0;
-        int h = Math.max(Icons.SIZE + GAP_TIGHT * 2, count * 10 + GAP_TIGHT * 2 + 1);
+        int h = Math.max(Icons.SIZE + GAP_TIGHT * 2, count * LINE_H + GAP_TIGHT * 2 + 1);
         g.fill(x, y, x + width, y + h, withAlpha(color, 0x18));
         g.fill(x, y, x + 2, y + h, color);
         if (icon != null) Icons.draw(g, icon, x + GAP, y + (h - Icons.SIZE) / 2, color);
-        int textY = y + (h - count * 10) / 2 + 1;
-        for (int i = 0; i < count; i++) g.text(font, lines.get(i), textX, textY + i * 10, color, false);
+        int textY = y + (h - count * LINE_H) / 2 + 1;
+        for (int i = 0; i < count; i++) g.text(font, lines.get(i), textX, textY + i * LINE_H, color, false);
         return h;
     }
 
     /** A destructive action: red label and icon, so it never reads like its neighbours. */
-    public static Button dangerButton(int x, int y, int width, int height, Component message,
+    public static StyledButton dangerButton(int x, int y, int width, int height, Component message,
                                       Button.OnPress onPress) {
         return styledButton(x, y, width, height, colored(message, DANGER), onPress, null, Icons.Icon.TRASH);
-    }
-
-    public static float menuOpacity() {
-        var config = WaypointerClient.config();
-        return config == null ? 1.0f : (float) config.menuOpacity();
-    }
-
-    public static int panel(int argb) {
-        float opacity = menuOpacity();
-        if (opacity >= 1.0f) return argb;
-        int alpha = Math.round(((argb >>> 24) & 0xFF) * opacity);
-        return (alpha << 24) | (argb & 0xFFFFFF);
-    }
-
-    static boolean extractSeeThroughBackground(GuiGraphicsExtractor g, int width, int height) {
-        float opacity = menuOpacity();
-        var minecraft = Minecraft.getInstance();
-        if (opacity >= 1.0f || minecraft.level == null) return false;
-        g.fill(0, 0, width, height, Math.round(0x50 * opacity) << 24);
-        return true;
-    }
-
-    public static String ellipsize(Font font, String text, int maxWidth) {
-        if (font.width(text) <= maxWidth) return text;
-        String dots = "...";
-        int room = maxWidth - font.width(dots);
-        if (room <= 0) return font.plainSubstrByWidth(text, maxWidth);
-        return font.plainSubstrByWidth(text, room).stripTrailing() + dots;
-    }
-
-    /** Bold text is wider than plain text, so a bold title is shortened by its own width. */
-    public static Component boldEllipsized(Font font, String text, int maxWidth) {
-        Component full = Component.literal(text).withStyle(net.minecraft.ChatFormatting.BOLD);
-        if (font.width(full) <= maxWidth) return full;
-        String cut = text;
-        while (!cut.isEmpty()) {
-            cut = cut.substring(0, cut.offsetByCodePoints(cut.length(), -1)).stripTrailing();
-            Component shorter = Component.literal(cut + "...").withStyle(net.minecraft.ChatFormatting.BOLD);
-            if (font.width(shorter) <= maxWidth) return shorter;
-        }
-        return Component.empty();
     }
 
     public static MutableComponent colored(Component message, int argb) {
@@ -227,10 +175,6 @@ public final class GuiTokens {
             return needed <= getWidth() - 10;
         }
 
-        public void extractOverPanel(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-            extractWidgetRenderState(g, mouseX, mouseY, partial);
-        }
-
         @Override
         protected void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
             int x1 = getX();
@@ -260,6 +204,37 @@ public final class GuiTokens {
         }
     }
 
+    /**
+     * A select control: its value on the left and an arrow on the right that points up while its
+     * menu is open, like the catalog's zone and sort pickers.
+     */
+    public static final class SelectButton extends StyledButton {
+        private final java.util.function.BooleanSupplier open;
+
+        public SelectButton(int x, int y, int width, int height, Component value, OnPress onPress,
+                            java.util.function.BooleanSupplier open) {
+            super(x, y, width, height, value, onPress);
+            this.open = open;
+        }
+
+        /** The width that shows {@code value} whole, with room for the arrow. */
+        public static int naturalWidth(Font font, Component value) {
+            return font.width(value) + GAP + 22;
+        }
+
+        @Override
+        protected void extractContents(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
+            boolean highlighted = active && isHoveredOrFocused();
+            boolean shown = open.getAsBoolean();
+            drawControlFrame(g, getX(), getY(), getWidth(), getHeight(), active, highlighted, isFocused());
+            var font = Minecraft.getInstance().font;
+            g.text(font, TextFit.ellipsize(font, getMessage().getString(), Math.max(12, getWidth() - GAP - 18)),
+                    getX() + GAP, opticalTextY(getY(), getHeight()), active ? TEXT : TEXT_MUTED, false);
+            drawDirectionGlyph(g, shown ? Direction.UP : Direction.DOWN, getX() + getWidth() - 13,
+                    getY() + getHeight() / 2 - 1, shown ? ACCENT : highlighted ? TEXT : TEXT_DIM);
+        }
+    }
+
     public enum Direction {
         UP,
         DOWN,
@@ -267,7 +242,8 @@ public final class GuiTokens {
         RIGHT
     }
 
-    private static final class DirectionButton extends StyledButton {
+    /** A button that shows only an arrow; its message is the narration and tooltip. */
+    public static final class DirectionButton extends StyledButton {
         private final Direction direction;
 
         private DirectionButton(int x, int y, int width, int height,
@@ -291,12 +267,29 @@ public final class GuiTokens {
     }
 
     public static final class StyledCheckbox extends Checkbox {
+        private static final InputWithModifiers NO_MODIFIERS = new InputWithModifiers() {
+            @Override
+            public int input() {
+                return 0;
+            }
+
+            @Override
+            public int modifiers() {
+                return 0;
+            }
+        };
+
         private StyledCheckbox(int x, int y, int size, Component label, boolean selected,
                                Consumer<Boolean> onValueChange) {
             super(x, y, size, label, Minecraft.getInstance().font, selected,
                     (checkbox, value) -> onValueChange.accept(value));
             width = size;
             height = size;
+        }
+
+        /** Sets the box as if the user had toggled it, so its change callback runs too. */
+        public void setSelected(boolean value) {
+            if (selected() != value) onPress(NO_MODIFIERS);
         }
 
         @Override
@@ -312,18 +305,12 @@ public final class GuiTokens {
         }
     }
 
-    private static final int CONTROL_IDLE = 0xE0181D22;
-    private static final int CONTROL_HOVER = 0xF026343A;
-    private static final int CONTROL_DISABLED = 0xB0121519;
-    private static final int CONTROL_BORDER = 0x5AFFFFFF;
-    private static final int CONTROL_HIGHLIGHT = 0x24FFFFFF;
-
     static void drawControlFrame(GuiGraphicsExtractor g, int x, int y, int width, int height,
                                  boolean active, boolean highlighted, boolean focused) {
         int x2 = x + width;
         int y2 = y + height;
         int border = active && focused ? ACCENT
-                : highlighted ? 0xB0FFFFFF : CONTROL_BORDER;
+                : highlighted ? BORDER_STRONG : CONTROL_BORDER;
         int fill = !active ? CONTROL_DISABLED : highlighted ? CONTROL_HOVER : CONTROL_IDLE;
 
         g.fill(x, y, x2, y2, border);
@@ -333,8 +320,6 @@ public final class GuiTokens {
             g.fill(x + 1, y2 - 2, x2 - 1, y2 - 1, ACCENT);
         }
     }
-
-    public static final int MINI_CHECK = 9;
 
     public static void drawMiniCheck(GuiGraphicsExtractor g, int x, int y, boolean on, boolean available) {
         int border = !available ? TEXT_MUTED & 0x80FFFFFF : on ? ACCENT : TEXT_MUTED;
@@ -355,22 +340,28 @@ public final class GuiTokens {
         return titleY - 2;
     }
 
-    public static Button styledButton(int x, int y, int width, int height,
-                                      Component message, Button.OnPress onPress,
-                                      Tooltip tooltip) {
-        Direction direction = directionForLabel(message.getString());
-        Button button = direction == null
-                ? new StyledButton(x, y, width, height, message, onPress)
-                : new DirectionButton(x, y, width, height, message, direction, onPress);
+    public static StyledButton styledButton(int x, int y, int width, int height,
+                                            Component message, Button.OnPress onPress,
+                                            Tooltip tooltip) {
+        return styledButton(x, y, width, height, message, onPress, tooltip, null);
+    }
+
+    public static StyledButton styledButton(int x, int y, int width, int height,
+                                            Component message, Button.OnPress onPress,
+                                            Tooltip tooltip, Icons.Icon icon) {
+        StyledButton button = new StyledButton(x, y, width, height, message, onPress).icon(icon);
         if (tooltip != null) button.setTooltip(tooltip);
         return button;
     }
 
-    public static Button styledButton(int x, int y, int width, int height,
-                                      Component message, Button.OnPress onPress,
-                                      Tooltip tooltip, Icons.Icon icon) {
-        StyledButton button = new StyledButton(x, y, width, height, message, onPress).icon(icon);
-        if (tooltip != null) button.setTooltip(tooltip);
+    /**
+     * An arrow-only button. {@code narration} is read by the narrator and shown as the tooltip,
+     * since the arrow alone does not say what moves.
+     */
+    public static DirectionButton directionButton(int x, int y, int width, int height, Direction direction,
+                                                  Component narration, Button.OnPress onPress) {
+        DirectionButton button = new DirectionButton(x, y, width, height, narration, direction, onPress);
+        button.setTooltip(Tooltip.create(narration));
         return button;
     }
 
@@ -378,16 +369,6 @@ public final class GuiTokens {
         int text = font.width(label);
         if (icon == null) return text + 16;
         return Icons.SIZE + (text > 0 ? StyledButton.ICON_GAP + text : 0) + 16;
-    }
-
-    static Direction directionForLabel(String label) {
-        return switch (label) {
-            case "\u25b2" -> Direction.UP;
-            case "\u25bc" -> Direction.DOWN;
-            case "\u25c0" -> Direction.LEFT;
-            case "\u25b6" -> Direction.RIGHT;
-            default -> null;
-        };
     }
 
     public static void drawDirectionGlyph(
@@ -408,80 +389,6 @@ public final class GuiTokens {
         }
     }
 
-    private static final int INFO_FILL       = 0xFF1A1F24;
-    private static final int INFO_FILL_HOVER = 0xFF26343A;
-    private static final int TOOLTIP_SEPARATOR = 0x55FFFFFF;
-
-    public static void drawTooltipPanel(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2) {
-        g.fill(x1, y1, x2, y2, OVERLAY);
-        g.fill(x1, y1, x2, y1 + 1, BORDER);
-        g.fill(x1, y2 - 1, x2, y2, BORDER);
-        g.fill(x1, y1, x1 + 1, y2, BORDER);
-        g.fill(x2 - 1, y1, x2, y2, BORDER);
-    }
-
-    public static void drawInfoButton(GuiGraphicsExtractor g, Font font,
-                                      int x, int y, int size, boolean hovered) {
-        g.fill(x, y, x + size, y + size, hovered ? 0xB0FFFFFF : BORDER);
-        g.fill(x + 1, y + 1, x + size - 1, y + size - 1,
-                hovered ? INFO_FILL_HOVER : INFO_FILL);
-        int glyphX = x + (size - (font.width("i") - 1)) / 2;
-        g.text(font, "i", glyphX, y + (size - 7) / 2,
-                hovered ? ACCENT : TEXT_DIM, false);
-    }
-
-    public static void drawInfoTooltip(GuiGraphicsExtractor g, Font font,
-                                       String title, String[] labels, String[] descriptions,
-                                       int[] labelColors, int mouseX, int mouseY,
-                                       int maxRight, int maxBottom) {
-        int lineCount = Math.min(labels.length, descriptions.length);
-        int pad = GAP;
-        int lineGap = 3;
-        int maxLabelWidth = 0;
-        int maxLineWidth = font.width(title);
-        for (int i = 0; i < lineCount; i++) {
-            maxLabelWidth = Math.max(maxLabelWidth, font.width(labels[i]));
-        }
-        for (int i = 0; i < lineCount; i++) {
-            maxLineWidth = Math.max(maxLineWidth,
-                    maxLabelWidth + GAP + font.width(descriptions[i]));
-        }
-
-        int w = maxLineWidth + pad * 2;
-        int h = pad * 2 + font.lineHeight + 5
-                + lineCount * font.lineHeight + Math.max(0, lineCount - 1) * lineGap;
-        float scale = infoTooltipScale(w, h, maxRight, maxBottom);
-        int x = Math.max(PAD_OUTER, Math.min(mouseX + 12, (int) (maxRight - w * scale)));
-        int y = Math.max(PAD_OUTER, Math.min(mouseY + 12, (int) (maxBottom - h * scale)));
-        g.pose().pushMatrix();
-        g.pose().translate(x, y);
-        g.pose().scale(scale, scale);
-        x = 0;
-        y = 0;
-        drawTooltipPanel(g, x, y, x + w, y + h);
-
-        int textX = x + pad;
-        int textY = y + pad;
-        g.text(font, title, textX, textY, ACCENT, false);
-        int separatorY = textY + font.lineHeight + 2;
-        g.fill(textX, separatorY, x + w - pad, separatorY + 1, TOOLTIP_SEPARATOR);
-        int rowY = separatorY + 4;
-        for (int i = 0; i < lineCount; i++) {
-            int labelColor = labelColors != null && i < labelColors.length
-                    ? labelColors[i] : TEXT;
-            g.text(font, labels[i], textX, rowY, labelColor, false);
-            g.text(font, descriptions[i], textX + maxLabelWidth + GAP, rowY, TEXT_DIM, false);
-            rowY += font.lineHeight + lineGap;
-        }
-        g.pose().popMatrix();
-    }
-
-    static float infoTooltipScale(int width, int height, int maxRight, int maxBottom) {
-        return Math.min(1.0f, Math.min(
-                Math.max(1, maxRight - PAD_OUTER) / (float) width,
-                Math.max(1, maxBottom - PAD_OUTER) / (float) height));
-    }
-
     public static StyledCheckbox styledCheckbox(int x, int y, int size, Component label,
                                                 boolean selected, Consumer<Boolean> onValueChange,
                                                 Tooltip tooltip) {
@@ -490,18 +397,29 @@ public final class GuiTokens {
         return checkbox;
     }
 
-    public record ButtonSpec(String label, int width, Runnable onClick, Tooltip tooltip, Icons.Icon icon) {
+    /**
+     * One footer action. A spec with a {@code direction} becomes an arrow-only button whose label is
+     * its narration and tooltip.
+     */
+    public record ButtonSpec(String label, int width, Runnable onClick, Tooltip tooltip, Icons.Icon icon,
+                             Direction direction) {
+        public ButtonSpec(String label, int width, Runnable onClick, Tooltip tooltip, Icons.Icon icon) {
+            this(label, width, onClick, tooltip, icon, null);
+        }
         public ButtonSpec(String label, int width, Runnable onClick, Tooltip tooltip) {
-            this(label, width, onClick, tooltip, null);
+            this(label, width, onClick, tooltip, null, null);
         }
         public ButtonSpec(String label, Runnable onClick) {
-            this(label, -1, onClick, null, null);
+            this(label, -1, onClick, null, null, null);
         }
         public ButtonSpec(String label, int width, Runnable onClick) {
-            this(label, width, onClick, null, null);
+            this(label, width, onClick, null, null, null);
+        }
+        public static ButtonSpec arrow(Direction direction, String narration, int width, Runnable onClick) {
+            return new ButtonSpec(narration, width, onClick, null, null, direction);
         }
         public ButtonSpec withIcon(Icons.Icon icon) {
-            return new ButtonSpec(label, width, onClick, tooltip, icon);
+            return new ButtonSpec(label, width, onClick, tooltip, icon, direction);
         }
     }
 
@@ -524,9 +442,8 @@ public final class GuiTokens {
                                    Font font,
                                    int startX, int rightInset) {
         left = fittedSpecs(screenW, left, right, font, startX, rightInset);
-        return needsFooterWrap(screenW, left, right, font, startX, rightInset)
-                ? FOOTER_H + BTN_H + GAP
-                : FOOTER_H;
+        return FooterLayout.height(FooterLayout.needsWrap(screenW, widths(left, font),
+                right == null ? -1 : measureWidth(right, font), startX, rightInset));
     }
 
     public static void layoutFooter(int screenW, int footerY,
@@ -544,99 +461,49 @@ public final class GuiTokens {
                                                   List<ButtonSpec> left, ButtonSpec right,
                                                   Font font,
                                                   int startX, int rightInset) {
-        left = fittedSpecs(screenW, left, right, font, startX, rightInset);
-        int rightW = right == null ? 0 : measureWidth(right, font);
-        int rightX = right == null ? screenW - rightInset : screenW - rightInset - rightW;
-        int leftLimit = right == null ? screenW - rightInset : rightX - GAP_SECTION;
-
-        int[] widths = new int[left.size()];
-        int needed = 0;
-        for (int i = 0; i < left.size(); i++) {
-            widths[i] = measureWidth(left.get(i), font);
-            needed += widths[i];
-        }
-        if (!left.isEmpty()) needed += GAP * (left.size() - 1);
-
-        List<ButtonSpec> primary = left;
-        List<ButtonSpec> wrapped = List.of();
-        int[] primaryW = widths;
-
-        if (needed > leftLimit - startX) {
-            int cut = left.size();
-            int running = needed;
-            while (cut > 0 && running > leftLimit - startX) {
-                cut--;
-                running -= widths[cut];
-                if (cut < left.size()) running -= GAP;
-            }
-            primary = new ArrayList<>(left.subList(0, cut));
-            wrapped = new ArrayList<>(left.subList(cut, left.size()));
-            primaryW = new int[primary.size()];
-            System.arraycopy(widths, 0, primaryW, 0, primary.size());
-        }
-
-        List<FooterPlacement> placements = new ArrayList<>(primary.size()
-                + wrapped.size()
-                + (right == null ? 0 : 1));
-        int x = startX;
-        for (int i = 0; i < primary.size(); i++) {
-            placements.add(new FooterPlacement(primary.get(i), x, footerY, primaryW[i]));
-            x += primaryW[i] + GAP;
-        }
-        if (right != null) {
-            placements.add(new FooterPlacement(right, rightX, footerY, rightW));
-        }
-
-        if (!wrapped.isEmpty()) {
-            int wrapY = footerY - BTN_H - GAP;
-            int wx = startX;
-            for (ButtonSpec spec : wrapped) {
-                int w = measureWidth(spec, font);
-                placements.add(new FooterPlacement(spec, wx, wrapY, w));
-                wx += w + GAP;
-            }
+        List<ButtonSpec> fitted = fittedSpecs(screenW, left, right, font, startX, rightInset);
+        int rightW = right == null ? -1 : measureWidth(right, font);
+        List<FooterLayout.Slot> slots = FooterLayout.place(
+                screenW, footerY, widths(fitted, font), rightW, startX, rightInset);
+        List<FooterPlacement> placements = new ArrayList<>(slots.size());
+        for (FooterLayout.Slot slot : slots) {
+            ButtonSpec spec = slot.index() == FooterLayout.RIGHT ? right : fitted.get(slot.index());
+            placements.add(new FooterPlacement(spec, slot.x(), slot.y(), slot.width()));
         }
         return placements;
     }
 
+    /** Drops icons first, then shrinks auto-width buttons, until the footer fits on one row. */
     static List<ButtonSpec> fittedSpecs(int screenW, List<ButtonSpec> left, ButtonSpec right,
                                         Font font,
                                         int startX, int rightInset) {
-        if (!needsFooterWrap(screenW, left, right, font, startX, rightInset)) return left;
+        int rightW = right == null ? -1 : measureWidth(right, font);
+        if (!FooterLayout.needsWrap(screenW, widths(left, font), rightW, startX, rightInset)) return left;
         List<ButtonSpec> plain = left.stream()
                 .map(spec -> spec.icon() == null ? spec : spec.withIcon(null)).toList();
-        if (!needsFooterWrap(screenW, plain, right, font, startX, rightInset)) return plain;
+        if (!FooterLayout.needsWrap(screenW, widths(plain, font), rightW, startX, rightInset)) return plain;
         return plain.stream().map(spec -> spec.width() > 0 ? spec : new ButtonSpec(spec.label(),
                 Math.max(TIGHT_BUTTON_MIN_W, font.width(spec.label()) + 16),
-                spec.onClick(), spec.tooltip(), null)).toList();
+                spec.onClick(), spec.tooltip(), null, spec.direction())).toList();
     }
 
-    private static final int TIGHT_BUTTON_MIN_W = 36;
-
-    private static boolean needsFooterWrap(int screenW, List<ButtonSpec> left, ButtonSpec right,
-                                           Font font,
-                                           int startX, int rightInset) {
-        int rightW = right == null ? 0 : measureWidth(right, font);
-        int rightX = right == null ? screenW - rightInset : screenW - rightInset - rightW;
-        int leftLimit = right == null ? screenW - rightInset : rightX - GAP_SECTION;
-        int needed = 0;
-        for (ButtonSpec spec : left) needed += measureWidth(spec, font);
-        if (!left.isEmpty()) needed += GAP * (left.size() - 1);
-        return needed > leftLimit - startX;
+    private static int[] widths(List<ButtonSpec> specs, Font font) {
+        int[] widths = new int[specs.size()];
+        for (int i = 0; i < widths.length; i++) widths[i] = measureWidth(specs.get(i), font);
+        return widths;
     }
 
     private static int measureWidth(ButtonSpec spec, Font font) {
-        if (spec.width > 0) return spec.width;
-        int icon = spec.icon == null ? 0 : Icons.SIZE + (spec.label.isEmpty() ? 0 : StyledButton.ICON_GAP);
-        return Math.max(60, font.width(spec.label) + icon + 16);
+        if (spec.width() > 0) return spec.width();
+        int icon = spec.icon() == null ? 0 : Icons.SIZE + (spec.label().isEmpty() ? 0 : StyledButton.ICON_GAP);
+        return Math.max(MIN_FOOTER_BUTTON_W, font.width(spec.label()) + icon + 16);
     }
 
     private static Button buildButton(ButtonSpec spec, int x, int y, int w) {
-        if (spec.icon != null) {
-            return styledButton(x, y, w, BTN_H, Component.literal(spec.label),
-                    b -> spec.onClick.run(), spec.tooltip, spec.icon);
+        Button.OnPress press = b -> spec.onClick().run();
+        if (spec.direction() != null) {
+            return directionButton(x, y, w, BTN_H, spec.direction(), Component.literal(spec.label()), press);
         }
-        return styledButton(x, y, w, BTN_H,
-                Component.literal(spec.label), b -> spec.onClick.run(), spec.tooltip);
+        return styledButton(x, y, w, BTN_H, Component.literal(spec.label()), press, spec.tooltip(), spec.icon());
     }
 }

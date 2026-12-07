@@ -11,8 +11,4 @@ public enum OverlayCompositing {
     public boolean usesGpuRenderer() {
         return this != LEGACY_SUBMIT;
     }
-
-    public boolean needsDepthSnapshot() {
-        return this == POST_WORLD;
-    }
 }

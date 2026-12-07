@@ -1,8 +1,6 @@
 package com.babbur.waypointer.dungeon.data;
 
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.dungeon.DungeonMapMath;
-import com.babbur.waypointer.dungeon.DungeonRoom;
 import com.babbur.waypointer.dungeon.DungeonRoomShape;
 import com.babbur.waypointer.dungeon.DungeonRoomType;
 import com.google.gson.JsonArray;
@@ -16,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -27,10 +26,11 @@ public final class DungeonRoomData {
 
     public interface BlockLookup {
         String blockIdAt(int x, int y, int z);
-    }
 
-    public interface CoreHashLookup {
-        List<Integer> coreHashesFor(DungeonRoom room);
+        /** Whether the column's blocks can be read yet; a column that is not loaded reads as air. */
+        default boolean isLoaded(int x, int z) {
+            return true;
+        }
     }
 
     private static final String BUNDLED_RESOURCE =
@@ -39,6 +39,8 @@ public final class DungeonRoomData {
     // Declared before ENTRIES: loading the bundled catalog already records unknown types here.
     private static final Set<String> LOGGED_UNKNOWN_TYPES = ConcurrentHashMap.newKeySet();
     private static final Map<String, DungeonRoomCatalogEntry> ENTRIES = loadBundledEntries();
+    /** Core hash to the one room that has it; a hash two rooms share maps to null. */
+    private static final Map<Integer, DungeonRoomCatalogEntry> BY_CORE_HASH = indexCoreHashes(ENTRIES.values());
 
     private DungeonRoomData() {}
 
@@ -50,149 +52,21 @@ public final class DungeonRoomData {
         return ENTRIES.get(DungeonRoomCatalogEntry.normalizeId(id));
     }
 
+    /** The room a scanned core hash belongs to, or null when no room or more than one has it. */
     public static DungeonRoomCatalogEntry entryForCoreHash(int coreHash) {
-        DungeonRoomCatalogEntry matched = null;
-        for (DungeonRoomCatalogEntry entry : ENTRIES.values()) {
-            if (!entry.coreHashes().contains(coreHash)) continue;
-            if (matched != null) return null;
-            matched = entry;
-        }
-        return matched;
+        return BY_CORE_HASH.get(coreHash);
     }
 
-    public static DungeonRoom withMatchedEntry(DungeonRoom room, BlockLookup lookup) {
-        return withMatchedEntry(room, lookup, null);
-    }
-
-    public static DungeonRoom withMatchedEntry(DungeonRoom room, BlockLookup lookup,
-                                               CoreHashLookup coreHashLookup) {
-        if (room == null) return null;
-        DungeonRoomCatalogEntry entry = match(room, lookup, coreHashLookup);
-        return entry == null ? room : room.withDefinition(entry.id(), entry.displayName());
-    }
-
-    public static DungeonRoomCatalogEntry match(DungeonRoom room, BlockLookup lookup) {
-        return match(room, lookup, null);
-    }
-
-    public static DungeonRoomCatalogEntry match(DungeonRoom room, BlockLookup lookup,
-                                                CoreHashLookup coreHashLookup) {
-        if (room == null) return null;
-        if (room.hasRoomId()) return entry(room.roomId());
-
-        Collection<DungeonRoomCatalogEntry> entries = ENTRIES.values();
-        if (coreHashLookup != null) {
-            List<Integer> observed = coreHashLookup.coreHashesFor(room);
-            if (observed != null && !observed.isEmpty()) {
-                List<DungeonRoomCatalogEntry> primaryCoreMatches =
-                        matchingCoreEntries(room, entries, List.of(observed.getFirst()));
-                List<DungeonRoomCatalogEntry> coreMatches =
-                        matchingCoreEntries(room, entries, observed);
-                if (primaryCoreMatches.size() == 1) {
-                    DungeonRoomCatalogEntry primary = primaryCoreMatches.getFirst();
-                    DungeonRoomCatalogEntry shapeMatch = uniqueShapeMatch(room, coreMatches);
-                    if (shapeMatch != null && primary.shape() != room.shape()) return shapeMatch;
-                    return primary;
-                }
-                if (primaryCoreMatches.size() > 1) return null;
-                if (coreMatches.size() == 1) return coreMatches.getFirst();
-                if (coreMatches.size() > 1) return uniqueShapeMatch(room, coreMatches);
-                if (hasCoreEntriesForType(room, entries)) return null;
+    private static Map<Integer, DungeonRoomCatalogEntry> indexCoreHashes(
+            Collection<DungeonRoomCatalogEntry> entries) {
+        Map<Integer, DungeonRoomCatalogEntry> index = new HashMap<>();
+        for (DungeonRoomCatalogEntry entry : entries) {
+            for (Integer coreHash : entry.coreHashes()) {
+                if (index.containsKey(coreHash) && index.get(coreHash) != entry) index.put(coreHash, null);
+                else index.put(coreHash, entry);
             }
         }
-
-        List<DungeonRoomCatalogEntry> candidates = matchingEntries(room, entries);
-        if (candidates.isEmpty()) return null;
-        List<DungeonRoomCatalogEntry> fingerprinted = withFingerprints(candidates);
-        if (!fingerprinted.isEmpty()) {
-            if (lookup == null) return null;
-            List<DungeonRoomCatalogEntry> matches = new ArrayList<>();
-            for (DungeonRoomCatalogEntry entry : fingerprinted) {
-                if (fingerprintsMatch(room, entry, lookup)) matches.add(entry);
-            }
-            return matches.size() == 1 ? matches.getFirst() : null;
-        }
-        List<DungeonRoomCatalogEntry> fallback = withoutFingerprints(candidates);
-        return fallback.size() == 1 ? fallback.getFirst() : null;
-    }
-
-    private static List<DungeonRoomCatalogEntry> matchingCoreEntries(
-            DungeonRoom room, Collection<DungeonRoomCatalogEntry> entries,
-            List<Integer> observedCoreHashes) {
-        List<DungeonRoomCatalogEntry> matches = new ArrayList<>();
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (entry.type() == room.type() && coreHashesMatch(entry, observedCoreHashes)) {
-                matches.add(entry);
-            }
-        }
-        return matches;
-    }
-
-    private static DungeonRoomCatalogEntry uniqueShapeMatch(
-            DungeonRoom room, List<DungeonRoomCatalogEntry> entries) {
-        DungeonRoomCatalogEntry matched = null;
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (entry.type() != room.type() || entry.shape() != room.shape()) continue;
-            if (matched != null) return null;
-            matched = entry;
-        }
-        return matched;
-    }
-
-    private static boolean hasCoreEntriesForType(
-            DungeonRoom room, Collection<DungeonRoomCatalogEntry> entries) {
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (entry.type() == room.type() && entry.hasCoreHashes()) return true;
-        }
-        return false;
-    }
-
-    private static List<DungeonRoomCatalogEntry> matchingEntries(
-            DungeonRoom room, Collection<DungeonRoomCatalogEntry> entries) {
-        List<DungeonRoomCatalogEntry> matches = new ArrayList<>();
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (entry.type() == room.type() && entry.shape() == room.shape()) matches.add(entry);
-        }
-        return matches;
-    }
-
-    private static List<DungeonRoomCatalogEntry> withoutFingerprints(
-            List<DungeonRoomCatalogEntry> entries) {
-        List<DungeonRoomCatalogEntry> matches = new ArrayList<>();
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (!entry.hasFingerprints()) matches.add(entry);
-        }
-        return matches;
-    }
-
-    private static List<DungeonRoomCatalogEntry> withFingerprints(
-            List<DungeonRoomCatalogEntry> entries) {
-        List<DungeonRoomCatalogEntry> matches = new ArrayList<>();
-        for (DungeonRoomCatalogEntry entry : entries) {
-            if (entry.hasFingerprints()) matches.add(entry);
-        }
-        return matches;
-    }
-
-    private static boolean fingerprintsMatch(DungeonRoom room, DungeonRoomCatalogEntry entry,
-                                             BlockLookup lookup) {
-        for (DungeonRoomFingerprint fingerprint : entry.fingerprints()) {
-            int[] world = DungeonMapMath.relativeToActual(
-                    room.direction(), room.physicalCornerX(), room.physicalCornerZ(),
-                    fingerprint.x(), fingerprint.y(), fingerprint.z());
-            String actual = DungeonRoomFingerprint.normalizeBlockId(
-                    lookup.blockIdAt(world[0], world[1], world[2]));
-            if (!fingerprint.blockId().equals(actual)) return false;
-        }
-        return true;
-    }
-
-    private static boolean coreHashesMatch(
-            DungeonRoomCatalogEntry entry, List<Integer> observed) {
-        for (Integer coreHash : observed) {
-            if (entry.coreHashes().contains(coreHash)) return true;
-        }
-        return false;
+        return index;
     }
 
     static Map<String, DungeonRoomCatalogEntry> parseEntries(String json) {

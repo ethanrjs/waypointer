@@ -1,6 +1,6 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.GameTestServices;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 
@@ -10,7 +10,7 @@ public final class DiagnosticsSmokeTest {
 
     public static void run(ClientGameTestContext context) {
         context.computeOnClient(client -> {
-            var report = DebugInspectScreen.captureFeedbackSnapshot(WaypointerClient.manager(), WaypointerClient.config());
+            var report = DebugInspectScreen.captureFeedbackSnapshot(GameTestServices.live());
             if (!report.fullReport().contains("== Server Timing ==")
                     || !report.fullReport().contains("== Publishing Identity ==")
                     || !report.fullReport().contains("Active publisher ID")

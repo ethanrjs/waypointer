@@ -4,24 +4,18 @@ import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.LiteralCommandNode;
-import com.babbur.waypointer.WaypointerClient;
-import com.babbur.waypointer.screen.WaypointerScreen;
-import com.babbur.waypointer.chat.WaypointerChatFeedback;
+import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.codec.ImportFailures;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.DungeonStateTracker;
-import com.babbur.waypointer.dungeon.config.DungeonConfig;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.dungeon.DungeonRoutePacks;
-import com.babbur.waypointer.screen.CodecWorker;
-import net.fabricmc.loader.api.FabricLoader;
+import com.babbur.waypointer.work.CodecWorker;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 
@@ -32,26 +26,31 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+
+import static com.babbur.waypointer.commands.CommandHelpers.error;
+import static com.babbur.waypointer.commands.CommandHelpers.info;
+import static com.babbur.waypointer.commands.CommandHelpers.success;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
-
 public final class DungeonCommands {
 
-    private static final int IMPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+    private static final int MAX_LISTED_ROOMS = 8;
 
     private final ActiveGroupManager manager;
+    private final Runnable openDungeonRooms;
 
-    public DungeonCommands(DungeonStateTracker tracker, DungeonConfig config,
-                           ActiveGroupManager manager) {
+    /** {@code openDungeonRooms} opens the main menu on the dungeon rooms (bare {@code /wpd}). */
+    public DungeonCommands(ActiveGroupManager manager, Runnable openDungeonRooms) {
         this.manager = manager;
+        this.openDungeonRooms = openDungeonRooms;
     }
 
     public void install() {
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registry) -> register(dispatcher));
     }
 
-    private void register(CommandDispatcher<FabricClientCommandSource> d) {
+    void register(CommandDispatcher<FabricClientCommandSource> d) {
         LiteralArgumentBuilder<FabricClientCommandSource> cmd = literal("wpd")
                 .executes(ctx -> openDungeonGui())
                 .then(literal("import")
@@ -65,16 +64,14 @@ public final class DungeonCommands {
     }
 
     private int openDungeonGui() {
-        Minecraft.getInstance().execute(
-                () -> WaypointerScreen.openDungeonRooms(manager, WaypointerClient.config()));
+        Minecraft.getInstance().execute(openDungeonRooms);
         return 1;
     }
-
 
     private int runImport(FabricClientCommandSource src, String rawPath) {
         Path file;
         try {
-            file = resolveImportPath(rawPath);
+            file = ImportFiles.resolve(rawPath);
         } catch (InvalidPathException invalidPath) {
             error(src, Component.translatable(
                     "waypointer.command.import.failed", invalidPath.getReason()));
@@ -86,7 +83,7 @@ public final class DungeonCommands {
             return 0;
         }
 
-        if (!CodecWorker.run(() -> readImportFile(file, IMPORT_FILE_MAX_BYTES),
+        if (!CodecWorker.run(() -> readImportFile(file, ImportFiles.MAX_BYTES),
                 loaded -> finishImport(src, file, loaded))) {
             error(src, Component.translatable("waypointer.codec.busy"));
             return 0;
@@ -95,23 +92,40 @@ public final class DungeonCommands {
     }
 
     static ImportReadResult readImportFile(Path file, int maxBytes) {
+        byte[] bytes;
         try (InputStream input = Files.newInputStream(file)) {
-            byte[] bytes = input.readNBytes(maxBytes + 1);
-            if (bytes.length > maxBytes) {
-                throw new IOException("route data is too large (max " + maxBytes + " bytes)");
-            }
-            String payload = new String(bytes, StandardCharsets.UTF_8);
-            try {
-                return new ImportReadResult(decodeImportPayload(payload), null, false);
-            } catch (IllegalArgumentException invalidPayload) {
-                // A damaged code gets the plain explanation; the decoder detail goes to the log.
-                String key = ImportFailures.record("dungeon file", payload, invalidPayload).translationKey(payload);
-                return new ImportReadResult(null, key != null
-                        ? Component.translatable(key).getString()
-                        : errorMessage(invalidPayload, "invalid route data"), false);
-            }
+            bytes = input.readNBytes(maxBytes + 1);
         } catch (IOException readFailure) {
-            return new ImportReadResult(null, errorMessage(readFailure, "could not read route data"), true);
+            Waypointer.LOGGER.warn("Could not read dungeon route file {}", file, readFailure);
+            return new ImportReadResult(null, Component.translatable(
+                    "waypointer.dungeon.command.import.unreadable"), true);
+        }
+        if (bytes.length > maxBytes) {
+            return new ImportReadResult(null, Component.translatable(
+                    "waypointer.dungeon.command.import.too_large", maxBytes), true);
+        }
+        String payload = new String(bytes, StandardCharsets.UTF_8);
+        try {
+            return new ImportReadResult(decodeImportPayload(payload), null, false);
+        } catch (WrongShareKind wrongKind) {
+            return new ImportReadResult(null, Component.translatable(wrongKind.translationKey), false);
+        } catch (IllegalArgumentException invalidPayload) {
+            // A damaged code gets the plain explanation; the decoder detail goes to the log.
+            String key = ImportFailures.record("dungeon file", payload, invalidPayload).translationKey(payload);
+            return new ImportReadResult(null, key != null
+                    ? Component.translatable(key)
+                    : Component.translatable("waypointer.dungeon.command.import.invalid",
+                            String.valueOf(invalidPayload.getMessage())), false);
+        }
+    }
+
+    /** A Waypointer share of another kind than dungeon routes. */
+    static final class WrongShareKind extends IllegalArgumentException {
+        final String translationKey;
+
+        private WrongShareKind(String translationKey, String detail) {
+            super(detail);
+            this.translationKey = translationKey;
         }
     }
 
@@ -134,14 +148,14 @@ public final class DungeonCommands {
             return dungeonRoutes.result();
         }
         if (decoded instanceof UniversalShareCodec.Configuration) {
-            throw new IllegalArgumentException(
+            throw new WrongShareKind("waypointer.dungeon.command.import.wrong_kind.config",
                     "expected a dungeon route code, got a configuration code");
         }
         if (decoded instanceof UniversalShareCodec.CatalogReference) {
-            throw new IllegalArgumentException(
-                    "expected a dungeon route code, got a catalog route link; use /wp import");
+            throw new WrongShareKind("waypointer.dungeon.command.import.wrong_kind.catalog",
+                    "expected a dungeon route code, got a catalog route link");
         }
-        throw new IllegalArgumentException(
+        throw new WrongShareKind("waypointer.dungeon.command.import.wrong_kind.waypoints",
                 "expected a dungeon route code, got a waypoint route code");
     }
 
@@ -158,15 +172,10 @@ public final class DungeonCommands {
         return text.startsWith("WP:") || text.startsWith("WPC:");
     }
 
-    private static String errorMessage(Exception failure, String fallback) {
-        String message = failure.getMessage();
-        return message == null || message.isBlank() ? fallback : message;
-    }
-
     private void finishImport(FabricClientCommandSource src, Path file, ImportReadResult loaded) {
         if (loaded == null) {
-            error(src, Component.translatable(
-                    "waypointer.command.import.failed", "unexpected import failure"));
+            error(src, Component.translatable("waypointer.command.import.failed",
+                    Component.translatable("waypointer.dungeon.command.import.unexpected")));
             return;
         }
         if (loaded.error() != null) {
@@ -212,23 +221,7 @@ public final class DungeonCommands {
     }
 
     record ImportReadResult(DungeonRouteImporter.Result result,
-                            String error, boolean readFailure) {}
-
-    private static Path resolveImportPath(String rawPath) {
-        String expanded = rawPath.trim();
-        if (expanded.startsWith("~/")) {
-            expanded = System.getProperty("user.home") + expanded.substring(1);
-        }
-        Path direct = Path.of(expanded);
-        if (Files.isRegularFile(direct)) return direct;
-        if (!direct.isAbsolute()) {
-            Path inGameDir = Minecraft.getInstance().gameDirectory.toPath().resolve(expanded);
-            if (Files.isRegularFile(inGameDir)) return inGameDir;
-            Path inConfigDir = FabricLoader.getInstance().getConfigDir().resolve(expanded);
-            if (Files.isRegularFile(inConfigDir)) return inConfigDir;
-        }
-        return null;
-    }
+                            Component error, boolean readFailure) {}
 
     private static Component importFormatLabel(DungeonRouteImporter.Format format) {
         return switch (format) {
@@ -241,29 +234,11 @@ public final class DungeonCommands {
         };
     }
 
-    private static String summarizeNames(List<String> names) {
-        int shown = Math.min(names.size(), 8);
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < shown; i++) {
-            if (i > 0) out.append(", ");
-            out.append(names.get(i));
-        }
-        if (names.size() > shown) out.append(", +").append(names.size() - shown).append(" more");
-        return out.toString();
-    }
-
-    private static void info(FabricClientCommandSource src, Component msg) {
-        src.sendFeedback(WaypointerChatFeedback.suppress(
-                msg.copy().withStyle(ChatFormatting.GRAY)));
-    }
-
-    private static void success(FabricClientCommandSource src, Component msg) {
-        src.sendFeedback(WaypointerChatFeedback.suppress(
-                msg.copy().withStyle(ChatFormatting.GREEN)));
-    }
-
-    private static void error(FabricClientCommandSource src, Component msg) {
-        src.sendError(WaypointerChatFeedback.suppress(
-                msg.copy().withStyle(ChatFormatting.RED)));
+    private static Component summarizeNames(List<String> names) {
+        int shown = Math.min(names.size(), MAX_LISTED_ROOMS);
+        String listed = String.join(", ", names.subList(0, shown));
+        if (names.size() == shown) return Component.literal(listed);
+        return Component.translatable("waypointer.dungeon.command.import.more_rooms",
+                listed, names.size() - shown);
     }
 }

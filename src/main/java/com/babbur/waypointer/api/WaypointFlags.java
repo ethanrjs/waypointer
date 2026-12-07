@@ -20,6 +20,10 @@ public final class WaypointFlags {
             | FILLED_SUBWAYPOINT
             | HIDE_SUBWAYPOINT_WHEN_PARENT_REACHED;
     public static final int STRUCTURAL = SUBWAYPOINT;
+    /** Every flag an API caller may set; {@link WaypointSpec} drops any other bit. */
+    public static final int ALL = HIDE_BEACON | HIDE_NAME | THROUGH_WALL | LOCKED_COLOR
+            | SUBWAYPOINT | SUBWAYPOINT_STYLE | DEPTH_CHECKED
+            | SKIP_ON_STAND | SKIP_ON_INTERACT | SKIP_ON_MINE | DISABLED;
 
     private WaypointFlags() {
     }

@@ -24,14 +24,14 @@ class WaypointCodecV10EntropyTest {
             route.add(Waypoint.at(point[0], point[1], point[2]));
         }
 
-        byte[] semantic = WaypointCodec.encodeV10GeneralSemantic(
+        byte[] semantic = GeneralBody.encodeV10GeneralSemantic(
                 List.of(route), WaypointCodec.Options.FULL_FIDELITY,
                 WaypointCodec.PackingMode.AUTO);
         V10Transport.Outbound candidate = V10GeneralRouteCodec.selectCandidate(semantic);
         DecodeDebug debug = WaypointCodec.debugDecode("WP:" + candidate.transport());
 
         assertEquals(7, debug.groups().getFirst().coordModeOrdinal());
-        WaypointGroup decoded = WaypointCodec.decodeV10GeneralSemantic(semantic)
+        WaypointGroup decoded = GeneralBody.decodeV10GeneralSemantic(semantic)
                 .groups().getFirst();
         for (int index = 0; index < coordinates.length; index++) {
             assertEquals(route.get(index).x(), decoded.get(index).x());

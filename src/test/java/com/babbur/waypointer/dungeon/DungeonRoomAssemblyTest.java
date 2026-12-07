@@ -8,6 +8,9 @@ import java.util.HashSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DungeonRoomAssemblyTest {
 
@@ -38,6 +41,19 @@ class DungeonRoomAssemblyTest {
         attach(resolver, definition, segment(1, 0));
 
         assertEquals(3, resolver.assemblies(definition.id()).size());
+    }
+
+    @Test
+    void anEmptyCoreColumnIsReadAgainOnceItHasBlocks() {
+        DungeonRoomResolver resolver = new DungeonRoomResolver();
+        long segment = segment(0, 0);
+
+        assertFalse(resolver.accept(segment, new DungeonCoreSignature(0, 0, 129)));
+        assertNull(resolver.signatureAt(segment));
+
+        DungeonCoreSignature filled = new DungeonCoreSignature(12345, 82, 129);
+        assertTrue(resolver.accept(segment, filled));
+        assertEquals(filled, resolver.signatureAt(segment));
     }
 
     private static void assertEveryLoadOrderAssembles(

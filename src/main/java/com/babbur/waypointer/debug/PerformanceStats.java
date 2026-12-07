@@ -1,5 +1,6 @@
 package com.babbur.waypointer.debug;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
@@ -251,7 +252,7 @@ public record PerformanceStats(
     private static int currentBeamIndex(WaypointGroup group) {
         if (group.isEmpty()) return -1;
         if (group.isComplete()) return group.size() - 1;
-        return Math.max(0, Math.min(group.currentIndex(), group.size() - 1));
+        return MathUtil.clampLowWins(group.currentIndex(), 0, group.size() - 1);
     }
 
     private static int proximityIndexVisits(WaypointGroup group,

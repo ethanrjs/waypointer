@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "ירושה",
   "waypointer.screen.appearance.inherit.tooltip": "הוגדר כאן. לחצו כדי להשתמש ב־%1$s מ־%2$s.",
   "waypointer.screen.appearance.reset": "איפוס מראה",
-  "waypointer.screen.appearance.reset.confirm": "לחצו שוב לאיפוס",
   "waypointer.screen.appearance.editing": "עריכה: %s",
   "waypointer.screen.appearance.everywhere": "בכל מקום",
   "waypointer.screen.appearance.set_count": "%s הוגדרו",

@@ -1,13 +1,15 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.compat.InputCompat;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.crystal.CrystalHollowsTracker;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.crystal.CrystalHollowsMinimap;
 import com.babbur.waypointer.crystal.CrystalHollowsMinimapLayout;
 import com.babbur.waypointer.crystal.StructureSighting;
-import com.mojang.blaze3d.platform.InputConstants;
+import com.babbur.waypointer.screen.ui.Modifiers;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
+import com.babbur.waypointer.screen.ui.Theme;
 import java.util.List;
 import java.util.Locale;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -18,12 +20,44 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
-import static com.babbur.waypointer.compat.InputCompat.*;
+import static com.babbur.waypointer.compat.InputCompat.KEY_DOWN;
+import static com.babbur.waypointer.compat.InputCompat.KEY_EQUAL;
+import static com.babbur.waypointer.compat.InputCompat.KEY_KP_ADD;
+import static com.babbur.waypointer.compat.InputCompat.KEY_KP_SUBTRACT;
+import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT;
+import static com.babbur.waypointer.compat.InputCompat.KEY_MINUS;
+import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT;
+import static com.babbur.waypointer.compat.InputCompat.KEY_UP;
+import static com.babbur.waypointer.compat.InputCompat.MOUSE_BUTTON_LEFT;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
+import static com.babbur.waypointer.screen.GuiTokens.drawDragOutline;
+import static com.babbur.waypointer.screen.GuiTokens.styledButton;
 
 public final class CrystalHollowsMinimapEditorScreen extends Screen {
+    private static final double DEFAULT_SCALE = 1.0;
+    private static final int BUTTON_MAX_W = 100;
+    private static final int SCREEN_INSET = 8;
+    private static final int FOOTER_MARGIN = 6;
+    /** Space the map keeps clear of the screen edges, horizontally and (with the footer) vertically. */
+    private static final int MAP_INSET_X = 16;
+    private static final int MAP_INSET_Y = 44;
+    private static final int SNAP_DISTANCE = 8;
+    private static final int KEY_STEP = 1;
+    private static final int KEY_STEP_FAST = 10;
+    private static final int LABEL_BACKGROUND = Theme.withAlpha(Theme.OVERLAY, 0xB0);
+    private static final int SNAP_GUIDE = Theme.withAlpha(ACCENT, 0x90);
+    private static final int SCRIM = 0x60000000;
+
     private final Screen parent;
     private final WaypointerConfig config;
+    /** Null in previews without a live Crystal Hollows tracker. */
+    private final CrystalHollowsTracker tracker;
     private double scale;
     private double positionX;
     private double positionY;
@@ -33,10 +67,11 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     private double grabY;
     private MapHandle handle;
 
-    public CrystalHollowsMinimapEditorScreen(Screen parent, WaypointerConfig config) {
+    public CrystalHollowsMinimapEditorScreen(Screen parent, WaypointerConfig config, CrystalHollowsTracker tracker) {
         super(text("title"));
         this.parent = parent;
         this.config = config;
+        this.tracker = tracker;
         scale = config.minimapScale();
         customPosition = config.minimapCustomPosition();
         positionX = config.minimapPositionX();
@@ -48,16 +83,10 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
         dragging = false;
         handle = addRenderableWidget(new MapHandle());
         updateHandle();
-        int buttonWidth = Math.min(100, (width - 32) / 3);
+        int buttonWidth = Math.min(BUTTON_MAX_W, (width - MAP_INSET_X * 2) / 3);
         int left = (width - buttonWidth * 3 - GAP * 2) / 2;
-        int footer = height - BTN_H - 6;
-        addRenderableWidget(styledButton(left, footer, buttonWidth, BTN_H, text("reset"), b -> {
-            scale = 1;
-            positionX = 0;
-            positionY = 0;
-            customPosition = true;
-            updateHandle();
-        }, null));
+        int footer = height - BTN_H - FOOTER_MARGIN;
+        addRenderableWidget(styledButton(left, footer, buttonWidth, BTN_H, text("reset"), b -> reset(), null));
         addRenderableWidget(styledButton(left + buttonWidth + GAP, footer, buttonWidth, BTN_H,
                 Component.translatable("gui.cancel"), b -> onClose(), null));
         addRenderableWidget(styledButton(left + (buttonWidth + GAP) * 2, footer, buttonWidth, BTN_H,
@@ -65,8 +94,16 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
         setInitialFocus(handle);
     }
 
+    /** Back to the default size at the corner chosen in settings, dropping any dragged position. */
+    private void reset() {
+        scale = DEFAULT_SCALE;
+        positionX = 0;
+        positionY = 0;
+        customPosition = false;
+        updateHandle();
+    }
+
     private StructureSighting target() {
-        var tracker = WaypointerClient.crystalHollowsTracker();
         return tracker != null && tracker.active() ? tracker.compassNavigationTarget() : null;
     }
 
@@ -76,23 +113,22 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
                 customPosition, positionX, positionY);
     }
 
-    private void updateHandle() {
+    private CrystalHollowsMinimapLayout updateHandle() {
         var layout = layout();
         handle.visible = layout != null;
-        if (layout == null) return;
+        if (layout == null) return null;
         handle.setX(layout.x());
         handle.setY(layout.y());
         handle.setWidth(layout.width());
         handle.setHeight(layout.height());
+        return layout;
     }
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partial) {
-        graphics.fill(0, 0, width, height, 0x60000000);
-        updateHandle();
-        var layout = layout();
+        graphics.fill(0, 0, width, height, Surfaces.translucent(SCRIM));
+        var layout = updateHandle();
         if (layout != null) {
-            var tracker = WaypointerClient.crystalHollowsTracker();
             var player = minecraft.player;
             boolean live = tracker != null && tracker.active() && player != null;
             CrystalHollowsMinimap.draw(graphics, layout,
@@ -105,10 +141,10 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
             drawDragOutline(graphics, layout.x() - 2, layout.y() - 2,
                     layout.x() + layout.width() + 2, layout.y() + layout.height() + 2,
                     dragging || handle.isHoveredOrFocused() ? ACCENT : BORDER, false);
-            if (dragging && !shiftDown()) drawSnapGuides(graphics, layout);
+            if (dragging && !Modifiers.shiftDown()) drawSnapGuides(graphics, layout);
             if (!live) centeredText(graphics, text("sample"), 33, TEXT_MUTED);
         }
-        centeredText(graphics, getTitle(), 8, TEXT);
+        centeredText(graphics, getTitle(), SCREEN_INSET, TEXT);
         centeredText(graphics, text("instructions"), height - 54, TEXT_DIM);
         centeredText(graphics, Component.translatable("waypointer.minimap.editor.scale",
                 String.format(Locale.ROOT, "%.2f", scale)), height - 41, ACCENT);
@@ -116,10 +152,10 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     }
 
     private void centeredText(GuiGraphicsExtractor graphics, Component text, int y, int color) {
-        String label = font.plainSubstrByWidth(text.getString(), Math.max(0, width - 16));
+        String label = TextFit.ellipsize(font, text.getString(), Math.max(0, width - SCREEN_INSET * 2));
         int textWidth = font.width(label);
         int x = (width - textWidth) / 2;
-        graphics.fill(x - 3, y - 2, x + textWidth + 3, y + 10, 0xB0101216);
+        graphics.fill(x - 3, y - 2, x + textWidth + 3, y + font.lineHeight + 1, LABEL_BACKGROUND);
         graphics.text(font, label, x, y, color, false);
     }
 
@@ -128,11 +164,11 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
         int snapY = snappedAnchor(positionY);
         if (snapX >= 0) {
             int x = layout.x() + layout.width() * snapX / 2;
-            graphics.fill(x, 8, x + 1, height - 36, 0x904FB3C4);
+            graphics.fill(x, SCREEN_INSET, x + 1, height - MAP_INSET_Y + SCREEN_INSET, SNAP_GUIDE);
         }
         if (snapY >= 0) {
             int y = layout.y() + layout.height() * snapY / 2;
-            graphics.fill(8, y, width - 8, y + 1, 0x904FB3C4);
+            graphics.fill(SCREEN_INSET, y, width - SCREEN_INSET, y + 1, SNAP_GUIDE);
         }
     }
 
@@ -157,14 +193,14 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     @Override
     public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
         if (!dragging || event.button() != MOUSE_BUTTON_LEFT) return super.mouseDragged(event, dx, dy);
-        moveTo(event.x() - grabX, event.y() - grabY, !shiftDown());
+        moveTo(event.x() - grabX, event.y() - grabY, !event.hasShiftDown());
         return true;
     }
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
         if (!dragging || event.button() != MOUSE_BUTTON_LEFT) return super.mouseReleased(event);
-        moveTo(event.x() - grabX, event.y() - grabY, !shiftDown());
+        moveTo(event.x() - grabX, event.y() - grabY, !event.hasShiftDown());
         dragging = false;
         return true;
     }
@@ -172,8 +208,8 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     private void moveTo(double x, double y, boolean snap) {
         var layout = layout();
         if (layout == null) return;
-        int availableX = Math.max(0, width - layout.width() - 16);
-        int availableY = Math.max(0, height - layout.height() - 44);
+        int availableX = Math.max(0, width - layout.width() - MAP_INSET_X);
+        int availableY = Math.max(0, height - layout.height() - MAP_INSET_Y);
         positionX = snapPosition(CrystalHollowsMinimapLayout.normalizeX(width, layout.width(), x), availableX, snap);
         positionY = snapPosition(CrystalHollowsMinimapLayout.normalizeY(height, layout.height(), y), availableY, snap);
         customPosition = true;
@@ -183,7 +219,7 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     static double snapPosition(double normalized, int available, boolean snap) {
         double value = Math.clamp(normalized, 0, 1);
         double nearest = Math.round(value * 2) / 2.0;
-        return snap && Math.abs(nearest - value) * available <= 8 ? nearest : value;
+        return snap && Math.abs(nearest - value) * available <= SNAP_DISTANCE ? nearest : value;
     }
 
     static double scrolledScale(double scale, double scroll) {
@@ -207,12 +243,6 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
     private void changeScale(double scroll) {
         scale = scrolledScale(scale, scroll);
         updateHandle();
-    }
-
-    private boolean shiftDown() {
-        var window = minecraft.getWindow();
-        return InputCompat.isKeyDown(window, InputConstants.KEY_LSHIFT)
-                || InputCompat.isKeyDown(window, InputConstants.KEY_RSHIFT);
     }
 
     private void save() {
@@ -241,7 +271,7 @@ public final class CrystalHollowsMinimapEditorScreen extends Screen {
 
         @Override
         public boolean keyPressed(KeyEvent event) {
-            int step = shiftDown() ? 10 : 1;
+            int step = event.hasShiftDown() ? KEY_STEP_FAST : KEY_STEP;
             switch (event.key()) {
                 case KEY_LEFT -> moveTo(getX() - step, getY(), false);
                 case KEY_RIGHT -> moveTo(getX() + step, getY(), false);

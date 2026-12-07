@@ -5,9 +5,12 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
+import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.location.LocationTracker;
 import com.babbur.waypointer.render.RenderCost;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
@@ -29,7 +32,7 @@ import java.util.Random;
  * hooks spend per frame (RenderCost); frame times are whole-client wall time.
  */
 @SuppressWarnings("UnstableApiUsage")
-final class RenderBench {
+public final class RenderBench implements FabricClientGameTest {
     private static final int FRAMES = 1200;
     private static final double CX = 484, CY = 88, CZ = 271;
     private static final long[] frameNanos = new long[FRAMES + 1];
@@ -42,9 +45,20 @@ final class RenderBench {
     private static volatile boolean moving;
     private static volatile WaypointGroup advancing;
 
-    private RenderBench() {}
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        if (!TestModes.requested(TestModes.RENDER_BENCH)) return;
+        // The singleplayer world stands in for the Crystal Hollows, so its routes are the ones drawn.
+        LocationTracker.overrideSingleplayerZone(Zone.fromId("crystal_hollows"));
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            GameTestCompat.waitForChunksRender(world);
+            run(context, world);
+        } finally {
+            LocationTracker.overrideSingleplayerZone(null);
+        }
+    }
 
-    static void run(ClientGameTestContext context, TestSingleplayerContext world) {
+    private static void run(ClientGameTestContext context, TestSingleplayerContext world) {
         LevelRenderEvents.END_MAIN.register(renderContext -> {
             int index = recorded;
             if (index >= 0 && index <= FRAMES) {
@@ -72,9 +86,9 @@ final class RenderBench {
             WaypointGroup route = advancing;
             if (route != null && time % 5 == 0) route.setCurrentIndex((route.currentIndex() + 1) % route.size());
         });
-        context.waitFor(client -> client.player != null && WaypointerClient.api() != null
-                && WaypointerClient.api().currentZone() != null
-                && "crystal_hollows".equals(WaypointerClient.api().currentZone().id()), 600);
+        context.waitFor(client -> client.player != null && GameTestServices.live().api() != null
+                && GameTestServices.live().api().currentZone() != null
+                && "crystal_hollows".equals(GameTestServices.live().api().currentZone().id()), 600);
         world.getServer().runCommand("gamemode spectator @a");
         world.getServer().runCommand("tp @a " + (int) CX + " " + (int) CY + " " + (int) CZ + " 0 10");
         context.runOnClient(client -> {
@@ -86,8 +100,8 @@ final class RenderBench {
         GameTestCompat.waitForChunksRender(world);
         context.waitForScreen(null);
 
-        ActiveGroupManager manager = WaypointerClient.manager();
-        WaypointerConfig config = context.computeOnClient(client -> WaypointerClient.config());
+        ActiveGroupManager manager = GameTestServices.live().manager();
+        WaypointerConfig config = context.computeOnClient(client -> GameTestServices.live().config());
         context.runOnClient(client -> {
             config.setCrystalHollowsMinimap(false);
             for (WaypointGroup group : List.copyOf(manager.allGroups())) group.setEnabled(false);
@@ -167,7 +181,7 @@ final class RenderBench {
         context.runOnClient(client -> config.setBeaconBeamMode(beams));
 
         try {
-            Path out = Path.of(System.getProperty("waypointer.test.renderBench"), "results.txt");
+            Path out = TestModes.reportDirectory(TestModes.RENDER_BENCH).resolve("results.txt");
             Files.createDirectories(out.getParent());
             Files.write(out, report, StandardCharsets.UTF_8);
         } catch (IOException failure) {

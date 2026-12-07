@@ -210,7 +210,7 @@ class RelativePlacementInvariantTest {
         int py = random.nextInt(640 * S) - 64 * S;
         int pz = random.nextInt(60_000_001 * S) - 30_000_000 * S;
         return new Waypoint(0, 0, 0, "w" + random.nextInt(50), random.nextInt(0x1000000), 0,
-                random.nextInt(3), Waypoint.TEMP_NONE, 0L, px, py, pz);
+                random.nextInt(3), TempMode.NONE, 0L, px, py, pz);
     }
 
     // Counterexample found by this suite: int arithmetic wrapped a far waypoint around the world.

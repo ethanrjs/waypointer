@@ -76,5 +76,21 @@ class DependencyTest(unittest.TestCase):
         self.assertNotIn('version_id', entry)
         download.assert_not_called()
 
+class CompareTest(unittest.TestCase):
+    def test_numeric_parts_compare_as_numbers(self):
+        self.assertEqual(-1, publish.compare('1.0.9', '1.0.10'))
+        self.assertEqual(1, publish.compare('26.10', '26.9'))
+
+    def test_mixed_parts_compare_by_leading_number(self):
+        self.assertEqual(-1, publish.compare('1.0.2a', '1.0.10'))
+        self.assertEqual(-1, publish.compare('1.0.2', '1.0.2a'))
+        self.assertEqual(1, publish.compare('1.0.10a', '1.0.9'))
+
+    def test_wildcards_and_missing_parts(self):
+        self.assertEqual(0, publish.compare('26.3.x', '26.3.7'))
+        self.assertEqual(0, publish.compare('26.3', '26.3.0'))
+        self.assertTrue(publish.accepts('>=26.2 <26.10', '26.9'))
+
+
 if __name__ == '__main__':
     unittest.main()

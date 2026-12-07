@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "Etifeddu",
   "waypointer.screen.appearance.inherit.tooltip": "Wedi'i osod yma. Cliciwch i ddefnyddio %1$s o %2$s.",
   "waypointer.screen.appearance.reset": "Ailosod ymddangosiad",
-  "waypointer.screen.appearance.reset.confirm": "Cliciwch eto i ailosod",
   "waypointer.screen.appearance.editing": "Yn golygu: %s",
   "waypointer.screen.appearance.everywhere": "Ym mhobman",
   "waypointer.screen.appearance.set_count": "%s wedi'u gosod",

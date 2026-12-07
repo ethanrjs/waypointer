@@ -1,12 +1,9 @@
 package com.babbur.waypointer.codec;
 
-import java.io.ByteArrayOutputStream;
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import java.io.IOException;
 import java.util.Arrays;
-import java.util.zip.DataFormatException;
-import java.util.zip.Deflater;
-import java.util.zip.DeflaterOutputStream;
-import java.util.zip.Inflater;
 
 final class V10Transport {
 
@@ -23,12 +20,13 @@ final class V10Transport {
     private static final int HEADER_VERSION_MASK = 0x0F;
 
     private static final int CRC16_POLYNOMIAL = 0x1021;
-    private static final int CRC16_INITIAL = 0xFFFF;
+    static final int CRC16_INITIAL = 0xFFFF;
+    private static final int[] CRC16_TABLE = crc16Table();
 
     private V10Transport() {}
 
     static boolean looksLikeV10(String transport) {
-        return looksLikeWireVersion(transport, WaypointCodec.V10_WIRE_VERSION);
+        return looksLikeWireVersion(transport, V9Wire.V10);
     }
 
     static boolean looksLikeWireVersion(String transport, int version) {
@@ -38,7 +36,7 @@ final class V10Transport {
     }
 
     private static boolean standardHeaderMatches(String transport, int version) {
-        String raw = unescapeContextual(transport.substring(0, Math.min(transport.length(), 4)));
+        String raw = HypixelEmoteEscape.unescapeContextual(transport.substring(0, Math.min(transport.length(), 4)));
         if (raw.length() < 2) return false;
         int first = AsciiStreamCodec.alphabetIndex(raw.charAt(0));
         int second = AsciiStreamCodec.alphabetIndex(raw.charAt(1));
@@ -48,7 +46,7 @@ final class V10Transport {
     }
 
     private static boolean bracketFreeHeaderMatches(String transport, int version) {
-        String prefix = unescapeContextual(transport.substring(0,
+        String prefix = HypixelEmoteEscape.unescapeContextual(transport.substring(0,
                 Math.min(transport.length(), Base89BlockCodec.blockDigits() * 2)));
         int digits = Math.min(prefix.length(), Base89BlockCodec.blockDigits());
         try {
@@ -81,7 +79,7 @@ final class V10Transport {
         if (payload == null || payload.length == 0) {
             throw new IllegalArgumentException("empty v10 payload");
         }
-        String transport = escapeContextual(Base89BlockCodec.encode(payload));
+        String transport = HypixelEmoteEscape.escapeContextual(Base89BlockCodec.encode(payload));
         if (transport.length() > MAX_TRANSPORT_CHARS) {
             throw new IllegalArgumentException("v10 transport exceeds text limit");
         }
@@ -95,7 +93,7 @@ final class V10Transport {
         if (payload.length > MAX_FRAME_BYTES) {
             throw new IllegalArgumentException("v10 payload exceeds frame limit");
         }
-        String transport = escapeContextual(AsciiStreamCodec.encode(payload));
+        String transport = HypixelEmoteEscape.escapeContextual(AsciiStreamCodec.encode(payload));
         if (transport.length() > MAX_TRANSPORT_CHARS) {
             throw new IllegalArgumentException("v10 transport exceeds text limit");
         }
@@ -124,7 +122,7 @@ final class V10Transport {
         }
         byte[] payload;
         try {
-            payload = Base89BlockCodec.decode(unescapeContextual(transport));
+            payload = Base89BlockCodec.decode(HypixelEmoteEscape.unescapeContextual(transport));
         } catch (IllegalArgumentException failure) {
             throw new IOException("invalid v10 base-89 payload: " + failure.getMessage(), failure);
         }
@@ -159,10 +157,10 @@ final class V10Transport {
     /** Header bytes for a quick peek: no checksum, just the spelling whose version nibble matches. */
     static byte[] peekPayload(String transport, int version) {
         if (standardHeaderMatches(transport, version)) {
-            return AsciiStreamCodec.decode(unescapeContextual(transport));
+            return AsciiStreamCodec.decode(HypixelEmoteEscape.unescapeContextual(transport));
         }
         if (bracketFreeCandidate(transport) && bracketFreeHeaderMatches(transport, version)) {
-            return Base89BlockCodec.decode(unescapeContextual(transport));
+            return Base89BlockCodec.decode(HypixelEmoteEscape.unescapeContextual(transport));
         }
         throw new IllegalArgumentException("not a v" + version + " transport");
     }
@@ -174,7 +172,7 @@ final class V10Transport {
         }
         byte[] payload;
         try {
-            payload = AsciiStreamCodec.decode(unescapeContextual(transport));
+            payload = AsciiStreamCodec.decode(HypixelEmoteEscape.unescapeContextual(transport));
         } catch (IllegalArgumentException failure) {
             throw new IOException("invalid v10 base-91 payload: " + failure.getMessage(), failure);
         }
@@ -188,7 +186,7 @@ final class V10Transport {
     }
 
     static CheckedFrame probe(String transport) throws IOException {
-        return probe(transport, WaypointCodec.V10_WIRE_VERSION);
+        return probe(transport, V9Wire.V10);
     }
 
     static CheckedFrame probe(String transport, int version) throws IOException {
@@ -296,83 +294,29 @@ final class V10Transport {
         if (input == null || input.length > MAX_FRAME_BYTES) {
             throw new IllegalArgumentException("v10 deflate input length is outside limit");
         }
-        Deflater deflater = new Deflater(Deflater.BEST_COMPRESSION, true);
-        deflater.setStrategy(strategy);
-        ByteArrayOutputStream output = new ByteArrayOutputStream(input.length);
-        try (DeflaterOutputStream stream = new DeflaterOutputStream(output, deflater)) {
-            stream.write(input);
-        } finally {
-            deflater.end();
-        }
-        byte[] compressed = output.toByteArray();
+        byte[] compressed = Compression.deflate(input, strategy, null);
         if (compressed.length > MAX_FRAME_BYTES) {
-            throw new V10ProfileLimitException(
-                    "v10 compressed payload exceeds frame limit");
+            throw new V10ProfileLimitException("v10 compressed payload exceeds frame limit");
         }
         return compressed;
     }
 
     static byte[] inflate(byte[] compressed) throws IOException {
-        return inflate(compressed, MAX_FRAME_BYTES, true);
+        requireCompressedLength(compressed);
+        return Compression.inflate(compressed, MAX_FRAME_BYTES, true, null);
     }
 
     static byte[] inflatePrefix(byte[] compressed, int maximumOutputBytes) throws IOException {
         if (maximumOutputBytes <= 0 || maximumOutputBytes > MAX_FRAME_BYTES) {
             throw new IllegalArgumentException("v10 prefix output limit is outside frame bounds");
         }
-        return inflate(compressed, maximumOutputBytes, false);
+        requireCompressedLength(compressed);
+        return Compression.inflate(compressed, maximumOutputBytes, false, null);
     }
 
-    private static byte[] inflate(
-            byte[] compressed, int maximumOutputBytes, boolean requireFinished)
-            throws IOException {
-        if (compressed == null || compressed.length == 0
-                || compressed.length > MAX_FRAME_BYTES) {
+    private static void requireCompressedLength(byte[] compressed) throws IOException {
+        if (compressed == null || compressed.length == 0 || compressed.length > MAX_FRAME_BYTES) {
             throw new IOException("v10 compressed payload length is outside limit");
-        }
-        Inflater inflater = new Inflater(true);
-        try {
-            inflater.setInput(compressed);
-            int initialSize = Math.min(maximumOutputBytes,
-                    Math.max(32, compressed.length * 2));
-            ByteArrayOutputStream output = new ByteArrayOutputStream(initialSize);
-            byte[] buffer = new byte[512];
-            while (!inflater.finished()) {
-                int remaining = maximumOutputBytes + 1 - output.size();
-                if (remaining <= 0) {
-                    if (!requireFinished) return output.toByteArray();
-                    throw new IOException("v10 inflated payload exceeds frame limit");
-                }
-                int count = inflater.inflate(buffer, 0, Math.min(buffer.length, remaining));
-                if (count > 0) {
-                    output.write(buffer, 0, count);
-                    if (output.size() > maximumOutputBytes) {
-                        if (!requireFinished) {
-                            return Arrays.copyOf(output.toByteArray(), maximumOutputBytes);
-                        }
-                        throw new IOException("v10 inflated payload exceeds frame limit");
-                    }
-                    continue;
-                }
-
-                if (inflater.finished()) break;
-                if (inflater.needsInput()) {
-                    if (!requireFinished) return output.toByteArray();
-                    throw new IOException("truncated v10 deflate stream");
-                }
-                if (inflater.needsDictionary()) {
-                    throw new IOException("unexpected v10 deflate dictionary request");
-                }
-                throw new IOException("v10 deflate stream made no progress");
-            }
-            if (requireFinished && inflater.getRemaining() != 0) {
-                throw new IOException("trailing v10 compressed bytes: " + inflater.getRemaining());
-            }
-            return output.toByteArray();
-        } catch (DataFormatException failure) {
-            throw new IOException("malformed v10 deflate stream: " + failure.getMessage(), failure);
-        } finally {
-            inflater.end();
         }
     }
 
@@ -385,27 +329,36 @@ final class V10Transport {
     }
 
     static int checksum(byte header, byte[] body, int offset, int length) {
-        int crc = crc16Update(CRC16_INITIAL, header);
-        for (int index = offset; index < offset + length; index++) {
-            crc = crc16Update(crc, body[index]);
-        }
-        return crc;
+        return crc16(crc16Update(CRC16_INITIAL, header), body, offset, length);
     }
 
     private static int checksum(byte[] bytes, int offset, int length) {
-        int crc = CRC16_INITIAL;
+        return crc16(CRC16_INITIAL, bytes, offset, length);
+    }
+
+    /** The CRC-16 checksum {@code crc} continued over {@code bytes[offset, offset + length)}. */
+    static int crc16(int crc, byte[] bytes, int offset, int length) {
         for (int index = offset; index < offset + length; index++) {
             crc = crc16Update(crc, bytes[index]);
         }
         return crc;
     }
 
-    private static int crc16Update(int crc, byte value) {
-        crc ^= (value & 0xFF) << 8;
-        for (int bit = 0; bit < 8; bit++) {
-            crc = (crc & 0x8000) != 0 ? ((crc << 1) ^ CRC16_POLYNOMIAL) : (crc << 1);
+    static int crc16Update(int crc, byte value) {
+        return ((crc << 8) ^ CRC16_TABLE[((crc >>> 8) ^ value) & 0xFF]) & 0xFFFF;
+    }
+
+    /** The bit-at-a-time CCITT update of each byte value fed into a zero register. */
+    private static int[] crc16Table() {
+        int[] table = new int[256];
+        for (int value = 0; value < table.length; value++) {
+            int crc = value << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                crc = (crc & 0x8000) != 0 ? ((crc << 1) ^ CRC16_POLYNOMIAL) : (crc << 1);
+            }
+            table[value] = crc & 0xFFFF;
         }
-        return crc & 0xFFFF;
+        return table;
     }
 
     private static void writeChecksum(byte[] target, int offset, int crc) {
@@ -435,38 +388,6 @@ final class V10Transport {
         if ((long) semantic.length + CHECKSUM_BYTES > MAX_FRAME_BYTES) {
             throw new IllegalArgumentException("v10 semantic body exceeds frame limit");
         }
-    }
-
-    static String escapeContextual(String body) {
-        StringBuilder output = new StringBuilder(body.length());
-        for (int index = 0; index < body.length(); index++) {
-            char current = body.charAt(index);
-            output.append(current);
-            char following = index + 1 < body.length() ? body.charAt(index + 1) : '\0';
-            if ((current == '<' && (following == '3' || following == '~'))
-                    || (current == 'o' && (following == '/' || following == '~'))) {
-                output.append('~');
-            }
-        }
-        return output.toString();
-    }
-
-    static String unescapeContextual(String body) {
-        StringBuilder output = new StringBuilder(body.length());
-        int index = 0;
-        while (index < body.length()) {
-            char current = body.charAt(index);
-            output.append(current);
-            char following = index + 1 < body.length() ? body.charAt(index + 1) : '\0';
-            char after = index + 2 < body.length() ? body.charAt(index + 2) : '\0';
-            if (following == '~'
-                    && ((current == '<' && (after == '3' || after == '~'))
-                    || (current == 'o' && (after == '/' || after == '~')))) {
-                index++;
-            }
-            index++;
-        }
-        return output.toString();
     }
 
     private static void validateMode(int mode) {

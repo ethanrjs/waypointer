@@ -3,13 +3,13 @@ package com.babbur.waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.screen.SettingsScreen;
+import com.babbur.waypointer.screen.SettingsScreenProbe;
 import com.babbur.waypointer.screen.GroupEditScreen;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import net.minecraft.client.gui.components.EditBox;
 import com.babbur.waypointer.screen.WaypointPainterScreen;
-import com.babbur.waypointer.screen.settings.Setting;
 import com.babbur.waypointer.screen.settings.SettingsCatalog;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.components.AbstractWidget;
@@ -18,7 +18,6 @@ import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.input.MouseButtonInfo;
 import net.minecraft.network.chat.Component;
 import java.util.Arrays;
-import java.util.List;
 
 @SuppressWarnings("UnstableApiUsage")
 final class SettingsInteractionSmokeTest {
@@ -30,7 +29,7 @@ final class SettingsInteractionSmokeTest {
             context.runOnClient(client -> {
                 client.options.guiScale().set(2);
                 client.resizeGui();
-                MinecraftCompat.setScreen(client, SettingsScreen.atSetting(null, config, null, "crystalHollowsEnabled"));
+                MinecraftCompat.setScreen(client, SettingsScreen.atSetting(null, GameTestServices.of(config), "crystalHollowsEnabled"));
             });
             context.waitTicks(2);
             int[] original = context.computeOnClient(client -> positions((SettingsScreen) MinecraftCompat.screen(client)));
@@ -48,10 +47,9 @@ final class SettingsInteractionSmokeTest {
                     if (!Arrays.equals(original, next))
                         throw new AssertionError("Crystal Hollows caption or master checkbox moved on toggle");
                 });
-                context.takeScreenshot("settings-crystal-hollows-" + (enabled ? "enabled" : "disabled"));
             }
             context.runOnClient(client -> MinecraftCompat.setScreen(client,
-                    SettingsScreen.atSetting(null, config, null, "showRouteLines")));
+                    SettingsScreen.atSetting(null, GameTestServices.of(config), "showRouteLines")));
             context.waitTicks(2);
             context.runOnClient(client -> {
                 SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
@@ -59,12 +57,12 @@ final class SettingsInteractionSmokeTest {
                 screen.mouseClicked(new MouseButtonEvent(checkbox.getX() + checkbox.getWidth() / 2.0,
                         checkbox.getY() + checkbox.getHeight() / 2.0, new MouseButtonInfo(com.mojang.blaze3d.platform.InputConstants.MOUSE_BUTTON_LEFT, 0)), false);
                 if (!config.showRouteLines()) throw new AssertionError("Route-line section did not expand");
-                MinecraftCompat.setScreen(client, SettingsScreen.atSetting(null, config, null, "useEtherwarpHeight"));
+                MinecraftCompat.setScreen(client, SettingsScreen.atSetting(null, GameTestServices.of(config), "useEtherwarpHeight"));
             });
             context.waitTicks(2);
             context.runOnClient(client -> {
                 SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
-                if (rows(screen).size() <= 1) throw new AssertionError("Appearance settings were not restored inline");
+                if (SettingsScreenProbe.rowCount(screen) <= 1) throw new AssertionError("Appearance settings were not restored inline");
                 if (config.useEtherwarpHeight()) throw new AssertionError("Etherwarp height should default off");
                 AbstractWidget checkbox = control(screen, "useEtherwarpHeight");
                 screen.mouseClicked(new MouseButtonEvent(checkbox.getX() + checkbox.getWidth() / 2.0,
@@ -72,9 +70,9 @@ final class SettingsInteractionSmokeTest {
                 if (!config.useEtherwarpHeight()) throw new AssertionError("Inline appearance setting did not toggle");
             });
             context.waitTicks(2);
-            context.takeScreenshot("settings-inline-appearance");
+            SmokeChecks.screenshot(context, "settings-inline-appearance");
             context.runOnClient(client -> MinecraftCompat.setScreen(client,
-                    SettingsScreen.atSetting(null, config, null, SettingsCatalog.ACTION_WAYPOINT_PAINT)));
+                    SettingsScreen.atSetting(null, GameTestServices.of(config), SettingsCatalog.ACTION_WAYPOINT_PAINT)));
             context.waitTicks(2);
             context.runOnClient(client -> {
                 SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
@@ -85,9 +83,9 @@ final class SettingsInteractionSmokeTest {
                     throw new AssertionError("Painter must open without enabling Extras");
             });
             context.runOnClient(client -> MinecraftCompat.setScreen(client,
-                    SettingsScreen.atSetting(null, config, null, SettingsCatalog.ACTION_FEEDBACK)));
+                    SettingsScreen.atSetting(null, GameTestServices.of(config), SettingsCatalog.ACTION_FEEDBACK)));
             context.waitTicks(2);
-            context.takeScreenshot("settings-feedback-alignment");
+            SmokeChecks.screenshot(context, "settings-feedback-alignment");
             checkAppearanceAndPeek(context, config);
         } finally {
             context.runOnClient(client -> {
@@ -107,7 +105,7 @@ final class SettingsInteractionSmokeTest {
             context.runOnClient(client -> {
                 client.options.guiScale().set(scale);
                 client.resizeGui();
-                MinecraftCompat.setScreen(client, new GroupEditScreen(null, manager, config, group, 0));
+                MinecraftCompat.setScreen(client, new GroupEditScreen(null, GameTestServices.of(manager, config), group, 0));
                 press((GroupEditScreen) MinecraftCompat.screen(client),
                         Component.translatable("waypointer.screen.group_edit.appearance").getString());
             });
@@ -115,7 +113,7 @@ final class SettingsInteractionSmokeTest {
             context.runOnClient(client -> {
                 SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
                 if (screen.isPauseScreen()) throw new AssertionError("Appearance preview pauses the world");
-                ((EditBox) field(screen, "searchBox")).setValue("labelScale");
+                SettingsScreenProbe.searchBox(screen).setValue("labelScale");
             });
             context.waitTicks(2);
             context.runOnClient(client -> {
@@ -126,13 +124,10 @@ final class SettingsInteractionSmokeTest {
                 if (config.labelScale() != 1) throw new AssertionError("Route appearance changed global settings");
             });
             context.waitTicks(2);
-            context.takeScreenshot("route-appearance-scale-" + scale);
+            SmokeChecks.screenshot(context, "route-appearance-scale-" + scale);
             context.runOnClient(client -> {
                 SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
-                Object row = rows(screen).stream().filter(item -> field(item, "setting") instanceof Setting setting
-                        && setting.id().equals("labelScale")).findFirst().orElseThrow();
-                AbstractWidget dot = (AbstractWidget) field(field(row, "dot"), "widget");
-                click(screen, dot);
+                click(screen, SettingsScreenProbe.dot(screen, "labelScale"));
                 if (!group.styleOverride().isEmpty()) throw new AssertionError("Inherit did not clear route override");
                 screen.onClose();
                 press((GroupEditScreen) MinecraftCompat.screen(client),
@@ -144,7 +139,7 @@ final class SettingsInteractionSmokeTest {
                 if (!Boolean.TRUE.equals(field(screen, "peeking"))) throw new AssertionError("Peek did not open");
                 if (((EditBox) field(screen, "labelEditor")).visible) throw new AssertionError("Peek retained a list editor");
             });
-            context.takeScreenshot("route-peek-scale-" + scale);
+            SmokeChecks.screenshot(context, "route-peek-scale-" + scale);
         }
     }
 
@@ -161,20 +156,15 @@ final class SettingsInteractionSmokeTest {
     }
 
     private static int[] positions(SettingsScreen screen) {
-        String caption = Component.translatableWithFallback(
-                "waypointer.settings.group.mining.crystal_hollows_structures", "Crystal Hollows structures").getString();
-        Object heading = rows(screen).stream().filter(row -> caption.equals(field(row, "caption")))
-                .findFirst().orElseThrow(() -> new AssertionError("Crystal Hollows caption disappeared"));
-        return new int[]{(int) field(heading, "y"), control(screen, "crystalHollowsEnabled").getY()};
+        String caption = Component.translatable(
+                "waypointer.settings.group.mining.crystal_hollows_structures").getString();
+        return new int[]{SettingsScreenProbe.captionY(screen, caption), control(screen, "crystalHollowsEnabled").getY()};
     }
 
     private static AbstractWidget control(SettingsScreen screen, String id) {
-        Object row = rows(screen).stream().filter(item -> field(item, "setting") instanceof Setting setting
-                && setting.id().equals(id)).findFirst().orElseThrow();
-        return (AbstractWidget) field(((List<?>) field(row, "widgets")).getFirst(), "widget");
+        return SettingsScreenProbe.control(screen, id);
     }
 
-    private static List<?> rows(SettingsScreen screen) { return (List<?>) field(screen, "rows"); }
     private static Object field(Object owner, String name) {
         try {
             var field = owner.getClass().getDeclaredField(name);

@@ -12,13 +12,14 @@ import net.minecraft.util.FormattedCharSequence;
 
 import java.util.List;
 import java.util.function.BooleanSupplier;
+import com.babbur.waypointer.screen.ui.TextFit;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 /** A large selectable option: icon, name and a short description, square-edged like the mod's controls. */
 final class PublishChoiceTile extends AbstractButton {
@@ -33,6 +34,8 @@ final class PublishChoiceTile extends AbstractButton {
     private final Component description;
     private final BooleanSupplier selected;
     private final Runnable onPress;
+    private List<FormattedCharSequence> descriptionLines = List.of();
+    private int descriptionWidth = -1;
 
     PublishChoiceTile(int x, int y, int width, int height, Icons.Icon icon, Component name,
                       Component description, BooleanSupplier selected, Runnable onPress) {
@@ -77,7 +80,7 @@ final class PublishChoiceTile extends AbstractButton {
         int iconColor = !active ? TEXT_MUTED : chosen ? ACCENT : TEXT_DIM;
         if (getHeight() < Icons.SIZE + GAP + 9 + GAP) {
             // Too short to stack: icon and name side by side, the description left to narration.
-            String name = GuiTokens.ellipsize(font, this.name.getString(),
+            String name = TextFit.ellipsize(font, this.name.getString(),
                     Math.max(10, getWidth() - GAP * 2 - Icons.SIZE - GAP_TIGHT - (chosen ? Icons.SIZE : 0)));
             int rowW = Icons.SIZE + GAP_TIGHT + font.width(name);
             int rowX = x1 + (getWidth() - rowW) / 2;
@@ -87,7 +90,11 @@ final class PublishChoiceTile extends AbstractButton {
             return;
         }
         int textW = Math.max(10, getWidth() - GAP * 2);
-        List<FormattedCharSequence> lines = font.split(description, textW);
+        if (textW != descriptionWidth) {
+            descriptionLines = font.split(description, textW);
+            descriptionWidth = textW;
+        }
+        List<FormattedCharSequence> lines = descriptionLines;
         int iconScale = getHeight() >= 84 ? 2 : 1;
         int iconSize = Icons.SIZE * iconScale;
         int lineCount = Math.min(lines.size(), Math.max(0, (getHeight() - iconSize - 30) / 10));
@@ -95,7 +102,7 @@ final class PublishChoiceTile extends AbstractButton {
         int y = y1 + Math.max(GAP_TIGHT, (getHeight() - contentH) / 2);
         Icons.drawScaled(graphics, icon, x1 + (getWidth() - iconSize) / 2, y, iconScale, iconColor);
         y += iconSize + GAP;
-        String title = GuiTokens.ellipsize(font, name.getString(), textW);
+        String title = TextFit.ellipsize(font, name.getString(), textW);
         graphics.text(font, title, x1 + (getWidth() - font.width(title)) / 2, y,
                 chosen ? ACCENT : TEXT, false);
         y += 9 + GAP_TIGHT;

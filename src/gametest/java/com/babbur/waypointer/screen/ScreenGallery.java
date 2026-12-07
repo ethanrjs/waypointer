@@ -1,8 +1,9 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.GameTestServices;
 import com.babbur.waypointer.codec.WaypointExportCodec;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.TestModes;
 import com.babbur.waypointer.update.WaypointerUpdates;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPage;
@@ -25,7 +26,10 @@ import com.babbur.waypointer.core.RouteIds;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
+import com.babbur.waypointer.screen.ui.Theme;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
+import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
@@ -37,17 +41,25 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
 
+/** Screenshots the main screens at several GUI scales; runs only with -PscreenGallery (see build.gradle). */
 @SuppressWarnings("UnstableApiUsage")
-public final class ScreenGallery {
+public final class ScreenGallery implements FabricClientGameTest {
 
     private static final int[] SCALES = {2, 4};
 
-    private ScreenGallery() {}
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        if (!TestModes.requested(TestModes.SCREEN_GALLERY)) return;
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            TestModes.awaitPrivateWorld(context, world);
+            run(context);
+        }
+    }
 
-    public static void run(ClientGameTestContext context) {
+    private static void run(ClientGameTestContext context) {
         int previousScale = context.computeOnClient(client -> client.options.guiScale().get());
         try {
-            String routeId = context.computeOnClient(client -> seed(WaypointerClient.manager()));
+            String routeId = context.computeOnClient(client -> seed(GameTestServices.live().manager()));
             for (int scale : SCALES) {
                 context.runOnClient(client -> {
                     client.options.guiScale().set(scale);
@@ -66,14 +78,14 @@ public final class ScreenGallery {
     }
 
     private static void checkIdMenus(ClientGameTestContext context, String routeId, int scale) {
-        ActiveGroupManager manager = WaypointerClient.manager();
-        var config = WaypointerClient.config();
+        ActiveGroupManager manager = GameTestServices.live().manager();
+        var config = GameTestServices.live().config();
         boolean labels = config.showRouteIdsInMenus();
         String clipboard = context.computeOnClient(client -> client.keyboardHandler.getClipboard());
         try {
             context.runOnClient(client -> config.setShowRouteIdsInMenus(false));
             shoot(context, "id-labels-hidden", scale,
-                    () -> new GroupEditScreen(null, manager, config, manager.get(routeId), 2));
+                    () -> new GroupEditScreen(null, GameTestServices.of(manager, config), manager.get(routeId), 2));
             context.runOnClient(client -> {
                 GroupEditScreen editor = (GroupEditScreen) MinecraftCompat.screen(client);
                 invoke(editor, "openWaypointMenu", new Class<?>[]{int.class, double.class, double.class},
@@ -85,7 +97,7 @@ public final class ScreenGallery {
             });
             context.waitTicks(2);
             context.takeScreenshot("gallery-id-waypoint-copy-hidden-s" + scale);
-            shoot(context, "id-route-copy-hidden", scale, () -> new WaypointerScreen(manager, config));
+            shoot(context, "id-route-copy-hidden", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
             context.runOnClient(client -> {
                 WaypointerScreen screen = (WaypointerScreen) MinecraftCompat.screen(client);
                 screen.openRouteRowMenu(manager.get(routeId), screen.width * 0.35, screen.height * 0.3);
@@ -119,10 +131,10 @@ public final class ScreenGallery {
     }
 
     private static void shootAll(ClientGameTestContext context, String routeId, int scale) {
-        ActiveGroupManager manager = WaypointerClient.manager();
-        var config = WaypointerClient.config();
-        shoot(context, "hub", scale, () -> new WaypointerScreen(manager, config));
-        shoot(context, "editor", scale, () -> new GroupEditScreen(null, manager, config,
+        ActiveGroupManager manager = GameTestServices.live().manager();
+        var config = GameTestServices.live().config();
+        shoot(context, "hub", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
+        shoot(context, "editor", scale, () -> new GroupEditScreen(null, GameTestServices.of(manager, config),
                 manager.get(routeId), 2));
         context.runOnClient(client -> {
             GroupEditScreen editor = (GroupEditScreen) MinecraftCompat.screen(client);
@@ -140,11 +152,11 @@ public final class ScreenGallery {
             room.add(new Waypoint(9, 70, 9, "", 0x2EE0FF,
                     Waypoint.FLAG_SKIP_ON_INTERACT
                             | Waypoint.FLAG_DUNGEON_SECRET, 0.0));
-            WaypointerClient.manager().add(room);
+            GameTestServices.live().manager().add(room);
             return room.id();
         });
-        shoot(context, "editor-dungeon", scale, () -> new GroupEditScreen(null, WaypointerClient.manager(), config,
-                WaypointerClient.manager().get(roomRouteId), 0));
+        shoot(context, "editor-dungeon", scale, () -> new GroupEditScreen(null, GameTestServices.of(GameTestServices.live().manager(), config),
+                GameTestServices.live().manager().get(roomRouteId), 0));
         double[] typeCell = new double[2];
         context.runOnClient(client -> {
             GroupEditScreen editor = (GroupEditScreen) MinecraftCompat.screen(client);
@@ -159,20 +171,18 @@ public final class ScreenGallery {
         context.getInput().setCursorPos(typeCell[0], typeCell[1]);
         context.waitTicks(2);
         context.takeScreenshot("gallery-editor-dungeon-types-s" + scale);
-        context.runOnClient(client -> WaypointerClient.manager().remove(roomRouteId));
-        shoot(context, "settings", scale, () -> new SettingsScreen(null, config, WaypointerClient.dungeonConfig()));
-        shoot(context, "settings-appearance", scale, () -> SettingsScreen.atSetting(null, config,
-                WaypointerClient.dungeonConfig(), "showTracer"));
+        context.runOnClient(client -> GameTestServices.live().manager().remove(roomRouteId));
+        shoot(context, "settings", scale, () -> new SettingsScreen(null, GameTestServices.of(config)));
+        shoot(context, "settings-appearance", scale, () -> SettingsScreen.atSetting(null, GameTestServices.of(config), "showTracer"));
         shoot(context, "appearance-route", scale, () -> {
             WaypointGroup route = manager.get(routeId);
-            return SettingsScreen.forAppearance(null, config, WaypointerClient.dungeonConfig(),
+            return SettingsScreen.forAppearance(null, GameTestServices.of(config),
                     AppearanceTarget.route(manager, config, route, manager::fireDataChanged));
         });
-        shoot(context, "appearance-waypoint", scale, () -> SettingsScreen.forAppearance(null, config,
-                WaypointerClient.dungeonConfig(), AppearanceTarget.waypoint(manager, config,
+        shoot(context, "appearance-waypoint", scale, () -> SettingsScreen.forAppearance(null, GameTestServices.of(config), AppearanceTarget.waypoint(manager, config,
                         manager.get(routeId), 5, manager::fireDataChanged)));
-        shoot(context, "appearance-zone", scale, () -> SettingsScreen.forAppearance(null, config,
-                WaypointerClient.dungeonConfig(), AppearanceTarget.zone(config, "mineshaft")));
+        shoot(context, "appearance-zone", scale, () -> SettingsScreen.forAppearance(null, GameTestServices.of(config),
+                AppearanceTarget.zone(config, "mineshaft")));
         shoot(context, "add-named", scale, () -> new AddNamedWaypointScreen(null, manager, config,
                 manager.get(routeId)));
         shoot(context, "export", scale, () -> new ExportScreen(null, config, List.of(manager.get(routeId)),
@@ -191,14 +201,14 @@ public final class ScreenGallery {
                 0x4FB3C4, rgb -> { }));
         shoot(context, "painter", scale, () -> new WaypointPainterScreen(null, config, manager,
                 manager.get(routeId)));
-        shoot(context, "feedback", scale, () -> new FeedbackScreen(null, config));
+        shoot(context, "feedback", scale, () -> new FeedbackScreen(null, GameTestServices.of(config)));
         shoot(context, "add-temp", scale, () -> new AddTempScreen(null, manager, config));
         double opacity = config.menuOpacity();
         context.runOnClient(client -> config.setMenuOpacity(0.45));
-        shoot(context, "editor-see-through", scale, () -> new GroupEditScreen(null, manager, config,
+        shoot(context, "editor-see-through", scale, () -> new GroupEditScreen(null, GameTestServices.of(manager, config),
                 manager.get(routeId), 2));
         context.runOnClient(client -> config.setMenuOpacity(opacity));
-        shoot(context, "hub-route-menu", scale, () -> new WaypointerScreen(manager, config));
+        shoot(context, "hub-route-menu", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
         context.runOnClient(client -> {
             WaypointerScreen hub = (WaypointerScreen) MinecraftCompat.screen(client);
             hub.openRouteRowMenu(manager.get(routeId), hub.width * 0.35, hub.height * 0.3);
@@ -211,33 +221,26 @@ public final class ScreenGallery {
         for (WaypointerUpdates.Phase phase : List.of(WaypointerUpdates.Phase.READY,
                 WaypointerUpdates.Phase.DOWNLOADING, WaypointerUpdates.Phase.STAGED)) {
             WaypointerUpdates.preview("1.12.1", "1.12.2", notes, phase);
-            shoot(context, "settings-update-" + phase.name().toLowerCase(java.util.Locale.ROOT), scale, () -> {
-                SettingsScreen screen = new SettingsScreen(null, config, WaypointerClient.dungeonConfig());
-                try {
-                    var f = SettingsScreen.class.getDeclaredField("activeCategoryId");
-                    f.setAccessible(true);
-                    f.set(screen, SettingsScreen.UPDATE_ID);
-                } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
-                return screen;
-            });
+            shoot(context, "settings-update-" + phase.name().toLowerCase(java.util.Locale.ROOT), scale,
+                    () -> SettingsScreen.atCategory(null, GameTestServices.of(config), SettingsScreen.UPDATE_ID));
         }
-        shoot(context, "minimap-editor", scale, () -> new CrystalHollowsMinimapEditorScreen(null, config));
+        shoot(context, "minimap-editor", scale, () -> new CrystalHollowsMinimapEditorScreen(null, config, GameTestServices.live().crystalHollowsTracker()));
         shoot(context, "minimap-options", scale, MinimapOptionsScreen::new);
-        shoot(context, "debug", scale, () -> new DebugInspectScreen(null));
-        shoot(context, "hub-new-menu", scale, () -> new WaypointerScreen(manager, config));
+        shoot(context, "debug", scale, () -> new DebugInspectScreen(null, null));
+        shoot(context, "hub-new-menu", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
         call(context, "toggleNewMenu");
         context.takeScreenshot("gallery-hub-new-menu-open-s" + scale);
-        shoot(context, "hub-zones", scale, () -> new WaypointerScreen(manager, config));
+        shoot(context, "hub-zones", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
         call(context, "openIslandDropdown");
         context.takeScreenshot("gallery-hub-zones-open-s" + scale);
-        shoot(context, "hub-before-empty", scale, () -> new WaypointerScreen(manager, config));
+        shoot(context, "hub-before-empty", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
         context.runOnClient(client -> {
             WaypointerScreen hub = (WaypointerScreen) MinecraftCompat.screen(client);
             hub.selectedZoneId = "garden";
         });
         context.waitTicks(2);
         context.takeScreenshot("gallery-hub-empty-zone-s" + scale);
-        shoot(context, "hub-before-zone-click", scale, () -> new WaypointerScreen(manager, config));
+        shoot(context, "hub-before-zone-click", scale, () -> new WaypointerScreen(GameTestServices.of(manager, config)));
         double[] zoneButton = new double[2];
         context.runOnClient(client -> {
             var button = (AbstractWidget)
@@ -252,21 +255,21 @@ public final class ScreenGallery {
         context.getInput().typeChars("gal");
         context.waitTicks(2);
         context.takeScreenshot("gallery-hub-zones-typed-s" + scale);
-        shoot(context, "settings-search", scale, () -> new SettingsScreen(null, config, WaypointerClient.dungeonConfig()));
+        shoot(context, "settings-search", scale, () -> new SettingsScreen(null, GameTestServices.of(config)));
         context.runOnClient(client -> {
             SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
-            ((EditBox) field(screen, "searchBox")).setValue("tracer");
+            screen.searchBox().setValue("tracer");
         });
         context.waitTicks(3);
         context.takeScreenshot("gallery-settings-search-results-s" + scale);
         context.runOnClient(client -> {
             SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
-            ((EditBox) field(screen, "searchBox")).setValue("room");
+            screen.searchBox().setValue("room");
         });
         context.waitTicks(3);
         context.takeScreenshot("gallery-settings-search-room-s" + scale);
-        shoot(context, "appearance-scope", scale, () -> SettingsScreen.forAppearance(null, config,
-                WaypointerClient.dungeonConfig(), AppearanceTarget.zone(config, "mineshaft")));
+        shoot(context, "appearance-scope", scale, () -> SettingsScreen.forAppearance(null, GameTestServices.of(config),
+                AppearanceTarget.zone(config, "mineshaft")));
         context.runOnClient(client -> {
             SettingsScreen screen = (SettingsScreen) MinecraftCompat.screen(client);
             invoke(screen, "openScopeMenu", new Class<?>[]{Button.class},
@@ -285,7 +288,7 @@ public final class ScreenGallery {
         context.takeScreenshot("gallery-route-icon-search-s" + scale);
         context.runOnClient(client -> {
             MinecraftCompat.setScreen(client, null);
-            RoutePublishScreen.open(null, config, manager.get(routeId));
+            RoutePublishScreen.open(null, GameTestServices.of(config), manager.get(routeId));
         });
         context.waitTicks(5);
         context.takeScreenshot("gallery-publish-s" + scale);
@@ -301,7 +304,7 @@ public final class ScreenGallery {
         List<WaypointGroup> routes = publishRoutes();
         context.runOnClient(client -> {
             MinecraftCompat.setScreen(client, null);
-            RoutePublishScreen.open(null, WaypointerClient.config(), routes.getFirst());
+            RoutePublishScreen.open(null, GameTestServices.live(), routes.getFirst());
             Screen screen = MinecraftCompat.screen(client);
             Object form = field(screen, "form");
             invoke(form, "setTitle", new Class<?>[]{String.class}, "");
@@ -425,7 +428,7 @@ public final class ScreenGallery {
             setField(session, "bodySent", bodySent);
             setField(session, "failure", failure);
             setField(session, "result", published
-                    ? new CatalogPublishResult(catalogRoutes().getFirst(), "token") : null);
+                    ? new CatalogPublishResult(catalogRoutes().getFirst()) : null);
             setField(session, "publishedPayload", published ? "WP:gallery" : null);
             try {
                 invoke(screen, "applySessionState", new Class<?>[]{Class.forName(
@@ -446,7 +449,7 @@ public final class ScreenGallery {
 
     private static void shootCatalog(ClientGameTestContext context, int scale) {
         context.runOnClient(client -> {
-            var screen = new RouteCatalogScreen(null, RouteCatalogClient.production());
+            var screen = new RouteCatalogScreen(null, RouteCatalogClient.production(), GameTestServices.live());
             setField(screen, "listRequested", true);
             MinecraftCompat.setScreen(client, screen);
             invoke(screen, "applyPage", new Class<?>[]{CatalogPage.class, boolean.class},
@@ -508,14 +511,14 @@ public final class ScreenGallery {
                             + "will sometimes be bedrock if you have max (or close to) mining spread, but it still "
                             + "works very well.\n\nStart at the Dwarven Base Camp and follow the numbers. Each vein "
                             + "respawns before you loop back, so you can keep going without waiting.",
-                    "RokiYT2030", "", false, "public", "dwarven_mines", "Dwarven Mines", 16, 1,
+                    "RokiYT2030", "", false, CatalogPublishRequest.Visibility.PUBLIC, "dwarven_mines", "Dwarven Mines", 16, 1,
                     CatalogProtocol.currentCodecVersion(), 2, 184,
                     base.createdAt(), base.updatedAt(), base.sharePath(),
-                    List.of(CatalogRouteSummary.TAG_MINING_CULT));
+                    List.of(CatalogRouteSummary.TAG_MINING_CULT), "", "", false);
             var details = new CatalogRouteDetails(summary,
                     WaypointCodec.encodeCatalog(List.of(sampleRoute())));
             var screen = new CatalogRouteInstallScreen(null, RouteCatalogClient.production(),
-                    WaypointerClient.manager(), summary.id());
+                    GameTestServices.live(), summary.id());
             setField(screen, "requested", true);
             MinecraftCompat.setScreen(client, screen);
             setField(screen, "prepared", CatalogRouteInstaller.prepare(details));
@@ -528,7 +531,7 @@ public final class ScreenGallery {
         context.takeScreenshot("gallery-route-view-s" + scale);
         context.runOnClient(client -> {
             var screen = new CatalogRouteInstallScreen(null, RouteCatalogClient.production(),
-                    WaypointerClient.manager(), catalogRoutes().getLast().id());
+                    GameTestServices.live(), catalogRoutes().getLast().id());
             setField(screen, "requested", true);
             MinecraftCompat.setScreen(client, screen);
             IllegalArgumentException tooNew = null;
@@ -571,7 +574,7 @@ public final class ScreenGallery {
     }
 
     private static RouteCatalogScreen catalogScreen(List<CatalogRouteSummary> routes) {
-        var screen = new RouteCatalogScreen(null, RouteCatalogClient.production());
+        var screen = new RouteCatalogScreen(null, RouteCatalogClient.production(), GameTestServices.live());
         setField(screen, "listRequested", true);
         return screen;
     }
@@ -631,7 +634,7 @@ public final class ScreenGallery {
             MinecraftCompat.setScreen(client, screen);
             setField(screen, "statusText", net.minecraft.network.chat.Component.translatable(
                     "waypointer.screen.route_catalog.error.request_failed"));
-            setField(screen, "statusColor", GuiTokens.DANGER);
+            setField(screen, "statusColor", Theme.DANGER);
         });
         layoutAs(context, width, height);
         context.takeScreenshot(sized("catalog-error", scale, width, height));
@@ -658,7 +661,7 @@ public final class ScreenGallery {
             var base = catalogRoutes().getFirst();
             var details = new CatalogRouteDetails(base, WaypointCodec.encodeCatalog(List.of(sampleRoute())));
             var screen = new CatalogRouteInstallScreen(null, RouteCatalogClient.production(),
-                    WaypointerClient.manager(), base.id());
+                    GameTestServices.live(), base.id());
             setField(screen, "requested", true);
             MinecraftCompat.setScreen(client, screen);
             setField(screen, "prepared", CatalogRouteInstaller.prepare(details));
@@ -673,7 +676,7 @@ public final class ScreenGallery {
 
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static PublishedRoutesScreen myRoutes(boolean withRecords) {
-        var screen = new PublishedRoutesScreen(null, RouteCatalogClient.production(),
+        var screen = new PublishedRoutesScreen(null, GameTestServices.live(), RouteCatalogClient.production(),
                 PublisherIdentityStore.defaultLocation(), CatalogPublicationRegistry.defaultLocation());
         setField(screen, "loading", false);
         setField(screen, "recordsPending", false);
@@ -754,7 +757,7 @@ public final class ScreenGallery {
         var identity = galleryIdentity();
         context.runOnClient(client -> {
             var home = myRoutes(true);
-            MinecraftCompat.setScreen(client, new PublishedRouteEditScreen(home, RouteCatalogClient.production(),
+            MinecraftCompat.setScreen(client, new PublishedRouteEditScreen(home, GameTestServices.live(), RouteCatalogClient.production(),
                     identity, CatalogPublicationRegistry.defaultLocation(), publication));
         });
         layoutAs(context, width, height);
@@ -768,7 +771,7 @@ public final class ScreenGallery {
         context.takeScreenshot(sized("route-edit-changed", scale, width, height));
         context.runOnClient(client -> {
             var edit = (PublishedRouteEditScreen) MinecraftCompat.screen(client);
-            MinecraftCompat.setScreen(client, new RouteReuploadScreen(edit, WaypointerClient.config(),
+            MinecraftCompat.setScreen(client, new RouteReuploadScreen(edit, GameTestServices.live(),
                     RouteCatalogClient.production(), identity, CatalogPublicationRegistry.defaultLocation(),
                     publication));
         });
@@ -836,7 +839,7 @@ public final class ScreenGallery {
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static void shootMyRoutes(ClientGameTestContext context, int scale) {
         context.runOnClient(client -> {
-            var screen = new PublishedRoutesScreen(null, RouteCatalogClient.production(),
+            var screen = new PublishedRoutesScreen(null, GameTestServices.live(), RouteCatalogClient.production(),
                     PublisherIdentityStore.defaultLocation(),
                     CatalogPublicationRegistry.defaultLocation());
             setField(screen, "loading", false);
@@ -940,7 +943,7 @@ public final class ScreenGallery {
             String id, String title, String description, String author, boolean verified, String zoneId,
             String zoneLabel, int waypoints, long installs, String created, String updated, List<String> tags) {
         return new CatalogRouteSummary(id, title, description, author, "", verified,
-                "public", zoneId, zoneLabel, waypoints, 1,
+                CatalogPublishRequest.Visibility.PUBLIC, zoneId, zoneLabel, waypoints, 1,
                 CatalogProtocol.currentCodecVersion(), 1, installs, created, updated, "/r/" + id, tags,
                 ICONS.getOrDefault(id, ""), "", verified);
     }

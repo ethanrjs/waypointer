@@ -17,6 +17,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 class RenderHelpersTest {
 
     @Test
+    void opacityOutsideZeroToOneClampsInsteadOfWrapping() {
+        assertAll(
+                () -> assertEquals(255, RenderHelpers.alphaByte(1.5f)),
+                () -> assertEquals(0, RenderHelpers.alphaByte(-0.5f)),
+                () -> assertEquals(127, RenderHelpers.alphaByte(0.5f)));
+    }
+
+    @Test
     void hudLineUsesOneSubpixelQuadAtEveryGuiScale() {
         for (int scale : new int[]{1, 2, 4}) {
             var line = ScreenLineRenderState.create(new Matrix3x2f(),

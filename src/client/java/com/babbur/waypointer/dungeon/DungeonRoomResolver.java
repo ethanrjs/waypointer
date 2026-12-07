@@ -95,21 +95,19 @@ final class DungeonRoomResolver {
 
         List<Long> roomKey = DungeonRoomOrientation.sortedSegments(room.segments());
         RoomDirectionOverride existing = directionOverridesByRoom.get(roomKey);
-        Direction detectedDirection = existing == null ? room.direction() : existing.detectedDirection;
-        Direction effectiveDirection = direction == null ? detectedDirection : direction;
+        RoomDirectionOverride override = existing != null
+                ? new RoomDirectionOverride(direction, existing.detectedDirection,
+                        existing.detectedCornerX, existing.detectedCornerZ)
+                : new RoomDirectionOverride(direction, room.direction(),
+                        room.physicalCornerX(), room.physicalCornerZ());
+        Direction effectiveDirection = direction == null ? override.detectedDirection : direction;
         if (direction == null) {
             directionOverridesByRoom.remove(roomKey);
         } else {
-            directionOverridesByRoom.put(
-                    roomKey,
-                    new RoomDirectionOverride(direction, detectedDirection));
+            directionOverridesByRoom.put(roomKey, override);
         }
 
-        int[] corner = DungeonRoomOrientation.physicalCornerForSegments(
-                effectiveDirection,
-                room.segments(),
-                room.physicalCornerX(),
-                room.physicalCornerZ());
+        int[] corner = override.cornerFor(effectiveDirection, room.segments());
         return new DungeonRoom(
                 room.type(),
                 room.shape(),
@@ -122,19 +120,29 @@ final class DungeonRoomResolver {
                 room.confidence());
     }
 
-    void scan(LevelChunk chunk, long segment) {
-        if (chunk == null || coreSignaturesBySegment.containsKey(segment)) return;
+    /**
+     * Reads the segment's core column once. False means the column held no block yet, which is how
+     * a chunk looks before its blocks arrive: nothing is kept, so the caller can scan it again.
+     */
+    boolean scan(LevelChunk chunk, long segment) {
+        if (chunk == null || coreSignaturesBySegment.containsKey(segment)) return true;
+        return accept(segment, DungeonRoomCoreScanner.coreSignatureForChunk(chunk));
+    }
 
-        DungeonCoreSignature signature = DungeonRoomCoreScanner.coreSignatureForChunk(chunk);
+    boolean accept(long segment, DungeonCoreSignature signature) {
+        if (coreSignaturesBySegment.containsKey(segment)) return true;
+        if (signature == null || signature.topY() <= 0) return false;
+
         coreSignaturesBySegment.put(segment, signature);
         DungeonRoomCatalogEntry definition = DungeonRoomData.entryForCoreHash(signature.hash());
         if (definition == null) {
             logUnknownCoreHashOnce(segment, signature);
-            return;
+            return true;
         }
 
         RoomAssembly assembly = attachScannedSegment(definition, segment, signature.topY());
         if (assembly.isComplete()) queueAssemblyForResolution(assembly);
+        return true;
     }
 
     private void logUnknownCoreHashOnce(long segment, DungeonCoreSignature signature) {
@@ -204,6 +212,21 @@ final class DungeonRoomResolver {
 
     void requestRetry() {
         unresolvedRetryRequested = true;
+    }
+
+    /**
+     * Retries early only when the chunk holds a corner an unresolved room reads its marker from.
+     * Any other chunk changes nothing about those rooms, and a retry for each one loaded would
+     * undo the backoff while a dungeon streams in.
+     */
+    void requestRetryForChunk(int chunkX, int chunkZ) {
+        if (unresolvedRetryRequested) return;
+        for (RoomAssembly assembly : unresolvedAssemblies) {
+            if (DungeonRoomOrientation.hasMarkerCornerInChunk(assembly.segments, chunkX, chunkZ)) {
+                unresolvedRetryRequested = true;
+                return;
+            }
+        }
     }
 
     void retry(DungeonRoomData.BlockLookup lookup, long dungeonTick) {
@@ -276,11 +299,7 @@ final class DungeonRoomResolver {
         RoomDirectionOverride override = directionOverridesByRoom.get(
                 DungeonRoomOrientation.sortedSegments(segments));
         if (override != null) {
-            int[] corner = DungeonRoomOrientation.physicalCornerForSegments(
-                    override.direction,
-                    segments,
-                    0,
-                    0);
+            int[] corner = override.cornerFor(override.direction, segments);
             return new DungeonRoomOrientation.RoomMarker(override.direction, corner[0], corner[1]);
         }
         if (definition.type() == DungeonRoomType.FAIRY && !segments.isEmpty()) {
@@ -296,7 +315,10 @@ final class DungeonRoomResolver {
     private static DungeonDetectionConfidence confidenceForCoreRoom(
             DungeonRoomCatalogEntry definition,
             DungeonRoomShape detectedShape) {
-        if (definition.type() != DungeonRoomType.ROOM) return DungeonDetectionConfidence.CORE_CONFIRMED;
+        // Ordinary and rare rooms come in shapes other rooms share, so only their shape confirms them.
+        if (definition.type() != DungeonRoomType.ROOM && definition.type() != DungeonRoomType.RARE) {
+            return DungeonDetectionConfidence.CORE_CONFIRMED;
+        }
         return detectedShape == definition.shape()
                 ? DungeonDetectionConfidence.CORE_CONFIRMED
                 : DungeonDetectionConfidence.CORE_MATCHED;
@@ -317,7 +339,14 @@ final class DungeonRoomResolver {
         return definition.shape() == DungeonRoomShape.L_SHAPE ? 4 : minTileCount(definition);
     }
 
-    private record RoomDirectionOverride(Direction direction, Direction detectedDirection) {}
+    /** A manual direction, with the direction and corner detection found, to return to. */
+    private record RoomDirectionOverride(Direction direction, Direction detectedDirection,
+                                         int detectedCornerX, int detectedCornerZ) {
+        int[] cornerFor(Direction effectiveDirection, List<Long> segments) {
+            return DungeonRoomOrientation.cornerForDirection(
+                    effectiveDirection, segments, detectedDirection, detectedCornerX, detectedCornerZ);
+        }
+    }
 
     static final class RoomAssembly {
         private final DungeonRoomCatalogEntry definition;

@@ -172,6 +172,27 @@ class HypixelApiZoneSourceTest {
     }
 
     @Test
+    void zoneOfAPacketAwaitingItsWorldSurvivesThePrivateWorldCheck() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        HypixelApiZoneSource source = new HypixelApiZoneSource(manager::onZoneChanged);
+        try {
+            source.updateWorld(null);
+            source.markPacketAwaitingLevel();
+            source.acceptLocation("SKYBLOCK", "Hub", "hub", "mini1A", "");
+            // What LocationTracker does on each tick, before and after the world loads.
+            manager.onZoneChanged(LocationTracker.zoneAfterPrivateWorldCheck(
+                    manager.locationZone(), false, true, source.isAwaitingWorld()));
+            assertEquals(Zone.fromId("hub"), manager.currentZone());
+            source.updateWorld(new Object());
+            manager.onZoneChanged(LocationTracker.zoneAfterPrivateWorldCheck(
+                    manager.locationZone(), true, true, source.isAwaitingWorld()));
+            assertEquals(Zone.fromId("hub"), manager.currentZone());
+        } finally {
+            source.resetLocation();
+        }
+    }
+
+    @Test
     void lateMineshaftCodeWithoutAreaLineRefinesPacket() {
         ActiveGroupManager manager = new ActiveGroupManager();
         HypixelApiZoneSource source = new HypixelApiZoneSource(manager::onZoneChanged);

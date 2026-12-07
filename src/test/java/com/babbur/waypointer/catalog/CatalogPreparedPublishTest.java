@@ -4,7 +4,7 @@ import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointPaint;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -28,12 +28,11 @@ class CatalogPreparedPublishTest {
         CatalogProtocol.PublishExpectation trusted =
                 CatalogProtocol.validatePreparedPublishRequest(
                         request, identity, prepared);
-        CatalogProtocol.PublishExpectation decoded =
-                CatalogProtocol.validatePublishRequest(request, identity);
+        CatalogProtocol.PayloadManifest decoded = CatalogProtocol.inspectPayload(prepared.payload());
 
         assertEquals(WaypointCodec.encodeCatalog(List.of(route)),
                 prepared.payload());
-        assertEquals(decoded, trusted);
+        assertEquals(decoded.manifest(), trusted.manifest());
     }
 
     @Test
@@ -65,7 +64,7 @@ class CatalogPreparedPublishTest {
         CatalogProtocol.PublishExpectation expected =
                 CatalogProtocol.validatePreparedPublishRequest(request, identity, prepared);
 
-        assertEquals(expected, CatalogProtocol.validatePublishRequest(request, identity));
+        assertEquals(expected.manifest(), CatalogProtocol.inspectPayload(prepared.payload()).manifest());
         assertEquals("multiple", expected.zoneId());
         assertEquals(2, expected.manifest().groupCount());
         assertEquals(4, expected.manifest().waypointCount());
@@ -100,7 +99,7 @@ class CatalogPreparedPublishTest {
         assertEquals("dungeon", expected.zoneId());
         assertEquals(109, expected.manifest().groupCount());
         assertEquals(218, expected.manifest().waypointCount());
-        assertEquals(expected, CatalogProtocol.validatePublishRequest(request, identity));
+        assertEquals(expected.manifest(), inspected.manifest());
         for (int index = 0; index < rooms.size(); index++) {
             WaypointGroup copy = inspected.groups().get(index);
             assertEquals(WaypointGroup.RouteKind.DUNGEON, copy.routeKind());

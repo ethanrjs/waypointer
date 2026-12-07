@@ -35,7 +35,7 @@ class ZoneInvariantTest {
             "foraging_3", "great_glacite_lake", "glacite_tunnels", "dwarven_base_camp", "unknown",
             "private_world", "Mineshaft: ", "Topaz 1", "TOPA_1", "RUBY_C", "Catacombs", "Galatea",
             "crystal_hollows_structure_", "Littlefoot's Den", "Kuudra", "_", " ", "  ", "-", "'",
-            "§a", "§", "\t", "\n", "İ", "ß", "ﬁ", "é", "Ω", "🎃", " ", " ", "7",
+            "\u00A7a", "\u00A7", "\t", "\n", "İ", "ß", "ﬁ", "é", "Ω", "🎃", " ", " ", "7",
             "M7", "F1", "İ", "ı", "K", "Σ"
     };
 

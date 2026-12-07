@@ -12,6 +12,9 @@ public final class CrystalHollowsEntityAnchor {
     private static final Pattern KEEPER = Pattern.compile("^(?:\\[NPC]\\s+)?Keeper of (Diamond|Lapis|Emerald|Gold)\\b");
     private static final Pattern CORLEONE = Pattern.compile(
             "^(?:\\[Lv\\d+]\\s+)?Boss Corleone(?:\\s+[\\d,.kKmMbB/]+❤)?$");
+    // The lair's dragon on its own; a Golden Dragon pet's tag carries "[Lvl n]" or an owner name.
+    private static final Pattern GOLDEN_DRAGON = Pattern.compile(
+            "^(?:\\[NPC]\\s+|\\[Lv\\d+]\\s+)?Golden Dragon(?:\\s+[\\d,.kKmMbB/]+❤)?$");
 
     private CrystalHollowsEntityAnchor() {}
 
@@ -44,7 +47,7 @@ public final class CrystalHollowsEntityAnchor {
         if (name.contains("Kalhuiki Door Guardian")) {
             return Optional.of(anchor(CrystalHollowsStructure.JUNGLE_TEMPLE));
         }
-        if (name.contains("Golden Dragon")) {
+        if (GOLDEN_DRAGON.matcher(name).matches()) {
             return Optional.of(anchor(CrystalHollowsStructure.DRAGONS_LAIR));
         }
         if (name.equals("Xalx") || name.startsWith("Xalx")) {

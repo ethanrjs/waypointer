@@ -44,6 +44,28 @@ class CrystalHollowsStoreTest {
     }
 
     @Test
+    void savingOneLobbyKeepsTheOthersAndFlushWritesChangesMadeWithoutAPut() {
+        AtomicLong now = new AtomicLong(1_000);
+        Path file = temporaryDirectory.resolve("crystal_hollows.json");
+        CrystalHollowsStore writer = new CrystalHollowsStore(file, now::get);
+        CrystalHollowsLobbyState first = new CrystalHollowsLobbyState("m10DH", now.get(), 7);
+        CrystalHollowsLobbyState second = new CrystalHollowsLobbyState("m11AB", now.get(), 7);
+        writer.put(first);
+        writer.put(second);
+        first.setCrystal(Crystal.AMBER, CrystalState.PLACED);
+        second.setCrystal(Crystal.TOPAZ, CrystalState.COLLECTED);
+        writer.put(second);
+        writer.flush();
+
+        CrystalHollowsStore reader = new CrystalHollowsStore(file, now::get);
+        reader.load();
+        assertEquals(CrystalState.PLACED,
+                reader.restore("m10DH", 7).orElseThrow().crystals().get(Crystal.AMBER));
+        assertEquals(CrystalState.COLLECTED,
+                reader.restore("m11AB", 7).orElseThrow().crystals().get(Crystal.TOPAZ));
+    }
+
+    @Test
     void discardsOnlyLegacyUnverifiedTreasuriteDetections() {
         Path file = temporaryDirectory.resolve("crystal_hollows.json");
         StructureSighting namedBoss = new StructureSighting(CrystalHollowsStructure.CORLEONE,

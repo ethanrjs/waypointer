@@ -40,6 +40,11 @@ public record StructureSighting(
         this(structure, x, y, z, confidence, source, atMillis, List.of(), "");
     }
 
+    /** The evidence behind this sighting: a relayed one counts as what its sender observed. */
+    public SightingConfidence evidence() {
+        return remoteEvidence == null ? confidence : remoteEvidence;
+    }
+
     public boolean approximate() {
         return confidence == SightingConfidence.ROUGH_AREA;
     }

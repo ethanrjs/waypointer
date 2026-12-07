@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
@@ -52,7 +53,7 @@ final class SkysoftWaypointImporter {
         int version = integer(root, "version");
         checkVersion(version);
         JsonArray values = array(root, "groups");
-        if (values.size() > WaypointImporter.MAX_GROUPS_PER_IMPORT) {
+        if (values.size() > ShareLimits.MAX_ROUTES) {
             throw new IllegalArgumentException("Skysoft library has too many groups");
         }
         List<WaypointGroup> groups = new ArrayList<>();
@@ -61,8 +62,8 @@ final class SkysoftWaypointImporter {
             JsonObject group = object(value);
             JsonArray points = array(group, "points");
             total += points.size();
-            if (points.size() > WaypointImporter.MAX_WAYPOINTS_PER_GROUP
-                    || total > WaypointImporter.MAX_TOTAL_WAYPOINTS_PER_IMPORT) {
+            if (points.size() > ShareLimits.MAX_WAYPOINTS_PER_ROUTE
+                    || total > ShareLimits.MAX_TOTAL_WAYPOINTS) {
                 throw new IllegalArgumentException("Skysoft library has too many waypoints");
             }
             groups.add(readGroup(group, points, version));
@@ -95,7 +96,7 @@ final class SkysoftWaypointImporter {
             int flags = bool(point, "enabled", true) ? 0 : Waypoint.FLAG_DISABLED;
             Waypoint waypoint = new Waypoint(0, 0, 0,
                     WaypointCodec.Options.sanitizeLabel(string(point, "name", "")),
-                    color(point, fallbackColor), flags, radius(point, 0.0), Waypoint.TEMP_NONE, 0L,
+                    color(point, fallbackColor), flags, radius(point, 0.0), TempMode.NONE, 0L,
                     precise(point, "x"), precise(point, "y"), precise(point, "z"));
             Set<String> pointStyles = styles(point, version, null);
             if (pointStyles != null) waypoint = waypoint.withStyleOverride(displayStyle(pointStyles, filled));

@@ -1,6 +1,5 @@
 package com.babbur.waypointer.input;
 
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.chat.WaypointerChatFeedback;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
@@ -14,19 +13,23 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 
+import java.util.Objects;
+
 public final class WaypointAddFlow {
+
+    private final ActiveGroupManager manager;
+
+    public WaypointAddFlow(ActiveGroupManager manager) {
+        this.manager = Objects.requireNonNull(manager, "manager");
+    }
 
     public void afterWaypointAdded(WaypointGroup group, int waypointIndex,
                                    boolean showChatShareButtons) {
         if (group == null) return;
         if (group.temp()) return;
 
-        ActiveGroupManager manager = WaypointerClient.manager();
-        if (manager != null) manager.noteRouteEdited(group);
+        manager.noteRouteEdited(group);
         group.focusNewWaypoint(waypointIndex, false);
-        if (group.skipAheadEnabled()) {
-            group.setSkipAheadEnabled(false);
-        }
         showWaypointAddedMessage(group, waypointIndex, showChatShareButtons);
     }
 
@@ -40,7 +43,7 @@ public final class WaypointAddFlow {
 
     static Component waypointAddedMessage(String groupName, String label, Waypoint waypoint,
                                           boolean showChatShareButtons) {
-        String coordinates = waypoint.x() + ", " + waypoint.y() + ", " + waypoint.z();
+        String coordinates = waypoint.coordinatesText();
         MutableComponent position = Component.literal("(").withStyle(ChatFormatting.GRAY)
                 .append(Component.literal(Integer.toString(waypoint.x())).withStyle(ChatFormatting.YELLOW))
                 .append(Component.literal(", ").withStyle(ChatFormatting.GRAY))
@@ -48,21 +51,19 @@ public final class WaypointAddFlow {
                 .append(Component.literal(", ").withStyle(ChatFormatting.GRAY))
                 .append(Component.literal(Integer.toString(waypoint.z())).withStyle(ChatFormatting.YELLOW))
                 .append(Component.literal(")").withStyle(ChatFormatting.GRAY));
-        MutableComponent message = Component.translatableWithFallback("waypointer.input.added",
-                "Added %1$s to %2$s at %3$s",
-                Component.translatableWithFallback("waypointer.input.added.waypoint", "Waypoint %s",
-                        label).withStyle(ChatFormatting.AQUA),
+        MutableComponent message = Component.translatable("waypointer.input.added",
+                Component.translatable("waypointer.input.added.waypoint", label).withStyle(ChatFormatting.AQUA),
                 Component.literal("\"" + groupName + "\"").withStyle(ChatFormatting.GREEN),
                 position).withStyle(ChatFormatting.GRAY);
         if (!showChatShareButtons) return message;
         return message
                 .append(Component.literal(" "))
                 .append(chatShareButton(
-                        Component.translatableWithFallback("waypointer.input.share.all", "All"),
+                        Component.translatable("waypointer.input.share.all"),
                         "/ac " + coordinates))
                 .append(Component.literal(" "))
                 .append(chatShareButton(
-                        Component.translatableWithFallback("waypointer.input.share.party", "Party"),
+                        Component.translatable("waypointer.input.share.party"),
                         "/pc " + coordinates));
     }
 

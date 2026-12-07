@@ -10,7 +10,7 @@ public final class StructureRelayProtocol {
     public static final String SOURCE = "relay";
     public static final int MAX_MESSAGE = 16_384;
     public static final long MAX_AGE = 1_000_000_000_000L;
-    private static final Pattern SERVER = Pattern.compile("m(?:ini)?[0-9]{1,6}[a-z]{0,3}");
+    private static final Pattern SERVER = Pattern.compile(CrystalHollowsSidebar.SERVER_ID_PATTERN);
 
     private StructureRelayProtocol() {}
 

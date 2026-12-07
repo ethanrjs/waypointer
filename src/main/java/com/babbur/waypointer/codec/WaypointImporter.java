@@ -1,5 +1,7 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -9,13 +11,12 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 import com.babbur.waypointer.dungeon.data.DungeonRoomCatalogEntry;
+import com.babbur.waypointer.util.HexColor;
 import org.brotli.dec.BrotliInputStream;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -25,8 +26,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
-import java.util.zip.GZIPInputStream;
 
 import static com.babbur.waypointer.util.MathUtil.clampByte;
 
@@ -41,10 +43,11 @@ public final class WaypointImporter {
     static final String FIRMAMENT_ENCODED_PREFIX = "RklSTV9XQVlQT0lOVFMv";
     static final int SOOPY_SHARE_VERSION = 1;
     static final int MAX_TEXT_PAYLOAD_CHARS = 8 * 1024 * 1024;
-    public static final int MAX_DECODED_JSON_CHARS = 8 * 1024 * 1024;
-    static final int MAX_GROUPS_PER_IMPORT = 256;
-    static final int MAX_WAYPOINTS_PER_GROUP = 20_000;
-    static final int MAX_TOTAL_WAYPOINTS_PER_IMPORT = 50_000;
+    /** The most UTF-8 bytes a Base64, gzip or Brotli wrapper may unpack to. */
+    public static final int MAX_DECODED_JSON_BYTES = 8 * 1024 * 1024;
+    static final int MAX_GROUPS_PER_IMPORT = ShareLimits.MAX_ROUTES;
+    static final int MAX_WAYPOINTS_PER_GROUP = ShareLimits.MAX_WAYPOINTS_PER_ROUTE;
+    static final int MAX_TOTAL_WAYPOINTS_PER_IMPORT = ShareLimits.MAX_TOTAL_WAYPOINTS;
     private static final int MAX_NATIVE_REPAIR_CANDIDATES = 4;
     private static final int MAX_JSON_REPAIR_CANDIDATES = 16;
     private static final String DEFAULT_IMPORTED_ROUTE_NAME = "Imported Route";
@@ -97,15 +100,15 @@ public final class WaypointImporter {
         }
     }
 
-    private WaypointImporter() {}
-
     private static final ThreadLocal<Boolean> RELATIVE_IMPORT = ThreadLocal.withInitial(() -> false);
+
+    private WaypointImporter() {}
 
     /**
      * Runs {@code decode} for a relative import (/wp import relative), where routes are placed
      * from the player's position, so shares that only carry offsets (Firmament relative) are accepted.
      */
-    public static <T> T relativeImport(java.util.function.Supplier<T> decode) {
+    public static <T> T relativeImport(Supplier<T> decode) {
         boolean previous = RELATIVE_IMPORT.get();
         RELATIVE_IMPORT.set(true);
         try {
@@ -123,17 +126,18 @@ public final class WaypointImporter {
         if (payload == null) throw new IllegalArgumentException("null payload");
         String trimmed = stripMarkdownCodeFence(payload);
         enforceTextPayloadLimit(trimmed);
-        String fallbackRouteName = defaultImportedRouteName == null
-                || defaultImportedRouteName.isBlank()
-                ? DEFAULT_IMPORTED_ROUTE_NAME
-                : defaultImportedRouteName;
+        String fallbackRouteName = WaypointCodec.Options.sanitizeLabel(defaultImportedRouteName);
+        if (fallbackRouteName.isEmpty()) fallbackRouteName = DEFAULT_IMPORTED_ROUTE_NAME;
 
         IllegalArgumentException originalFailure;
         try {
             return importAnyCore(trimmed, fallbackRouteName);
         } catch (RuntimeException e) {
             originalFailure = normalizedImportFailure(e);
-            if (isSkysoftPayload(trimmed)) throw originalFailure;
+            // A code that decoded but holds nothing (or too much) does not get better by repair.
+            if (originalFailure instanceof EmptyShareException || isSkysoftPayload(trimmed)) {
+                throw originalFailure;
+            }
         }
 
         IllegalArgumentException repairFailure = null;
@@ -175,9 +179,8 @@ public final class WaypointImporter {
         if (trimmed.startsWith(SkysoftWaypointImporter.PREFIX)) {
             return checkedImport(SkysoftWaypointImporter.decodeShare(trimmed));
         }
-        if (V11Codec.isPayload(trimmed)) {
-            return importV11(V11Codec.decode(trimmed));
-        }
+        V11Codec.Decoded v11 = V11Codec.decodeIfPayload(trimmed);
+        if (v11 != null) return importV11(v11);
         if (RouteLibraryCodec.isPayload(trimmed)) {
             RouteLibraryCodec.Decoded decoded = RouteLibraryCodec.decode(trimmed);
             List<WaypointGroup> groups = decoded.groups();
@@ -228,28 +231,29 @@ public final class WaypointImporter {
             return checkedImport(importJson(trimmed, defaultImportedRouteName));
         }
 
-        String unwrapped = null;
-        try {
-            unwrapped = decodeBase64Gzip(trimmed);
-        } catch (Exception ignore) {
+        // Base64 (gzipped or not) around JSON. Only the unwrapping may fail quietly: once the text
+        // unwraps to JSON, that JSON's own import errors are the ones reported.
+        String unwrapped = tryUnwrapBase64Json(trimmed);
+        if (unwrapped != null) return checkedImport(importJson(unwrapped, defaultImportedRouteName));
 
-        }
-        if (unwrapped != null && looksLikeJson(unwrapped)) {
-            return checkedImport(importJson(unwrapped, defaultImportedRouteName));
-        }
-
-        unwrapped = null;
-        try {
-            unwrapped = decodeBase64Utf8(trimmed);
-        } catch (Exception ignore) {
-
-        }
-        if (unwrapped != null && looksLikeJson(unwrapped)) {
-            return checkedImport(importJson(unwrapped, defaultImportedRouteName));
-        }
-
-        throw new IllegalArgumentException(
+        throw new UnrecognizedShareException(
                 "unrecognized waypoint payload (tried Waypointer, Skyblocker, Skytils, SkyHanni, Soopy, Firmament, Skysoft, JSON)");
+    }
+
+    private static String tryUnwrapBase64Json(String text) {
+        try {
+            String gunzipped = decodeBase64Gzip(text);
+            if (looksLikeJson(gunzipped)) return gunzipped;
+        } catch (IOException | IllegalArgumentException notGzippedBase64) {
+            // Try plain Base64 next.
+        }
+        try {
+            String decoded = decodeBase64Utf8(text);
+            if (looksLikeJson(decoded)) return decoded;
+        } catch (IllegalArgumentException notBase64) {
+            // Not Base64 at all.
+        }
+        return null;
     }
 
     static ImportResult importV11(V11Codec.Decoded decoded) {
@@ -292,9 +296,7 @@ public final class WaypointImporter {
                         + totalWaypoints + " > " + MAX_TOTAL_WAYPOINTS_PER_IMPORT + ")");
             }
         }
-        if (totalWaypoints == 0) {
-            throw new IllegalArgumentException("import contained no waypoints");
-        }
+        if (totalWaypoints == 0) throw new EmptyShareException();
         return new ImportResult(result.source(), List.copyOf(groups),
                 result.label() == null ? "" : result.label(), result.libraryMetadata());
     }
@@ -890,6 +892,8 @@ public final class WaypointImporter {
                 source = hasNullCoordinatePlaceholder(waypoints) ? Source.SOOPY : Source.SKYHANNI;
 
             } else if (obj.has("categories") && obj.get("categories").isJsonArray()) {
+                // Raw category lists import as routes (sequence), like every other imported route;
+                // the current prefixed Skytils export is read as unordered waypoints instead.
                 for (JsonElement el : obj.getAsJsonArray("categories")) {
                     if (el.isJsonObject()) groups.add(parseGroup(el.getAsJsonObject()));
                 }
@@ -1037,13 +1041,9 @@ public final class WaypointImporter {
         }
         String hex = json.get("color").getAsString().trim();
         if (hex.startsWith("#")) hex = hex.substring(1);
+        // Odin writes RRGGBBAA; the alpha byte is dropped.
         if (hex.length() == 8) hex = hex.substring(0, 6);
-        if (hex.length() != 6) return Waypoint.DEFAULT_COLOR;
-        try {
-            return Integer.parseInt(hex, 16) & 0xFFFFFF;
-        } catch (NumberFormatException e) {
-            return Waypoint.DEFAULT_COLOR;
-        }
+        return hex.length() == 6 ? HexColor.parseRgbDigits(hex, Waypoint.DEFAULT_COLOR) : Waypoint.DEFAULT_COLOR;
     }
 
     private static String odinWaypointName(JsonObject json) {
@@ -1263,14 +1263,10 @@ public final class WaypointImporter {
                 if (c.getAsJsonPrimitive().isNumber()) return c.getAsInt() & 0xFFFFFF;
                 String s = c.getAsString().trim();
                 if (s.startsWith("#")) s = s.substring(1);
-                if (s.contains(":")) {
-                    int color = parseSkytilsColor(s);
-                    return color < 0 ? Waypoint.DEFAULT_COLOR : color;
-                }
-                try {
-                    long argb = Long.parseLong(s, 16);
-                    if (argb >= Integer.MIN_VALUE && argb <= 0xFFFF_FFFFL) return (int) (argb & 0xFFFFFF);
-                } catch (NumberFormatException ignored) {   }
+                if (s.contains(":")) return parseSkytilsColor(s);
+                // RGB or ARGB: the low 24 bits are the colour, whatever the alpha byte holds.
+                OptionalInt argb = HexColor.parseDigits(s);
+                if (argb.isPresent()) return argb.getAsInt() & 0xFFFFFF;
             }
         }
         if (o.has("colorComponents") && o.get("colorComponents").isJsonArray()) {
@@ -1293,18 +1289,15 @@ public final class WaypointImporter {
         return Waypoint.DEFAULT_COLOR;
     }
 
+    /** Skytils colour strings: {@code chroma:alpha:red:green:blue}, each part in hex. */
     private static int parseSkytilsColor(String s) {
-
         String[] parts = s.split(":");
-        if (parts.length < 5) return -1;
-        try {
-            int r = Integer.parseInt(parts[2], 16);
-            int gV = Integer.parseInt(parts[3], 16);
-            int b = Integer.parseInt(parts[4], 16);
-            return ((r & 0xFF) << 16) | ((gV & 0xFF) << 8) | (b & 0xFF);
-        } catch (NumberFormatException ignored) {
-            return -1;
-        }
+        if (parts.length < 5) return Waypoint.DEFAULT_COLOR;
+        OptionalInt r = HexColor.parseDigits(parts[2]);
+        OptionalInt g = HexColor.parseDigits(parts[3]);
+        OptionalInt b = HexColor.parseDigits(parts[4]);
+        if (r.isEmpty() || g.isEmpty() || b.isEmpty()) return Waypoint.DEFAULT_COLOR;
+        return ((r.getAsInt() & 0xFF) << 16) | ((g.getAsInt() & 0xFF) << 8) | (b.getAsInt() & 0xFF);
     }
 
     private static boolean isByteColor(JsonObject o) {
@@ -1352,42 +1345,23 @@ public final class WaypointImporter {
     }
 
     static String decodeBase64Gzip(String s) throws IOException {
-        byte[] data = decodeBase64Bytes(s);
-        try (GZIPInputStream in = new GZIPInputStream(new ByteArrayInputStream(data))) {
-            return readUtf8WithLimit(in);
-        }
+        return Compression.gunzipUtf8(decodeBase64Bytes(s), MAX_DECODED_JSON_BYTES);
     }
 
     private static String decodeBase64Brotli(String s) throws IOException {
         byte[] data = decodeBase64Bytes(s);
         try (BrotliInputStream in = new BrotliInputStream(new ByteArrayInputStream(data))) {
-            return readUtf8WithLimit(in);
+            return Compression.readUtf8(in, MAX_DECODED_JSON_BYTES);
         }
     }
 
     private static String decodeBase64Utf8(String s) {
         byte[] data = decodeBase64Bytes(s);
-        if (data.length > MAX_DECODED_JSON_CHARS) {
+        if (data.length > MAX_DECODED_JSON_BYTES) {
             throw new IllegalArgumentException("decoded waypoint JSON is too large (max "
-                    + MAX_DECODED_JSON_CHARS + " bytes)");
+                    + MAX_DECODED_JSON_BYTES + " bytes)");
         }
         return new String(data, StandardCharsets.UTF_8);
-    }
-
-    private static String readUtf8WithLimit(InputStream in) throws IOException {
-        byte[] buffer = new byte[8192];
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        int total = 0;
-        int read;
-        while ((read = in.read(buffer)) >= 0) {
-            total += read;
-            if (total > MAX_DECODED_JSON_CHARS) {
-                throw new IllegalArgumentException("decoded waypoint JSON is too large (max "
-                        + MAX_DECODED_JSON_CHARS + " bytes)");
-            }
-            out.write(buffer, 0, read);
-        }
-        return out.toString(StandardCharsets.UTF_8);
     }
 
     private static byte[] decodeBase64Bytes(String s) {

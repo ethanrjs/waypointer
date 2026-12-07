@@ -1,10 +1,7 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.screen.settings.SettingsCatalog;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
@@ -24,20 +21,14 @@ public final class ConfigImportConfirmation {
         Objects.requireNonNull(completion, "completion");
 
         int changedSettings = SettingsCatalog.countImportedSettings(current, imported);
-        Minecraft minecraft = Minecraft.getInstance();
-        ConfirmScreen confirmScreen = new ConfirmScreen(
-                confirmed -> {
-                    Outcome outcome = complete(current, imported, confirmed);
-                    MinecraftCompat.setScreen(minecraft, parent);
-                    completion.accept(outcome);
-                },
+        ConfirmDialogScreen.askEither(parent,
                 Component.translatable("waypointer.screen.settings.config.confirm.title"),
                 Component.translatable(changedSettings == 1
                         ? "waypointer.screen.settings.config.confirm.one"
                         : "waypointer.screen.settings.config.confirm.many", changedSettings),
                 Component.translatable("waypointer.screen.settings.config.import_settings"),
-                Component.translatable("gui.cancel"));
-        MinecraftCompat.setScreen(minecraft, confirmScreen);
+                Icons.Icon.DOWNLOAD, false,
+                confirmed -> completion.accept(complete(current, imported, confirmed)));
     }
 
     public static Outcome complete(WaypointerConfig current, WaypointerConfig imported,

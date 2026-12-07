@@ -1,6 +1,5 @@
 package com.babbur.waypointer.input;
 
-import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -28,7 +27,9 @@ final class WaypointEditPicker {
         if (manager == null || config == null) return null;
 
         ClientLevel level = mc.level;
-        Vec3 origin = MinecraftCompat.mainCamera(mc.gameRenderer).position();
+        // The player's eye and view, like block placement: in front-facing third person the camera
+        // looks back at the player, so its position and the player's view vector disagree.
+        Vec3 origin = mc.player.getEyePosition();
         Vec3 direction = normalized(mc.player.getViewVector(1.0F));
         if (direction == null) return null;
 

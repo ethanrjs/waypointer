@@ -3,16 +3,13 @@ package com.babbur.waypointer.config;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -40,23 +37,22 @@ class V10ConfigShareNormalizationTest {
 
     @Test
     void acceptsCodesThatCarryValuesTheReceiverNormalises() throws Exception {
-        WaypointerConfig saved = WaypointerConfig.fromJson("""
-                {"tracerOpacity":2.55,"chatCoordSenderBlacklist":[" Foo ","foo"]}
-                """);
-        byte[] unnormalised = wire(saved);
-        assertTrue(!acceptedByStrictReceivers(unnormalised));
-        WaypointerConfig received = V10ConfigBodyCodec.decode(unnormalised);
-        assertEquals(1.0, received.tracerOpacity());
-        assertTrue(received.chatCoordSenderBlacklist().isEmpty());
+        int tracerOpacityTag = 7;
+        int eightBytes = 2;
+        long bits = Double.doubleToLongBits(2.55);
+        int[] value = new int[Double.BYTES];
+        for (int i = 0; i < value.length; i++) value[i] = (int) (bits >>> (56 - 8 * i)) & 0xFF;
+        byte[] unnormalised = bytes((tracerOpacityTag << 2) | eightBytes, value);
+
+        assertFalse(acceptedByStrictReceivers(unnormalised));
+        assertEquals(1.0, V10ConfigBodyCodec.decode(unnormalised).tracerOpacity());
     }
 
     @Test
     void everySavedValueSharesToACodeEveryVersionAccepts() throws Exception {
         List<String> refused = new ArrayList<>();
-        for (Field field : WaypointerConfig.class.getDeclaredFields()) {
-            if (Modifier.isStatic(field.getModifiers())) continue;
-            field.setAccessible(true);
-            for (Object value : edgeValues(field.getType())) {
+        for (ConfigInvariantTest.Persisted field : ConfigInvariantTest.persistedFields()) {
+            for (Object value : edgeValues(field.type())) {
                 WaypointerConfig config = WaypointerConfig.configCodeBaseline();
                 field.set(config, value instanceof List<?> list ? new ArrayList<>(list) : value);
                 byte[] body;
@@ -67,9 +63,9 @@ class V10ConfigShareNormalizationTest {
                 }
                 try {
                     V10ConfigBodyCodec.decode(body);
-                    if (!acceptedByStrictReceivers(body)) refused.add(field.getName() + "=" + value + " (1.15.0)");
+                    if (!acceptedByStrictReceivers(body)) refused.add(field.name() + "=" + value + " (1.15.0)");
                 } catch (IOException | RuntimeException failure) {
-                    refused.add(field.getName() + "=" + value + ": " + failure.getMessage());
+                    refused.add(field.name() + "=" + value + ": " + failure.getMessage());
                 }
             }
         }
@@ -131,16 +127,7 @@ class V10ConfigShareNormalizationTest {
         return Arrays.equals(body, wire(V10ConfigBodyCodec.decode(body)));
     }
 
-    private static byte[] wire(WaypointerConfig config) throws Exception {
-        Method fields = V10ConfigBodyCodec.class.getDeclaredMethod("encodeWireFields", WaypointerConfig.class);
-        fields.setAccessible(true);
-        Method write = V10ConfigBodyCodec.class.getDeclaredMethod("writeBody", List.class);
-        write.setAccessible(true);
-        try {
-            return (byte[]) write.invoke(null, fields.invoke(null, config));
-        } catch (InvocationTargetException failure) {
-            if (failure.getCause() instanceof Exception cause) throw cause;
-            throw failure;
-        }
+    private static byte[] wire(WaypointerConfig config) throws IOException {
+        return V10ConfigBodyCodec.encodeAsStored(config);
     }
 }

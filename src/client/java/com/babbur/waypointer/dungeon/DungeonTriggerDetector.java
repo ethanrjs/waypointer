@@ -20,6 +20,7 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 
 public final class DungeonTriggerDetector {
 
@@ -28,7 +29,9 @@ public final class DungeonTriggerDetector {
     private static final double ITEM_PICKUP_PLAYER_RANGE_SQ = 36.0;
     private static final double ETHERWARP_JUMP_DISTANCE_SQ = 4.0;
     private static final long ETHERWARP_ARM_WINDOW_MS = 1_500L;
+    /** Secret bats die with a quiet death sound; other bats are louder. */
     private static final float SECRET_BAT_SOUND_VOLUME = 0.1f;
+    private static final float SOUND_VOLUME_TOLERANCE = 0.001f;
 
     private static final List<String> SECRET_ITEM_NAMES = List.of(
             "health potion", "healing potion", "healing viii", "healing 8",
@@ -46,9 +49,9 @@ public final class DungeonTriggerDetector {
     public DungeonTriggerDetector(DungeonStateTracker tracker,
                                   DungeonConfig config,
                                   ActiveGroupManager manager) {
-        this.tracker = tracker;
-        this.config = config;
-        this.manager = manager;
+        this.tracker = Objects.requireNonNull(tracker, "tracker");
+        this.config = Objects.requireNonNull(config, "config");
+        this.manager = Objects.requireNonNull(manager, "manager");
     }
 
     public void install() {
@@ -65,7 +68,7 @@ public final class DungeonTriggerDetector {
     }
 
     private boolean inCatacombs() {
-        return tracker.inDungeon() && (config == null || config.enabled());
+        return tracker.inDungeon() && config.enabled();
     }
 
     private void onUseItem(ItemStack held, boolean sneaking) {
@@ -106,7 +109,6 @@ public final class DungeonTriggerDetector {
         }
         advanceCurrentAction(
                 Waypoint.FLAG_DUNGEON_ITEM, entity.getX(), entity.getY(), entity.getZ());
-
     }
 
     private void onItemPickup(int collectorId, String itemName, double x, double y, double z) {
@@ -126,13 +128,13 @@ public final class DungeonTriggerDetector {
     }
 
     private void onSoundPacket(SoundEvent sound, float volume, double x, double y, double z) {
-        if (volume != SECRET_BAT_SOUND_VOLUME) return;
-        if (sound != SoundEvents.BAT_HURT && sound != SoundEvents.BAT_DEATH) return;
-        if (!inCatacombs()) return;
-        if (sound == SoundEvents.BAT_DEATH) {
-            advanceCurrentAction(Waypoint.FLAG_DUNGEON_BAT, x, y, z);
-        }
+        if (!isSecretBatDeath(sound, volume) || !inCatacombs()) return;
+        advanceCurrentAction(Waypoint.FLAG_DUNGEON_BAT, x, y, z);
+    }
 
+    static boolean isSecretBatDeath(SoundEvent sound, float volume) {
+        return sound == SoundEvents.BAT_DEATH
+                && Math.abs(volume - SECRET_BAT_SOUND_VOLUME) <= SOUND_VOLUME_TOLERANCE;
     }
 
     private void onTick(Minecraft client) {
@@ -146,7 +148,6 @@ public final class DungeonTriggerDetector {
     }
 
     private void advanceCurrentAction(int actionFlag, double x, double y, double z) {
-        if (manager == null) return;
         for (WaypointGroup group : manager.activeGroups()) {
             if (DungeonStepProgress.appliesTo(group)) {
                 int index = nearestStepAction(group, actionFlag, x, y, z);

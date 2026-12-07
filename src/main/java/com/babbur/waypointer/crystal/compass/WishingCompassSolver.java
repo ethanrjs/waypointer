@@ -4,6 +4,7 @@ import com.babbur.waypointer.crystal.CrystalHollowsGeometry;
 import com.babbur.waypointer.crystal.CrystalHollowsZone;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
@@ -18,7 +19,8 @@ public final class WishingCompassSolver {
     public static final double MIN_USE_DISTANCE = 8.0;
     public static final double MIN_PAIR_ANGLE_DEGREES = 3.0;
     public static final double MAX_SOLUTION_GAP = 25.0;
-    public static final double HIGH_CONFIDENCE_GAP = 8.0;
+    /** A nearly parallel pair is trusted only while its two rays pass this close. */
+    public static final double PARALLEL_PAIR_MAX_GAP = 8.0;
     public static final int MAX_RAYS = 4;
 
     public enum State {
@@ -45,15 +47,9 @@ public final class WishingCompassSolver {
         SOLVED
     }
 
-    public enum SolutionConfidence {
-        HIGH,
-        LOW
-    }
-
     public record SolveResult(
             Vec3d solution,
             double gap,
-            SolutionConfidence confidence,
             Set<WishingCompassTarget> targets,
             CompassRay firstRay,
             CompassRay secondRay) {
@@ -78,7 +74,13 @@ public final class WishingCompassSolver {
 
     private record CapturedRay(CompassRay ray, Set<WishingCompassTarget> candidates,
                                Map<Crystal, CrystalState> crystals) {}
+    /** {@code angle} is the pair's crossing angle, 0 to 90 degrees. */
     private record Pair(CapturedRay first, CapturedRay second, double angle) {}
+    private record Attempt(SolverEvent failure, SolveResult result) {
+        static Attempt failed(SolverEvent failure) {
+            return new Attempt(failure, null);
+        }
+    }
 
     private final LongSupplier clock;
     private final List<CapturedRay> rays = new ArrayList<>();
@@ -210,63 +212,69 @@ public final class WishingCompassSolver {
     }
 
     private void solveBestPair() {
-        Pair best = null;
+        List<Pair> pairs = new ArrayList<>();
         for (int firstIndex = 0; firstIndex < rays.size(); firstIndex++) {
             CapturedRay first = rays.get(firstIndex);
             for (int secondIndex = firstIndex + 1; secondIndex < rays.size(); secondIndex++) {
                 CapturedRay second = rays.get(secondIndex);
                 if (!pairEligible(first, second)) continue;
-                double angle = CompassMath.angleDegrees(first.ray(), second.ray());
-                if (best == null || angle > best.angle()) best = new Pair(first, second, angle);
+                pairs.add(new Pair(first, second,
+                        crossingAngle(CompassMath.angleDegrees(first.ray(), second.ray()))));
             }
         }
-        if (best == null) {
+        if (pairs.isEmpty()) {
             state = State.NEED_SECOND_USE;
             emit(SolverEvent.NEED_SECOND_USE, rays.getLast().ray(), null);
             return;
         }
-        Optional<CompassMath.ClosestPoints> closest =
-                CompassMath.closestPoints(best.first().ray(), best.second().ray());
-        if (closest.isEmpty()) {
-            state = State.NEED_SECOND_USE;
-            emit(SolverEvent.NEARLY_PARALLEL, rays.getLast().ray(), null);
-            return;
+        // Best conditioned pair first; a pair that fails its checks gives way to the next one.
+        pairs.sort(Comparator.<Pair>comparingDouble(Pair::angle).reversed());
+        SolverEvent failure = null;
+        for (Pair pair : pairs) {
+            Attempt attempt = solve(pair);
+            if (attempt.result() != null) {
+                lastResult = attempt.result();
+                state = State.SOLVED;
+                emit(SolverEvent.SOLVED, rays.getLast().ray(), lastResult);
+                return;
+            }
+            if (failure == null) failure = attempt.failure();
         }
+        state = failure == SolverEvent.NEARLY_PARALLEL ? State.NEED_SECOND_USE : State.FAILED;
+        emit(failure, rays.getLast().ray(), null);
+    }
+
+    /**
+     * The angle two lines cross at, 0 to 90 degrees. Rays that point at each other are as badly
+     * conditioned as rays that run side by side, so 179 degrees counts as 1.
+     */
+    static double crossingAngle(double angleDegrees) {
+        return Math.min(angleDegrees, 180.0 - angleDegrees);
+    }
+
+    private static Attempt solve(Pair pair) {
+        CompassRay first = pair.first().ray();
+        CompassRay second = pair.second().ray();
+        Optional<CompassMath.ClosestPoints> closest = CompassMath.closestPoints(first, second);
+        if (closest.isEmpty()) return Attempt.failed(SolverEvent.NEARLY_PARALLEL);
         CompassMath.ClosestPoints points = closest.orElseThrow();
-        if (best.angle() < MIN_PAIR_ANGLE_DEGREES && points.gap() > HIGH_CONFIDENCE_GAP) {
-            state = State.NEED_SECOND_USE;
-            emit(SolverEvent.NEARLY_PARALLEL, rays.getLast().ray(), null);
-            return;
+        double gap = points.gap();
+        if (pair.angle() < MIN_PAIR_ANGLE_DEGREES && gap > PARALLEL_PAIR_MAX_GAP) {
+            return Attempt.failed(SolverEvent.NEARLY_PARALLEL);
         }
         Vec3d solution = points.midpoint();
-        if (best.first().ray().direction().dot(solution.subtract(best.first().ray().origin())) <= 0.0
-                || best.second().ray().direction().dot(
-                        solution.subtract(best.second().ray().origin())) <= 0.0) {
-            state = State.FAILED;
-            emit(SolverEvent.INVALID_BEHIND_RAY, rays.getLast().ray(), null);
-            return;
+        if (first.direction().dot(solution.subtract(first.origin())) <= 0.0
+                || second.direction().dot(solution.subtract(second.origin())) <= 0.0) {
+            return Attempt.failed(SolverEvent.INVALID_BEHIND_RAY);
         }
         if (!CrystalHollowsGeometry.insideHollows(solution.x(), solution.y(), solution.z())) {
-            state = State.FAILED;
-            emit(SolverEvent.INVALID_OUTSIDE_HOLLOWS, rays.getLast().ray(), null);
-            return;
+            return Attempt.failed(SolverEvent.INVALID_OUTSIDE_HOLLOWS);
         }
-        double gap = points.gap();
-        if (gap > MAX_SOLUTION_GAP) {
-            state = State.FAILED;
-            emit(SolverEvent.INVALID_LARGE_GAP, rays.getLast().ray(), null);
-            return;
-        }
+        if (gap > MAX_SOLUTION_GAP) return Attempt.failed(SolverEvent.INVALID_LARGE_GAP);
         EnumSet<WishingCompassTarget> resolved = CompassTargetResolver.resolve(
-                solution, effectiveZone(best.first().ray().zone(), best.second().ray().zone()),
-                best.second().crystals(), best.second().candidates());
-        SolutionConfidence confidence = gap <= HIGH_CONFIDENCE_GAP
-                ? SolutionConfidence.HIGH
-                : SolutionConfidence.LOW;
-        lastResult = new SolveResult(solution, gap, confidence, resolved,
-                best.first().ray(), best.second().ray());
-        state = State.SOLVED;
-        emit(SolverEvent.SOLVED, rays.getLast().ray(), lastResult);
+                solution, effectiveZone(first.zone(), second.zone()),
+                pair.second().crystals(), pair.second().candidates());
+        return new Attempt(null, new SolveResult(solution, gap, resolved, first, second));
     }
 
     public static boolean zonesCompatible(CrystalHollowsZone first, CrystalHollowsZone second) {

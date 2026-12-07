@@ -1,7 +1,9 @@
 package com.babbur.waypointer.screen;
 
+import java.util.List;
 import com.babbur.waypointer.catalog.CatalogPublishResult;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -83,13 +85,13 @@ class RoutePublishUiStateTest {
             long attempt) {
         return new CatalogPublishSession.Snapshot(
                 phase, null, result, payload, null,
-                false, false, false, attempt);
+                false, false, false, false, attempt);
     }
 
     private static CatalogPublishResult result() {
         return new CatalogPublishResult(new CatalogRouteSummary(
                 "AAAAAAAAAAAAAAAAAAAAAA", "Route", "Description", "Tester", "", false,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1,
-                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA"), "manage-token");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1,
+                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA", List.of(), "", "", false));
     }
 }

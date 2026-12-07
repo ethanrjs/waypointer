@@ -68,8 +68,11 @@ public record CrystalHollowsMinimapLayout(int x, int y, int size, boolean naviga
     public Rect nucleus() {
         int cx = project(CrystalHollowsGeometry.NUCLEUS_CENTRE_X);
         int cy = project(CrystalHollowsGeometry.NUCLEUS_CENTRE_Z);
-        int radius = Math.min(Math.min(cx - project(462), project(564) - cx),
-                Math.min(cy - project(461), project(565) - cy));
+        int radius = Math.min(
+                Math.min(cx - project(CrystalHollowsGeometry.NUCLEUS_MIN_X),
+                        project(CrystalHollowsGeometry.NUCLEUS_MAX_X) - cx),
+                Math.min(cy - project(CrystalHollowsGeometry.NUCLEUS_MIN_Z),
+                        project(CrystalHollowsGeometry.NUCLEUS_MAX_Z) - cy));
         int diameter = radius * 2 + (size & 1);
         return new Rect(mapX() + (size - diameter) / 2, mapY() + (size - diameter) / 2,
                 diameter, diameter);

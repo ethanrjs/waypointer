@@ -2,17 +2,15 @@ package com.babbur.waypointer.render.gpu;
 
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.render.WaypointerRenderPipelines;
-import com.mojang.blaze3d.pipeline.BlendFunction;
-import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.DepthStencilState;
 import com.mojang.blaze3d.pipeline.RenderPipeline;
-import com.mojang.blaze3d.platform.CompareOp;
-import net.minecraft.client.renderer.RenderPipelines;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import net.minecraft.client.renderer.blockentity.BeaconRenderer;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -35,13 +33,8 @@ public final class OverlayPipelines {
         }
     }
 
-    private static final DepthStencilState NO_DEPTH_TEST =
-            new DepthStencilState(CompareOp.ALWAYS_PASS, false);
-    private static final DepthStencilState DEPTH_TESTED =
-            new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false);
-
     private final Map<RenderType, MeshBucket> bucketsByRenderType = new IdentityHashMap<>();
-    private final Map<PipelineKey, Slot> slots = new HashMap<>();
+    final Map<PipelineKey, Slot> slots = new HashMap<>();
 
     private OverlayPipelines() {}
 
@@ -93,13 +86,18 @@ public final class OverlayPipelines {
         return slots.computeIfAbsent(PipelineKey.from(bucket), OverlayPipelines::buildSlot);
     }
 
+    /** Builds the pipelines these buckets draw with now, so none is first built while drawing. */
+    void prepare(Iterable<MeshBucket> buckets) {
+        for (MeshBucket bucket : buckets) slot(bucket);
+    }
+
     boolean refreshVertexLayouts() {
         boolean changed = false;
         for (var entry : slots.entrySet()) {
             Slot old = entry.getValue();
-            Object format = VertexLayoutCompat.formatIdentity(old.inWorld());
+            Object format = formatIdentity(old.inWorld());
             if (format == old.formatIdentity()) continue;
-            MeshLayout layout = VertexLayoutCompat.describe(old.inWorld());
+            MeshLayout layout = describeLayout(old.inWorld());
             entry.setValue(new Slot(old.inWorld(), old.postWorld(), layout, format));
             changed |= !layout.equals(old.layout());
         }
@@ -133,32 +131,45 @@ public final class OverlayPipelines {
         String suffix = (key.depthTested() ? "depth" : "through") + (key.smooth() ? "_smooth" : "");
         RenderPipeline inWorld = build(key, "gpu/" + key.kind().name().toLowerCase(Locale.ROOT) + "_" + suffix);
         RenderPipeline postWorld = build(key, "gpu_post/" + key.kind().name().toLowerCase(Locale.ROOT) + "_" + suffix);
-        MeshLayout layout = VertexLayoutCompat.describe(inWorld);
-        return new Slot(inWorld, postWorld, layout, VertexLayoutCompat.formatIdentity(inWorld));
+        MeshLayout layout = describeLayout(inWorld);
+        return new Slot(inWorld, postWorld, layout, formatIdentity(inWorld));
     }
 
     private static RenderPipeline build(PipelineKey key, String path) {
-        DepthStencilState depth = key.depthTested() ? DEPTH_TESTED : NO_DEPTH_TEST;
+        DepthStencilState depth = key.depthTested()
+                ? WaypointerRenderPipelines.DEPTH_TESTED : WaypointerRenderPipelines.NO_DEPTH_TEST;
         Identifier location = Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, path);
         return switch (key.kind()) {
             case LINES -> WaypointerRenderPipelines.buildLinesPipeline(location, depth, key.smooth());
-            case QUADS -> RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
-                    .withLocation(location)
-                    .withDepthStencilState(depth)
-                    .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                    .withCull(false)
-                    .build();
-            case BEAM -> RenderPipeline.builder(RenderPipelines.BEACON_BEAM_SNIPPET)
-                    .withLocation(location)
-                    .withDepthStencilState(depth)
-                    .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                    .build();
-            case PAINTED -> RenderPipeline.builder(RenderPipelines.BEACON_BEAM_SNIPPET)
-                    .withLocation(location)
-                    .withDepthStencilState(depth)
-                    .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                    .withCull(true)
-                    .build();
+            case QUADS -> WaypointerRenderPipelines.buildQuadsPipeline(location, depth);
+            case BEAM, PAINTED -> WaypointerRenderPipelines.buildTexturedQuadsPipeline(location, depth, true);
         };
+    }
+
+    /** What identifies a pipeline's vertex format; a shader pack can swap it at runtime. */
+    private static Object formatIdentity(RenderPipeline pipeline) {
+        return pipeline.getVertexFormatBinding(0);
+    }
+
+    /** The byte layout of a pipeline's vertex format, by attribute. */
+    private static MeshLayout describeLayout(RenderPipeline pipeline) {
+        var format = pipeline.getVertexFormatBinding(0);
+        Map<MeshLayout.Attribute, Integer> attributes = new EnumMap<>(MeshLayout.Attribute.class);
+        for (var element : format.getElements()) {
+            MeshLayout.Attribute attribute = attribute(element.name());
+            if (attribute != null) attributes.put(attribute, element.offset());
+        }
+        return new MeshLayout(format.getVertexSize(), attributes);
+    }
+
+    private static MeshLayout.Attribute attribute(String semanticName) {
+        if (DefaultVertexFormat.POSITION_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.POSITION;
+        if (DefaultVertexFormat.COLOR_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.COLOR;
+        if (DefaultVertexFormat.UV0_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.UV0;
+        if (DefaultVertexFormat.UV1_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.UV1;
+        if (DefaultVertexFormat.UV2_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.UV2;
+        if (DefaultVertexFormat.NORMAL_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.NORMAL;
+        if (DefaultVertexFormat.LINE_WIDTH_SEMANTIC_NAME.equals(semanticName)) return MeshLayout.Attribute.LINE_WIDTH;
+        return null;
     }
 }

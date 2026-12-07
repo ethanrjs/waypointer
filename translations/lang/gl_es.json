@@ -56,7 +56,6 @@
   "waypointer.screen.appearance.inherit": "Herdar",
   "waypointer.screen.appearance.inherit.tooltip": "Definido aquí. Preme para usar %1$s de %2$s.",
   "waypointer.screen.appearance.reset": "Restablecer aspecto",
-  "waypointer.screen.appearance.reset.confirm": "Preme de novo para restablecer",
   "waypointer.screen.appearance.editing": "Editando: %s",
   "waypointer.screen.appearance.everywhere": "En todas partes",
   "waypointer.screen.appearance.set_count": "%s definidos",

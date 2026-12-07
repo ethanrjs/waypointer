@@ -197,6 +197,35 @@ class WishingCompassSolverTest {
         assertTrue(events(solver).contains(WishingCompassSolver.SolverEvent.NEED_SECOND_USE));
     }
 
+    @Test
+    void aRayPointingBackAlongAnEarlierOneDoesNotBlockACrossingRay() {
+        WishingCompassSolver solver = solverWithAllMissing();
+        Vec3d target = new Vec3d(400, 100, 400);
+        Vec3d firstUse = new Vec3d(350, 100, 400);
+        Vec3d along = target.subtract(firstUse.add(new Vec3d(0.3, 1.5, 0.2))).normalize();
+        capture(solver, firstUse, target, CrystalHollowsZone.JUNGLE, 1_000);
+        captureDirection(solver, firstUse.add(along.scale(100)), along.scale(-1),
+                CrystalHollowsZone.JUNGLE, 2_000);
+        assertTrue(solver.lastResult().isEmpty(), "two rays on one line cross nowhere");
+        capture(solver, new Vec3d(400, 100, 350), target, CrystalHollowsZone.JUNGLE, 3_000);
+        assertEquals(WishingCompassSolver.State.SOLVED, solver.state());
+        assertTrue(solver.lastResult().orElseThrow().solution().distanceTo(target) < 2);
+    }
+
+    @Test
+    void aPairThatFailsItsChecksGivesWayToTheNextPair() {
+        WishingCompassSolver solver = solverWithAllMissing();
+        Vec3d target = new Vec3d(400, 100, 400);
+        captureDirection(solver, new Vec3d(380, 100, 300), new Vec3d(0, 0, -1),
+                CrystalHollowsZone.JUNGLE, 1_000);
+        solver.drainOutcomes();
+        capture(solver, new Vec3d(350, 100, 400), target, CrystalHollowsZone.JUNGLE, 2_000);
+        assertTrue(events(solver).contains(WishingCompassSolver.SolverEvent.INVALID_BEHIND_RAY));
+        capture(solver, new Vec3d(350, 100, 430), target, CrystalHollowsZone.JUNGLE, 3_000);
+        assertEquals(WishingCompassSolver.State.SOLVED, solver.state());
+        assertTrue(solver.lastResult().orElseThrow().solution().distanceTo(target) < 2);
+    }
+
     private static void capture(WishingCompassSolver solver, Vec3d use, Vec3d target,
                                 CrystalHollowsZone zone, long start) {
         Vec3d first = use.add(new Vec3d(0.3, 1.5, 0.2));

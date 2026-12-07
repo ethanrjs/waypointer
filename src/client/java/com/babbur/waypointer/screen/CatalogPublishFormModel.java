@@ -5,15 +5,14 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 
 import java.text.Normalizer;
-import java.util.Objects;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 final class CatalogPublishFormModel {
     static final int TITLE_MAX = 80;
     static final int DESCRIPTION_MIN = 10;
     static final int DESCRIPTION_MAX = 500;
-    static final int DESCRIPTION_COUNTER_START = 100;
 
     private final List<WaypointGroup> groups = new ArrayList<>();
     private final Runnable edited;
@@ -152,10 +151,7 @@ final class CatalogPublishFormModel {
 
     static boolean dungeonRoute(WaypointGroup group) {
         if (group.routeKind() == WaypointGroup.RouteKind.DUNGEON) return true;
-        String zone = Zone.canonicalId(group.zoneId());
-        return zone.equals("dungeon")
-                || zone.startsWith("dungeon_f")
-                || zone.startsWith("dungeon_m");
+        return Zone.isCatacombsFloor(Zone.canonicalId(group.zoneId()));
     }
 
     static boolean unpublishableZone(String zoneId) {
@@ -180,17 +176,22 @@ final class CatalogPublishFormModel {
             int codePoint = normalized.codePointAt(offset);
             offset += Character.charCount(codePoint);
             if (codePoint != '\n' && (codePoint < 0x20 || codePoint == 0x7f)) continue;
+            // An unpaired surrogate (a pair cut by a length limit) is not text.
+            if (Character.isSurrogate((char) codePoint)) continue;
             result.appendCodePoint(codePoint);
             count++;
         }
         return result.toString();
     }
 
-    static int descriptionCharactersRemaining(String description) {
-        int length = description == null ? 0
-                : description.codePointCount(0, description.length());
-        return length < DESCRIPTION_COUNTER_START
-                ? -1 : Math.max(0, DESCRIPTION_MAX - length);
+    /**
+     * The UTF-16 length a description box holding {@code value} may grow to without passing
+     * {@link #DESCRIPTION_MAX} code points. The box enforces it while typing and pasting, so the text
+     * never has to be cut (and the caret moved) after the fact.
+     */
+    static int descriptionBoxLimit(String value) {
+        String text = value == null ? "" : value;
+        return text.length() + Math.max(0, DESCRIPTION_MAX - text.codePointCount(0, text.length()));
     }
 
     private static int trimmedCodePointLength(String value) {

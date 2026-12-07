@@ -1,9 +1,10 @@
 package com.babbur.waypointer.dungeon.config;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.config.AsyncSaver;
+import com.babbur.waypointer.util.AsyncSaver;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -155,7 +156,7 @@ public final class DungeonConfig {
     public boolean hideCompletedRooms()   { return hideCompletedRooms; }
     public boolean showDungeonRouteLines() { return showDungeonRouteLines; }
     public boolean showDungeonTracers() { return showDungeonTracers; }
-    public int visibleSecretStages() { return Math.max(1, Math.min(5, visibleSecretStages)); }
+    public int visibleSecretStages() { return MathUtil.clamp(visibleSecretStages, 1, 5); }
     public boolean secretCompletionSound() { return secretCompletionSound; }
     public boolean roomTimes() { return roomTimes; }
 
@@ -261,7 +262,7 @@ public final class DungeonConfig {
         fireChanged();
     }
     public void setVisibleSecretStages(int v) {
-        int clamped = Math.max(1, Math.min(5, v));
+        int clamped = MathUtil.clamp(v, 1, 5);
         if (visibleSecretStages == clamped) return;
         visibleSecretStages = clamped;
         save();

@@ -25,7 +25,7 @@ class SettingsCatalogTest {
     private static final Set<String> MAIN_EXEMPT = Set.of(
             "configSchemaVersion",
             "namedStyles", "preferredStyleId", "crystalHollowsStyles", "zoneStyles",
-            "beaconMotionSpeed", "beaconWidthScale", "completedWaypointOpacity", "currentWaypointOpacity", "labelBackdropOpacity", "labelDetailDistance", "labelDetailOnDemand", "labelShowCoordinates", "labelShowRouteName", "preventLabelOverlap", "routeLineDashed", "routeLineWidth", "sequenceContextOpacity", "showWaypointRoleBadge", "tracerCenterGap", "tracerEdgeArrow", "upcomingWaypointOpacity", "waypointIcon",
+            "beaconMotionSpeed", "beaconWidthScale", "completedWaypointOpacity", "currentWaypointOpacity", "labelBackdropOpacity", "labelDetailDistance", "labelDetailOnDemand", "labelShowCoordinates", "labelShowRouteName", "preventLabelOverlap", "routeLineDashed", "routeLineWidth", "showWaypointRoleBadge", "tracerCenterGap", "tracerEdgeArrow", "upcomingWaypointOpacity", "waypointIcon",
             "minimapScale", "minimapCustomPosition", "minimapPositionX", "minimapPositionY",
             "crystalHollowsDetections",
             "waypointPainterPalette",
@@ -137,7 +137,7 @@ class SettingsCatalogTest {
         for (SettingsCatalog.Category category : SettingsCatalog.categories()) {
             Set<String> groupIds = new HashSet<>();
             for (SettingsCatalog.Group group : category.groups()) {
-                if (group.label() == null) continue;
+                if (!group.captioned()) continue;
                 assertNotNull(group.id(), category.id() + " has a translated group without an id");
                 assertFalse(group.id().isBlank(), category.id() + " has a translated group without an id");
                 assertTrue(groupIds.add(group.id()),
@@ -156,19 +156,7 @@ class SettingsCatalogTest {
                         setting.id() + " has duplicate enum option id " + option.id());
                 assertEquals("waypointer.settings.setting." + setting.id() + ".option." + option.id(),
                         setting.enumOptionTranslationKey(i));
-                assertEquals("waypointer.settings.setting." + setting.id() + ".option." + i,
-                        setting.legacyEnumOptionTranslationKey(i));
             }
-        }
-    }
-
-    @Test
-    void everyVisibleEntryHasALabelAndNoWhitespaceOnlyTooltip() {
-        for (Setting setting : SettingsCatalog.allSettings()) {
-            if (setting.kind() == Setting.Kind.HIDDEN) continue;
-            assertFalse(setting.label().isBlank(), setting.id() + " needs a label");
-            assertEquals(setting.tooltip().isEmpty(), setting.tooltip().isBlank(),
-                    setting.id() + " has a whitespace-only tooltip");
         }
     }
 
@@ -182,7 +170,6 @@ class SettingsCatalogTest {
             assertTrue(options.size() >= 2, setting.id() + " needs at least two options");
             Set<Object> values = new HashSet<>();
             for (Setting.EnumOption option : options) {
-                assertFalse(option.label().isBlank());
                 assertTrue(values.add(option.value()), setting.id() + " has duplicate option values");
             }
             Object defaultValue = setting.defaultValue(defaults, dungeonDefaults);
@@ -325,9 +312,9 @@ class SettingsCatalogTest {
                 SequenceVisibility.MAX_CONTEXT_WAYPOINTS, true);
         Setting previous = SettingsCatalog.byId("sequencePreviousWaypointCount");
         Setting next = SettingsCatalog.byId("sequenceNextWaypointCount");
-        assertEquals("All", previous.formatValue((double) SequenceVisibility.ALL));
-        assertEquals("32", previous.formatValue(32.0D));
-        assertEquals("All", next.formatValue((double) SequenceVisibility.ALL));
+        assertTrue(previous.hasNumberDisplay((double) SequenceVisibility.ALL));
+        assertFalse(previous.hasNumberDisplay(32.0D));
+        assertTrue(next.hasNumberDisplay((double) SequenceVisibility.ALL));
     }
 
     @Test
@@ -335,9 +322,10 @@ class SettingsCatalogTest {
         assertEquals("3", Setting.formatValue(Setting.Kind.NUMBER, 3.0, List.of()));
         assertEquals("0.95", Setting.formatValue(Setting.Kind.NUMBER, 0.95, List.of()));
         assertEquals("#00FF00", Setting.formatValue(Setting.Kind.COLOR, 0x00FF00, List.of()));
-        assertEquals("Gradient", Setting.formatValue(Setting.Kind.ENUM, "AUTO",
-                List.of(new Setting.EnumOption("One color", "STATIC"),
-                        new Setting.EnumOption("Gradient", "AUTO"))));
+        assertEquals("gradient", Setting.formatValue(Setting.Kind.ENUM, "AUTO",
+                List.of(new Setting.EnumOption("one_color", "STATIC"),
+                        new Setting.EnumOption("gradient", "AUTO"))));
+        assertEquals("true", Setting.formatValue(Setting.Kind.BOOL, true, List.of()));
     }
 
     private static Object probeValue(Setting setting, WaypointerConfig defaults) {

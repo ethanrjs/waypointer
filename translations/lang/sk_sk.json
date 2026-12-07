@@ -59,7 +59,6 @@
   "waypointer.screen.appearance.inherit": "Zdediť",
   "waypointer.screen.appearance.inherit.tooltip": "Nastavené tu. Kliknutím použiješ %1$s z %2$s.",
   "waypointer.screen.appearance.reset": "Obnoviť vzhľad",
-  "waypointer.screen.appearance.reset.confirm": "Klikni znova pre obnovenie",
   "waypointer.screen.appearance.editing": "Upravuješ: %s",
   "waypointer.screen.appearance.everywhere": "Všade",
   "waypointer.screen.appearance.set_count": "nastavené: %s",

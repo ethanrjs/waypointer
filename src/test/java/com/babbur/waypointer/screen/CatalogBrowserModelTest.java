@@ -6,6 +6,7 @@ import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.CatalogRouteProvenance;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -84,7 +85,7 @@ class CatalogBrowserModelTest {
         return new CatalogRouteSummary(route.id(), route.title(), route.description(), route.authorName(),
                 route.publisherId(), route.publisherVerified(), route.visibility(), route.zoneId(), route.zoneLabel(),
                 route.waypointCount(), route.groupCount(), route.codecVersion(), route.version(), installs,
-                route.createdAt(), route.updatedAt(), route.sharePath(), tags);
+                route.createdAt(), route.updatedAt(), route.sharePath(), tags, "", "", false);
     }
 
     @Test
@@ -270,7 +271,7 @@ class CatalogBrowserModelTest {
                         route.visibility(), route.sharePath())));
         assertFalse(CatalogBrowserModel.sameRouteContract(route,
                 textCopy(route, route.title(), route.description(), route.authorName(),
-                        route.publisherId(), "public", route.sharePath())));
+                        route.publisherId(), CatalogPublishRequest.Visibility.PUBLIC, route.sharePath())));
         assertFalse(CatalogBrowserModel.sameRouteContract(route,
                 textCopy(route, route.title(), route.description(), route.authorName(),
                         route.publisherId(), route.visibility(),
@@ -288,8 +289,8 @@ class CatalogBrowserModelTest {
     private static CatalogRouteSummary summary(String id, String title, int groups) {
         return new CatalogRouteSummary(
                 id, title, "A useful route description.", "Tester", "", false,
-                "unlisted", "hub", "Hub", 1, groups, 9, 1,
-                0, "", "", "/r/" + id);
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, groups, 9, 1,
+                0, "", "", "/r/" + id, List.of(), "", "", false);
     }
 
     private static CatalogRouteSummary copy(
@@ -299,17 +300,17 @@ class CatalogBrowserModelTest {
                 source.id(), source.title(), source.description(), source.authorName(),
                 source.publisherId(), source.publisherVerified(), source.visibility(),
                 zoneId, source.zoneLabel(), waypoints, groups, codecVersion, version,
-                source.downloads(), source.createdAt(), source.updatedAt(), source.sharePath());
+                source.downloads(), source.createdAt(), source.updatedAt(), source.sharePath(), List.of(), "", "", false);
     }
 
     private static CatalogRouteSummary textCopy(
             CatalogRouteSummary source, String title, String description,
-            String authorName, String publisherId, String visibility, String sharePath) {
+            String authorName, String publisherId, CatalogPublishRequest.Visibility visibility, String sharePath) {
         return new CatalogRouteSummary(
                 source.id(), title, description, authorName, publisherId,
                 source.publisherVerified(), visibility, source.zoneId(), source.zoneLabel(),
                 source.waypointCount(), source.groupCount(), source.codecVersion(),
                 source.version(), source.downloads(), source.createdAt(),
-                source.updatedAt(), sharePath);
+                source.updatedAt(), sharePath, List.of(), "", "", false);
     }
 }

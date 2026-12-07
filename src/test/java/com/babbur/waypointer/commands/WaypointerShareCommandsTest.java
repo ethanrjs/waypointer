@@ -1,5 +1,6 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.chat.ChatImportCache;
 import com.babbur.waypointer.codec.RouteLibraryMetadata;
 import com.babbur.waypointer.codec.UniversalShareCodec;
@@ -12,7 +13,7 @@ import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
 import com.babbur.waypointer.screen.ConfigImportConfirmation;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.network.chat.ClickEvent;
@@ -47,7 +48,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(messages.source(), WaypointCommandImport.decode(
                         UniversalShareCodec.encodeCatalogReference(routeId)),
-                "chat", manager.currentZone(), UniversalShareCodec.Type.CATALOG);
+                WaypointerShareCommands.ImportOrigin.CHAT, manager.currentZone(), UniversalShareCodec.Type.CATALOG);
 
         assertEquals(List.of(routeId), opened);
         assertTrue(messages.feedback.isEmpty());
@@ -65,7 +66,7 @@ class WaypointerShareCommandsTest {
                 List.of(), 0, List.of("Unmatched room"), 0,
                 DungeonRouteImporter.Format.SECRET_ROUTES);
 
-        assertEquals(0, commands.importDungeonRoutes(messages.source(), result, "chat"));
+        assertEquals(0, commands.importDungeonRoutes(messages.source(), result, WaypointerShareCommands.ImportOrigin.CHAT));
 
         assertEquals(List.of("waypointer.dungeon.command.import.no_usable_routes"),
                 messages.errorKeys());
@@ -86,7 +87,7 @@ class WaypointerShareCommandsTest {
                 List.of(route), 1, List.of("Unmatched room"), 2,
                 DungeonRouteImporter.Format.SECRET_ROUTES);
 
-        assertEquals(1, commands.importDungeonRoutes(messages.source(), result, "chat"));
+        assertEquals(1, commands.importDungeonRoutes(messages.source(), result, WaypointerShareCommands.ImportOrigin.CHAT));
 
         assertTrue(messages.errorKeys().isEmpty());
         assertEquals(List.of(
@@ -97,7 +98,7 @@ class WaypointerShareCommandsTest {
                 "waypointer.command.import.open_editor_hint"), messages.feedbackKeys());
         assertEquals(List.of(route), manager.allGroupsList());
         ClickEvent.RunCommand open = assertInstanceOf(ClickEvent.RunCommand.class,
-                messages.feedback.getLast().getSiblings().getLast().getStyle().getClickEvent());
+                firstClick(messages.feedback.getLast()));
         assertEquals("/waypointer gui " + route.id(), open.command(),
                 "Open goes to the imported room, not the room you are standing in");
     }
@@ -116,7 +117,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(messages.source(), WaypointCommandImport.decode(
                         UniversalShareCodec.encodeConfig(imported)),
-                "chat", manager.currentZone(), UniversalShareCodec.Type.CONFIG);
+                WaypointerShareCommands.ImportOrigin.CHAT, manager.currentZone(), UniversalShareCodec.Type.CONFIG);
 
         assertEquals(1, confirmation.calls);
         assertTrue(current.showTracer(), "opening confirmation must not apply settings");
@@ -147,7 +148,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(messages.source(), WaypointCommandImport.decode(
                         UniversalShareCodec.encodeConfig(imported)),
-                "chat", Zone.UNKNOWN, UniversalShareCodec.Type.CONFIG);
+                WaypointerShareCommands.ImportOrigin.CHAT, Zone.UNKNOWN, UniversalShareCodec.Type.CONFIG);
         assertTrue(current.showTracer());
 
         confirmation.resolve(true);
@@ -169,7 +170,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(new CommandMessages().source(), WaypointCommandImport.decode(
                         WaypointerConfigCodec.encode(imported)),
-                "clipboard", Zone.UNKNOWN);
+                WaypointerShareCommands.ImportOrigin.CLIPBOARD, Zone.UNKNOWN, null);
 
         assertEquals(1, confirmation.calls);
         assertTrue(current.showTracer());
@@ -188,7 +189,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(messages.source(), WaypointCommandImport.decode(
                         WaypointCodec.encode(List.of(route), WaypointCodec.Options.WITH_NAMES)),
-                "chat", Zone.fromId("hub"), UniversalShareCodec.Type.CONFIG);
+                WaypointerShareCommands.ImportOrigin.CHAT, Zone.fromId("hub"), UniversalShareCodec.Type.CONFIG);
 
         assertEquals(0, confirmation.calls);
         assertTrue(manager.allGroupsList().isEmpty());
@@ -208,7 +209,7 @@ class WaypointerShareCommandsTest {
 
         commands.finishImport(new CommandMessages().source(), WaypointCommandImport.decode(
                         WaypointCodec.encode(List.of(route), WaypointCodec.Options.WITH_NAMES)),
-                "chat", manager.currentZone(), UniversalShareCodec.Type.WAYPOINTS);
+                WaypointerShareCommands.ImportOrigin.CHAT, manager.currentZone(), UniversalShareCodec.Type.WAYPOINTS);
 
         assertEquals(0, confirmation.calls);
         assertEquals(1, manager.allGroupsList().size());
@@ -355,21 +356,39 @@ class WaypointerShareCommandsTest {
                 .filter(event -> event != null)
                 .findFirst()
                 .orElseThrow();
-        assertEquals(new ClickEvent.RunCommand(WaypointerShareCommands.COPY_PENDING_COMMAND), click);
+        ClickEvent.RunCommand run = assertInstanceOf(ClickEvent.RunCommand.class, click);
+        assertTrue(run.command().startsWith(WaypointerShareCommands.COPY_PENDING_COMMAND), run.command());
+        int code = Integer.parseInt(run.command().substring(WaypointerShareCommands.COPY_PENDING_COMMAND.length()));
 
         CommandMessages failed = new CommandMessages();
-        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(failed.source(), text -> false));
+        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(failed.source(), code, text -> false));
         assertEquals(List.of("waypointer.common.copy_failed"), failed.errorKeys());
 
         List<String> copied = new ArrayList<>();
         CommandMessages ok = new CommandMessages();
-        assertEquals(1, WaypointerShareCommands.runCopyPendingExport(ok.source(), copied::add));
+        assertEquals(1, WaypointerShareCommands.runCopyPendingExport(ok.source(), code, copied::add));
         assertEquals(List.of(large), copied);
         assertEquals(List.of("waypointer.command.export.copied"), ok.feedbackKeys());
 
         CommandMessages none = new CommandMessages();
-        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(none.source(), copied::add));
+        assertEquals(0, WaypointerShareCommands.runCopyPendingExport(none.source(), code + 1, copied::add));
         assertEquals(List.of("waypointer.command.export.copy_pending.none"), none.errorKeys());
+    }
+
+    @Test
+    void anOlderCopyLinkCopiesItsOwnCodeNotTheNewestOne() {
+        String older = "WP:" + "A".repeat(SafeClipboard.VANILLA_SAFE_BYTES);
+        String newer = "WP:" + "B".repeat(SafeClipboard.VANILLA_SAFE_BYTES);
+        ClickEvent.RunCommand olderLink = assertInstanceOf(ClickEvent.RunCommand.class,
+                WaypointerShareCommands.manualCopyAction(older));
+        WaypointerShareCommands.manualCopyAction(newer);
+
+        int code = Integer.parseInt(olderLink.command().substring(
+                WaypointerShareCommands.COPY_PENDING_COMMAND.length()));
+        List<String> copied = new ArrayList<>();
+        assertEquals(1, WaypointerShareCommands.runCopyPendingExport(
+                new CommandMessages().source(), code, copied::add));
+        assertEquals(List.of(older), copied);
     }
 
     @Test
@@ -445,7 +464,7 @@ class WaypointerShareCommandsTest {
         WaypointerShareCommands commands = commands(target, new CapturingScheduler());
         commands.finishImport(
                 new CommandMessages().source(), WaypointCommandImport.decode(payload),
-                "argument", Zone.fromId("hub"));
+                WaypointerShareCommands.ImportOrigin.COMMAND, Zone.fromId("hub"), null);
 
         WaypointGroup imported = target.allGroupsList().getFirst();
         assertEquals(0x2468AC, imported.get(0).color());
@@ -471,7 +490,7 @@ class WaypointerShareCommandsTest {
         CommandMessages messages = new CommandMessages();
 
         commands.finishImport(messages.source(), WaypointCommandImport.decode(payload),
-                "argument", Zone.fromId("hub"));
+                WaypointerShareCommands.ImportOrigin.COMMAND, Zone.fromId("hub"), null);
 
         Component success = messages.feedback.getLast();
         Component open = success.getSiblings().getLast();
@@ -516,7 +535,7 @@ class WaypointerShareCommandsTest {
         WaypointGroup temporary = new WaypointGroup("temp", "Temporary", "hub");
         temporary.setTemp(true);
         temporary.add(Waypoint.at(4, 5, 6)
-                .withTemp(Waypoint.TEMP_UNTIL_LEAVE, 0L));
+                .withTemp(TempMode.UNTIL_LEAVE, 0L));
         manager.addAll(List.of(saved, temporary));
         manager.focusTempWaypoint(temporary, 0);
 
@@ -555,8 +574,6 @@ class WaypointerShareCommandsTest {
 
         assertEquals(List.of(saved, disabledSaved),
                 WaypointerShareCommands.cliBulkExportGroups(manager));
-        assertEquals(List.of(saved, disabledSaved),
-                WaypointerCommands.cliBulkExportGroups(manager));
     }
 
     @Test
@@ -584,7 +601,20 @@ class WaypointerShareCommandsTest {
                 manager, new WaypointerConfig(), new ChatImportCache(), scheduler);
     }
 
+    private static ClickEvent firstClick(Component component) {
+        if (component.getStyle().getClickEvent() != null) return component.getStyle().getClickEvent();
+        for (Component sibling : component.getSiblings()) {
+            ClickEvent click = firstClick(sibling);
+            if (click != null) return click;
+        }
+        return null;
+    }
+
+    /** The message key, looking through the gray wrapper info messages get. */
     private static String translationKey(Component component) {
+        if (!(component.getContents() instanceof TranslatableContents) && component.getSiblings().size() == 1) {
+            return translationKey(component.getSiblings().getFirst());
+        }
         return assertInstanceOf(
                 TranslatableContents.class, component.getContents()).getKey();
     }

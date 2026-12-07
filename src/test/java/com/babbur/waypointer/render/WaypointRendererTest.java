@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
@@ -38,14 +39,16 @@ class WaypointRendererTest {
         route.add(own);
         WaypointPaint styled = WaypointPaint.solid(0x222222);
 
-        assertEquals(styled, WaypointRenderer.effectivePaint(route, plain, styled, false));
+        assertNull(WaypointWorldRenderer.effectivePaint(route, plain, styled, false),
+                "the default design does not paint a route whose box style is not Paint");
+        assertEquals(styled, WaypointWorldRenderer.effectivePaint(route, plain, styled, true));
         route.setPaint(WaypointPaint.solid(0x333333));
-        assertEquals(route.paint(), WaypointRenderer.effectivePaint(route, plain, styled, false));
+        assertEquals(route.paint(), WaypointWorldRenderer.effectivePaint(route, plain, styled, false));
         WaypointPaint ownResolved = WaypointPaint.solid(0x444444);
-        assertEquals(ownResolved, WaypointRenderer.effectivePaint(route, own, ownResolved, false));
+        assertEquals(ownResolved, WaypointWorldRenderer.effectivePaint(route, own, ownResolved, false));
         route.setPaintEnabled(false);
-        assertNull(WaypointRenderer.effectivePaint(route, plain, styled, false));
-        assertEquals(ownResolved, WaypointRenderer.effectivePaint(route, own, ownResolved, false),
+        assertNull(WaypointWorldRenderer.effectivePaint(route, plain, styled, false));
+        assertEquals(ownResolved, WaypointWorldRenderer.effectivePaint(route, own, ownResolved, false),
                 "a waypoint's own paint shows even when the route's is off");
     }
 
@@ -94,7 +97,7 @@ class WaypointRendererTest {
         manager.onZoneChanged(Zone.fromId("crystal_hollows"));
         WaypointerConfig config = new WaypointerConfig();
         config.setBeaconBeamMode(WaypointerConfig.BeaconBeamMode.OFF);
-        WaypointRenderer renderer = new WaypointRenderer(manager, config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(manager, config);
         WaypointGroup group = manager.addTempWaypoint(695, 87, 421, "Mines of Divan");
         var position = Vec3.ZERO;
         long unfocused = renderer.worldVisibilityFingerprint(List.of(group), position, position);
@@ -111,20 +114,10 @@ class WaypointRendererTest {
     }
 
     @Test
-    void outlineOpacityKeepsOutlinedWaypointsVisibleWhenFillIsTransparent() {
-        assertTrue(WaypointRenderer.worldRenderOpacityAllowsAnything(
-                0.0, 1.0, true, false, false));
-        assertFalse(WaypointRenderer.worldRenderOpacityAllowsAnything(
-                0.0, 0.0, true, false, false));
-        assertTrue(WaypointRenderer.worldRenderOpacityAllowsAnything(
-                0.0, 0.0, false, true, false));
-    }
-
-    @Test
     void markerScaleKeepsTheBoxCenteredAndClampsToVisualLimits() {
         double[] bounds = {2.0, 4.0, 6.0, 4.0, 8.0, 10.0};
 
-        WaypointRenderer.scaleBoundsAroundCenter(bounds, 0.5);
+        WaypointWorldRenderer.scaleBoundsAroundCenter(bounds, 0.5);
 
         assertEquals(2.5, bounds[0]);
         assertEquals(5.0, bounds[1]);
@@ -135,87 +128,24 @@ class WaypointRendererTest {
     }
 
     @Test
-    void depthPassDetectionTracksDepthCheckedAndThroughWallWaypointsSeparately() {
-        WaypointGroup normalOnly = groupWith(waypoint(0));
-        WaypointGroup depthOnly = groupWith(waypoint(Waypoint.FLAG_DEPTH_CHECKED));
-        WaypointGroup mixed = groupWith(waypoint(0), waypoint(Waypoint.FLAG_DEPTH_CHECKED));
-
-        assertFalse(WaypointRenderer.hasDepthCheckedWaypoint(List.of(normalOnly)));
-        assertTrue(WaypointRenderer.hasThroughWallWaypoint(List.of(normalOnly)));
-
-        assertTrue(WaypointRenderer.hasDepthCheckedWaypoint(List.of(depthOnly)));
-        assertFalse(WaypointRenderer.hasThroughWallWaypoint(List.of(depthOnly)));
-
-        assertTrue(WaypointRenderer.hasDepthCheckedWaypoint(List.of(mixed)));
-        assertTrue(WaypointRenderer.hasThroughWallWaypoint(List.of(mixed)));
-    }
-
-    @Test
     void painterPaintsAreRetainedAndRendered() {
         WaypointerConfig config = new WaypointerConfig();
         config.setColorSequenceWaypointsByRole(false);
         WaypointGroup painted = groupWith(waypoint(0));
         painted.setPaint(WaypointPaint.solid(0x123456));
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         try {
             renderer.reserveActivePaints(List.of(painted));
-            assertTrue(WaypointPaintTextureCache.isRetained(painted.paint()));
+            assertTrue(WaypointPaintTextureCache.isReserved(painted.paint()));
             assertTrue(painted.paint() != null);
             config.setBoxStyle(WaypointerConfig.BoxStyle.PAINT);
             assertTrue(renderer.staticBoxGeometryEnabledFor(List.of(painted)));
             config.setBeaconOpacity(0.0);
             renderer.reserveActivePaints(List.of(painted));
-            assertFalse(WaypointPaintTextureCache.isRetained(painted.paint()));
+            assertFalse(WaypointPaintTextureCache.isReserved(painted.paint()));
         } finally {
-            WaypointPaintTextureCache.resetRetainedReservation();
+            WaypointPaintTextureCache.resetReservation();
         }
-    }
-
-    @Test
-    void paintedGroupDetectionRequiresPaintAndAtLeastOneWaypoint() {
-        WaypointGroup emptyPainted = WaypointGroup.create("Empty", "hub");
-        emptyPainted.setPaint(WaypointPaint.solid(0x123456));
-        WaypointGroup painted = groupWith(waypoint(0));
-        painted.setPaint(WaypointPaint.solid(0x654321));
-
-        assertFalse(WaypointRenderer.hasPaintedGroup(List.of(emptyPainted)));
-        assertTrue(WaypointRenderer.hasPaintedGroup(List.of(emptyPainted, painted)));
-
-        painted.setPaintEnabled(false);
-        assertFalse(WaypointRenderer.hasPaintedGroup(List.of(painted)));
-
-        WaypointGroup inherited = groupWith(waypoint(0));
-        assertTrue(WaypointRenderer.hasPaintedGroup(
-                List.of(inherited), WaypointPaint.solid(0xABCDEF)));
-    }
-
-    @Test
-    void disablingRoutePaintRestoresRgbFill() {
-        WaypointGroup painted = groupWith(waypoint(0));
-        painted.setPaint(WaypointPaint.solid(0x123456));
-
-        assertFalse(WaypointRenderer.shouldEmitRgbFill(painted, null));
-        painted.setPaintEnabled(false);
-        assertTrue(WaypointRenderer.shouldEmitRgbFill(painted, null));
-    }
-
-    @Test
-    void sequenceRoleColorsReplaceOnlySequentialPaintedRoutesWithRgbFill() {
-        WaypointPaint paint = WaypointPaint.solid(0x123456);
-        WaypointGroup sequential = groupWith(waypoint(0));
-        sequential.setPaint(paint);
-        WaypointGroup staticGroup = groupWith(waypoint(0));
-        staticGroup.setPaint(paint);
-        staticGroup.setLoadMode(WaypointGroup.LoadMode.STATIC);
-
-        assertFalse(WaypointRenderer.usesSequenceRoleColorPaintFallback(
-                sequential, null, false));
-        assertTrue(WaypointRenderer.usesSequenceRoleColorPaintFallback(
-                sequential, null, true));
-        assertFalse(WaypointRenderer.usesSequenceRoleColorPaintFallback(
-                staticGroup, null, true));
-        assertFalse(WaypointRenderer.usesSequenceRoleColorPaintFallback(
-                groupWith(waypoint(0)), null, true));
     }
 
     @Test
@@ -229,32 +159,15 @@ class WaypointRendererTest {
         WaypointGroup staticGroup = groupWith(waypoint(0));
         staticGroup.setPaint(staticPaint);
         staticGroup.setLoadMode(WaypointGroup.LoadMode.STATIC);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
 
-        WaypointPaintTextureCache.resetRetainedReservation();
+        WaypointPaintTextureCache.resetReservation();
         try {
             assertEquals(0, renderer.reserveActivePaints(List.of(sequential, staticGroup)));
-            assertFalse(WaypointPaintTextureCache.isRetained(sequentialPaint));
-            assertTrue(WaypointPaintTextureCache.isRetained(staticPaint));
+            assertFalse(WaypointPaintTextureCache.isReserved(sequentialPaint));
+            assertTrue(WaypointPaintTextureCache.isReserved(staticPaint));
         } finally {
-            WaypointPaintTextureCache.resetRetainedReservation();
-        }
-    }
-
-    @Test
-    void unreservedPaintUsesSharedRgbFallbackPolicy() {
-        WaypointPaint paint = WaypointPaint.solid(0x123456);
-        WaypointGroup painted = groupWith(waypoint(0));
-        painted.setPaint(paint);
-        WaypointPaintTextureCache.resetRetainedReservation();
-        try {
-            assertFalse(WaypointRenderer.shouldEmitRgbFill(painted, null));
-            assertTrue(WaypointRenderer.usesRgbPaintFallback(painted, null));
-
-            WaypointPaintTextureCache.reserveForActivePaints(List.of(paint));
-            assertFalse(WaypointRenderer.usesRgbPaintFallback(painted, null));
-        } finally {
-            WaypointPaintTextureCache.resetRetainedReservation();
+            WaypointPaintTextureCache.resetReservation();
         }
     }
 
@@ -262,19 +175,18 @@ class WaypointRendererTest {
     void perRoutePaintParticipatesInRetainedVisibilityInvalidation() {
         WaypointerConfig config = new WaypointerConfig();
         config.setWaypointOutlineOpacity(0.0);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         WaypointGroup painted = groupWith(waypoint(0));
         painted.setPaint(WaypointPaint.solid(0x123456));
         for (WaypointerConfig.BoxStyle style : WaypointerConfig.BoxStyle.values()) {
             config.setBoxStyle(style);
             assertTrue(renderer.staticBoxGeometryEnabledFor(List.of(painted)), style.name());
-            assertFalse(WaypointRenderer.shouldEmitRgbFill(painted, null), style.name());
-            WaypointPaintTextureCache.resetRetainedReservation();
+            WaypointPaintTextureCache.resetReservation();
             try {
                 renderer.reserveActivePaints(List.of(painted));
-                assertTrue(WaypointPaintTextureCache.isRetained(painted.paint()), style.name());
+                assertTrue(WaypointPaintTextureCache.isReserved(painted.paint()), style.name());
             } finally {
-                WaypointPaintTextureCache.resetRetainedReservation();
+                WaypointPaintTextureCache.resetReservation();
             }
         }
         config.setBoxStyle(WaypointerConfig.BoxStyle.OUTLINED);
@@ -287,14 +199,14 @@ class WaypointRendererTest {
         Waypoint normal = waypoint(0);
         Waypoint depthChecked = waypoint(Waypoint.FLAG_DEPTH_CHECKED);
 
-        assertTrue(WaypointRenderer.routeSegmentMatchesDepthPass(normal, normal, false));
-        assertFalse(WaypointRenderer.routeSegmentMatchesDepthPass(normal, normal, true));
+        assertTrue(WaypointWorldRenderer.routeSegmentMatchesDepthPass(normal, normal, false));
+        assertFalse(WaypointWorldRenderer.routeSegmentMatchesDepthPass(normal, normal, true));
 
-        assertFalse(WaypointRenderer.routeSegmentMatchesDepthPass(normal, depthChecked, false));
-        assertTrue(WaypointRenderer.routeSegmentMatchesDepthPass(normal, depthChecked, true));
-        assertFalse(WaypointRenderer.routeSegmentMatchesDepthPass(depthChecked, normal, false));
-        assertTrue(WaypointRenderer.routeSegmentMatchesDepthPass(depthChecked, normal, true));
-        assertTrue(WaypointRenderer.routeSegmentMatchesDepthPass(depthChecked, depthChecked, true));
+        assertFalse(WaypointWorldRenderer.routeSegmentMatchesDepthPass(normal, depthChecked, false));
+        assertTrue(WaypointWorldRenderer.routeSegmentMatchesDepthPass(normal, depthChecked, true));
+        assertFalse(WaypointWorldRenderer.routeSegmentMatchesDepthPass(depthChecked, normal, false));
+        assertTrue(WaypointWorldRenderer.routeSegmentMatchesDepthPass(depthChecked, normal, true));
+        assertTrue(WaypointWorldRenderer.routeSegmentMatchesDepthPass(depthChecked, depthChecked, true));
     }
 
     @Test
@@ -310,9 +222,9 @@ class WaypointRendererTest {
         Waypoint waypoint = waypointAt(10, 64, -5, 0);
 
         assertEquals(new Vec3(10.5, 64.5, -4.5),
-                WaypointRenderer.routeLineStart(waypoint, false, 1.27f));
+                WaypointWorldRenderer.routeLineStart(waypoint, false, 1.27f));
         Vec3 etherwarpStart =
-                WaypointRenderer.routeLineStart(waypoint, true, 1.27f);
+                WaypointWorldRenderer.routeLineStart(waypoint, true, 1.27f);
         assertEquals(10.5, etherwarpStart.x);
         assertEquals(66.27, etherwarpStart.y, 0.00001);
         assertEquals(-4.5, etherwarpStart.z);
@@ -324,7 +236,7 @@ class WaypointRendererTest {
         var target = new Vec3(14.5, 66.27, -4.5);
         var screenDown = new Vec3(0.0, -1.0, 0.0);
 
-        var clipped = WaypointRenderer.clipLineStartOutsideCamera(
+        var clipped = WaypointWorldRenderer.clipLineStartOutsideCamera(
                 camera, target, camera, screenDown, 0.25, 0.12);
 
         var displacement = clipped.subtract(camera);
@@ -341,7 +253,7 @@ class WaypointRendererTest {
         var camera = new Vec3(0.0, 64.0, 0.0);
         var start = new Vec3(0.0, 64.26, 0.0);
 
-        assertEquals(start, WaypointRenderer.clipLineStartOutsideCamera(
+        assertEquals(start, WaypointWorldRenderer.clipLineStartOutsideCamera(
                 start, new Vec3(5.0, 64.0, 0.0), camera,
                 new Vec3(0.0, -1.0, 0.0), 0.25, 0.12));
     }
@@ -351,7 +263,7 @@ class WaypointRendererTest {
         var camera = new Vec3(0.0, 64.0, 0.0);
         var target = new Vec3(0.1, 64.0, 0.0);
 
-        assertEquals(target, WaypointRenderer.clipLineStartOutsideCamera(
+        assertEquals(target, WaypointWorldRenderer.clipLineStartOutsideCamera(
                 camera, target, camera, new Vec3(0.0, -1.0, 0.0),
                 0.25, 0.12));
     }
@@ -447,21 +359,21 @@ class WaypointRendererTest {
         group.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         group.setVisibleMainSteps(1);
 
-        assertTrue(WaypointRenderer.isFocusedDungeonRouteLabel(group, 2), "Item in the open step");
-        assertFalse(WaypointRenderer.isFocusedDungeonRouteLabel(group, 1), "unnamed etherwarp stays quiet");
-        assertFalse(WaypointRenderer.isFocusedDungeonRouteLabel(group, 3), "next step is not open yet");
+        assertTrue(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 2), "Item in the open step");
+        assertFalse(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 1), "unnamed etherwarp stays quiet");
+        assertFalse(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 3), "next step is not open yet");
     }
 
     @Test
     void dungeonLabelsOnlySurfaceTheFocusedPairAndNeverInventNumericNames() {
         WaypointGroup group = groupWith(waypoint(0), waypoint(0), waypoint(0));
 
-        assertTrue(WaypointRenderer.isFocusedDungeonRouteLabel(group, 0));
-        assertFalse(WaypointRenderer.isFocusedDungeonRouteLabel(group, 1));
+        assertTrue(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 0));
+        assertFalse(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 1));
         group.advancePast(0);
-        assertTrue(WaypointRenderer.isFocusedDungeonRouteLabel(group, 0));
-        assertTrue(WaypointRenderer.isFocusedDungeonRouteLabel(group, 1));
-        assertFalse(WaypointRenderer.isFocusedDungeonRouteLabel(group, 2));
+        assertTrue(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 0));
+        assertTrue(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 1));
+        assertFalse(WaypointWorldRenderer.isFocusedDungeonRouteLabel(group, 2));
 
         assertFalse(WaypointRenderer.shouldShowDungeonWaypointName(waypoint(0)));
         assertTrue(WaypointRenderer.shouldShowDungeonWaypointName(
@@ -479,7 +391,7 @@ class WaypointRendererTest {
         int[] segmentCount = { 0 };
         int[] lastFrom = { -1 };
         int[] lastTo = { -1 };
-        WaypointRenderer.forEachRouteLineSegment(group, false, i -> true, (from, to) -> {
+        WaypointWorldRenderer.forEachRouteLineSegment(group, false, i -> true, (from, to) -> {
             segmentCount[0]++;
             lastFrom[0] = from;
             lastTo[0] = to;
@@ -499,7 +411,7 @@ class WaypointRendererTest {
         group.setCurrentIndex(79);
         List<Integer> endpoints = new ArrayList<>();
 
-        WaypointRenderer.forEachRouteLineSegment(
+        WaypointWorldRenderer.forEachRouteLineSegment(
                 group, false,
                 new SequenceVisibility(
                         SequenceVisibility.ALL, true, 32),
@@ -514,7 +426,7 @@ class WaypointRendererTest {
     void subwaypointShapeBoundsConvertsAcceptedLocalShapeToWorldBounds() {
         Waypoint subwaypoint = waypointAt(10, 64, -5, Waypoint.FLAG_SUBWAYPOINT);
 
-        AABB actual = WaypointRenderer.subwaypointShapeBounds(subwaypoint,
+        AABB actual = WaypointWorldRenderer.blockShapeWaypointBounds(subwaypoint,
                 new AABB(0.25, 0.0, 0.125, 0.75, 0.5, 0.875));
 
         assertAabbEquals(new AABB(10.25, 64.0, -4.875, 10.75, 64.5, -4.125), actual);
@@ -530,10 +442,10 @@ class WaypointRendererTest {
                         | Waypoint.FLAG_SKIP_ON_INTERACT);
         AABB partialShape = new AABB(0.25, 0.0, 0.125, 0.75, 0.5, 0.875);
 
-        assertFalse(WaypointRenderer.usesBlockShapeBounds(tinySubwaypoint));
-        assertNull(WaypointRenderer.blockShapeWaypointBounds(tinySubwaypoint, partialShape));
-        assertFalse(WaypointRenderer.usesBlockShapeBounds(tinyInteractSubwaypoint));
-        assertNull(WaypointRenderer.blockShapeWaypointBounds(tinyInteractSubwaypoint, partialShape));
+        assertFalse(WaypointWorldRenderer.usesBlockShapeBounds(tinySubwaypoint));
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(tinySubwaypoint, partialShape));
+        assertFalse(WaypointWorldRenderer.usesBlockShapeBounds(tinyInteractSubwaypoint));
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(tinyInteractSubwaypoint, partialShape));
     }
 
     @Test
@@ -543,12 +455,12 @@ class WaypointRendererTest {
                 Waypoint.FLAG_SMALL_SUBWAYPOINT | Waypoint.FLAG_FILLED_SUBWAYPOINT);
         AABB partialShape = new AABB(0.25, 0.0, 0.25, 0.75, 0.5, 0.75);
 
-        assertNull(WaypointRenderer.subwaypointShapeBounds(mainWaypointWithStyleFlags, partialShape));
-        assertNull(WaypointRenderer.subwaypointShapeBounds(subwaypoint,
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(mainWaypointWithStyleFlags, partialShape));
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(subwaypoint,
                 new AABB(0.0, 0.0, 0.0, 1.0, 1.0, 1.0)));
-        assertNull(WaypointRenderer.subwaypointShapeBounds(subwaypoint,
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(subwaypoint,
                 new AABB(0.0, 0.0, 0.0, 0.0, 1.0, 1.0)));
-        assertNull(WaypointRenderer.subwaypointShapeBounds(subwaypoint,
+        assertNull(WaypointWorldRenderer.blockShapeWaypointBounds(subwaypoint,
                 new AABB(0.0, 0.0, 0.0, Double.NaN, 1.0, 1.0)));
     }
 
@@ -558,9 +470,9 @@ class WaypointRendererTest {
         Waypoint mineWaypoint = waypointAt(10, 64, -5, Waypoint.FLAG_SKIP_ON_MINE);
         AABB localBounds = new AABB(0.375, 0.125, 0.25, 0.625, 0.875, 0.75);
 
-        AABB interactBounds = WaypointRenderer.blockShapeWaypointBounds(
+        AABB interactBounds = WaypointWorldRenderer.blockShapeWaypointBounds(
                 interactWaypoint, localBounds);
-        AABB mineBounds = WaypointRenderer.blockShapeWaypointBounds(mineWaypoint, localBounds);
+        AABB mineBounds = WaypointWorldRenderer.blockShapeWaypointBounds(mineWaypoint, localBounds);
 
         AABB expected = new AABB(10.375, 64.125, -4.75, 10.625, 64.875, -4.25);
         assertAabbEquals(expected, interactBounds);
@@ -571,11 +483,11 @@ class WaypointRendererTest {
     void lineOfSightSamplePointCoversCenterAndAllCorners() {
         AABB bounds = new AABB(1.0, 2.0, 3.0, 5.0, 8.0, 13.0);
 
-        assertEquals("3.0,5.0,8.0", vecKey(WaypointRenderer.lineOfSightSamplePoint(bounds, 0)));
+        assertEquals("3.0,5.0,8.0", vecKey(WaypointWorldRenderer.lineOfSightSamplePoint(bounds, 0)));
 
         Set<String> corners = new HashSet<>();
         for (int i = 1; i <= 8; i++) {
-            corners.add(vecKey(WaypointRenderer.lineOfSightSamplePoint(bounds, i)));
+            corners.add(vecKey(WaypointWorldRenderer.lineOfSightSamplePoint(bounds, i)));
         }
 
         assertEquals(8, corners.size());
@@ -593,9 +505,9 @@ class WaypointRendererTest {
     void lineOfSightAcceptsAHitAtTheSampleIndependentOfCameraDistance() {
         var sample = new Vec3(10.5, 64.0, -4.5);
 
-        assertTrue(WaypointRenderer.lineOfSightHitReachesSample(
+        assertTrue(WaypointWorldRenderer.lineOfSightHitReachesSample(
                 new Vec3(10.5, 63.995, -4.5), sample));
-        assertFalse(WaypointRenderer.lineOfSightHitReachesSample(
+        assertFalse(WaypointWorldRenderer.lineOfSightHitReachesSample(
                 new Vec3(10.5, 63.98, -4.5), sample));
     }
 
@@ -604,7 +516,7 @@ class WaypointRendererTest {
         int flags = Waypoint.FLAG_SUBWAYPOINT | Waypoint.FLAG_SMALL_SUBWAYPOINT;
         Waypoint smallSubwaypoint = new Waypoint(10, 64, -5,
                 "", Waypoint.DEFAULT_COLOR, flags, 0.0,
-                Waypoint.TEMP_NONE, 0L,
+                TempMode.NONE, 0L,
                 10 * Waypoint.PRECISE_SCALE,
                 64 * Waypoint.PRECISE_SCALE,
                 -5 * Waypoint.PRECISE_SCALE);
@@ -628,13 +540,13 @@ class WaypointRendererTest {
     void renderAnchorUsesBoxCenterAfterSubwaypointBecomesMainWaypoint() {
         Waypoint promotedWaypoint = new Waypoint(39, 98, 54,
                 "e", Waypoint.DEFAULT_COLOR, 0, 0.0,
-                Waypoint.TEMP_NONE, 0L,
+                TempMode.NONE, 0L,
                 39 * Waypoint.PRECISE_SCALE + 14,
                 98 * Waypoint.PRECISE_SCALE,
                 54 * Waypoint.PRECISE_SCALE + 1);
         double[] anchor = new double[6];
 
-        WaypointRenderer.populateWaypointRenderAnchor(null, promotedWaypoint, anchor);
+        WaypointWorldRenderer.populateWaypointRenderAnchor(null, promotedWaypoint, anchor);
 
         assertEquals(39.5, anchor[0]);
         assertEquals(98.5, anchor[1]);
@@ -643,17 +555,17 @@ class WaypointRendererTest {
 
     @Test
     void onScreenCheckAcceptsInclusiveScreenEdgesOnlyForFiniteCoordinates() {
-        assertTrue(WaypointRenderer.isOnScreen(0.0, 0.0, 800, 600));
-        assertTrue(WaypointRenderer.isOnScreen(800.0, 600.0, 800, 600));
+        assertTrue(WaypointWorldRenderer.isOnScreen(0.0, 0.0, 800, 600));
+        assertTrue(WaypointWorldRenderer.isOnScreen(800.0, 600.0, 800, 600));
 
-        assertFalse(WaypointRenderer.isOnScreen(-0.1, 100.0, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(100.0, -0.1, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(800.1, 100.0, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(100.0, 600.1, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(Double.NaN, 100.0, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(100.0, Double.POSITIVE_INFINITY, 800, 600));
-        assertFalse(WaypointRenderer.isOnScreen(0.0, 0.0, 0, 600));
-        assertFalse(WaypointRenderer.isOnScreen(0.0, 0.0, 800, 0));
+        assertFalse(WaypointWorldRenderer.isOnScreen(-0.1, 100.0, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(100.0, -0.1, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(800.1, 100.0, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(100.0, 600.1, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(Double.NaN, 100.0, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(100.0, Double.POSITIVE_INFINITY, 800, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(0.0, 0.0, 0, 600));
+        assertFalse(WaypointWorldRenderer.isOnScreen(0.0, 0.0, 800, 0));
     }
 
     @Test
@@ -758,45 +670,45 @@ class WaypointRendererTest {
 
     @Test
     void irisFallbackMovesWaypointOutlinesToTheHudWithoutSuppressingFills() {
-        assertTrue(WaypointRenderer.worldBoxOutlinesEnabled(
+        assertTrue(WaypointWorldRenderer.worldBoxOutlinesEnabled(
                 WaypointerConfig.BoxStyle.OUTLINED, false));
-        assertFalse(WaypointRenderer.worldBoxOutlinesEnabled(
+        assertFalse(WaypointWorldRenderer.worldBoxOutlinesEnabled(
                 WaypointerConfig.BoxStyle.OUTLINED, true));
-        assertFalse(WaypointRenderer.worldBoxOutlinesEnabled(
+        assertFalse(WaypointWorldRenderer.worldBoxOutlinesEnabled(
                 WaypointerConfig.BoxStyle.FILLED, false));
         assertEquals(WaypointerConfig.BoxStyle.OUTLINED,
-                WaypointRenderer.hudFallbackBoxStyle(WaypointerConfig.BoxStyle.FILLED));
+                WaypointWorldRenderer.hudFallbackBoxStyle(WaypointerConfig.BoxStyle.FILLED));
         assertEquals(WaypointerConfig.BoxStyle.FILLED_OUTLINED,
-                WaypointRenderer.hudFallbackBoxStyle(
+                WaypointWorldRenderer.hudFallbackBoxStyle(
                         WaypointerConfig.BoxStyle.FILLED_OUTLINED));
         assertEquals(WaypointerConfig.BoxStyle.OUTLINED,
-                WaypointRenderer.hudFallbackBoxStyle(WaypointerConfig.BoxStyle.PAINT));
+                WaypointWorldRenderer.hudFallbackBoxStyle(WaypointerConfig.BoxStyle.PAINT));
     }
 
     @Test
     void boxStylesSelectOnlyTheirNamedWorldPasses() {
-        assertTrue(WaypointRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.OUTLINED));
-        assertFalse(WaypointRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.OUTLINED));
+        assertTrue(WaypointWorldRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.OUTLINED));
+        assertFalse(WaypointWorldRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.OUTLINED));
 
-        assertFalse(WaypointRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.FILLED));
-        assertTrue(WaypointRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.FILLED));
+        assertFalse(WaypointWorldRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.FILLED));
+        assertTrue(WaypointWorldRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.FILLED));
 
-        assertTrue(WaypointRenderer.boxStyleDrawsOutline(
+        assertTrue(WaypointWorldRenderer.boxStyleDrawsOutline(
                 WaypointerConfig.BoxStyle.FILLED_OUTLINED));
-        assertTrue(WaypointRenderer.boxStyleDrawsRgbFill(
+        assertTrue(WaypointWorldRenderer.boxStyleDrawsRgbFill(
                 WaypointerConfig.BoxStyle.FILLED_OUTLINED));
 
-        assertFalse(WaypointRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.PAINT));
-        assertFalse(WaypointRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.PAINT));
+        assertFalse(WaypointWorldRenderer.boxStyleDrawsOutline(WaypointerConfig.BoxStyle.PAINT));
+        assertFalse(WaypointWorldRenderer.boxStyleDrawsRgbFill(WaypointerConfig.BoxStyle.PAINT));
     }
 
     @Test
     void hideBeaconWaypointsDisappearAsSoonAsProgressMovesPastThem() {
         Waypoint hidden = waypoint(Waypoint.FLAG_HIDE_BEACON);
 
-        assertFalse(WaypointRenderer.shouldForceHideReachedWaypoint(1, 1, hidden));
-        assertTrue(WaypointRenderer.shouldForceHideReachedWaypoint(1, 2, hidden));
-        assertFalse(WaypointRenderer.shouldForceHideReachedWaypoint(1, 2, waypoint(0)));
+        assertFalse(WaypointWorldRenderer.shouldForceHideReachedWaypoint(1, 1, hidden));
+        assertTrue(WaypointWorldRenderer.shouldForceHideReachedWaypoint(1, 2, hidden));
+        assertFalse(WaypointWorldRenderer.shouldForceHideReachedWaypoint(1, 2, waypoint(0)));
     }
 
     @Test
@@ -810,8 +722,8 @@ class WaypointRendererTest {
 
         config.setShowRouteLines(false);
         config.setShowTracer(true);
-        assertFalse(WaypointRenderer.routeLinesEnabled(normal, config, dungeonConfig));
-        assertTrue(WaypointRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
+        assertFalse(WaypointWorldRenderer.routeLinesEnabled(normal, config, dungeonConfig));
+        assertTrue(WaypointWorldRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
         assertTrue(TracerRenderer.tracersEnabled(normal, config, dungeonConfig));
         assertFalse(TracerRenderer.tracersEnabled(dungeon, config, dungeonConfig));
 
@@ -819,10 +731,26 @@ class WaypointRendererTest {
         config.setShowTracer(false);
         dungeonConfig.setShowDungeonRouteLines(false);
         dungeonConfig.setShowDungeonTracers(true);
-        assertTrue(WaypointRenderer.routeLinesEnabled(normal, config, dungeonConfig));
-        assertFalse(WaypointRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
+        assertTrue(WaypointWorldRenderer.routeLinesEnabled(normal, config, dungeonConfig));
+        assertFalse(WaypointWorldRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
         assertFalse(TracerRenderer.tracersEnabled(normal, config, dungeonConfig));
         assertTrue(TracerRenderer.tracersEnabled(dungeon, config, dungeonConfig));
+    }
+
+    @Test
+    void zoneStyleRouteLinesOutrankTheDungeonSetting() {
+        WaypointerConfig config = new WaypointerConfig();
+        DungeonConfig dungeonConfig = new DungeonConfig();
+        WaypointGroup dungeon = groupWith(waypoint(0));
+        dungeon.setZoneId("altar");
+        dungeon.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
+        config.setShowRouteLines(false);
+        dungeonConfig.setShowDungeonRouteLines(false);
+        assertFalse(WaypointWorldRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
+
+        config.setZoneStyle(com.babbur.waypointer.config.WaypointStyles.zoneKeys("altar").getFirst(),
+                com.babbur.waypointer.core.WaypointStyle.EMPTY.with("showRouteLines", true));
+        assertTrue(WaypointWorldRenderer.routeLinesEnabled(dungeon, config, dungeonConfig));
     }
 
     @Test
@@ -853,13 +781,13 @@ class WaypointRendererTest {
     @Test
     void beaconAnimationMatchesVanillaPartialTickTiming() {
         assertFloatEquals(39.75f,
-                WaypointRenderer.beaconAnimationTime(39L, 0.75f));
+                WaypointWorldRenderer.beaconAnimationTime(39L, 0.75f));
         assertFloatEquals(0.25f,
-                WaypointRenderer.beaconAnimationTime(40L, 0.25f));
+                WaypointWorldRenderer.beaconAnimationTime(40L, 0.25f));
         assertFloatEquals(39.5f,
-                WaypointRenderer.beaconAnimationTime(-1L, 0.5f));
-        assertFloatEquals(-45.0f, WaypointRenderer.beaconRotationDegrees(0.0f));
-        assertFloatEquals(0.0f, WaypointRenderer.beaconRotationDegrees(20.0f));
+                WaypointWorldRenderer.beaconAnimationTime(-1L, 0.5f));
+        assertFloatEquals(-45.0f, WaypointWorldRenderer.beaconRotationDegrees(0.0f));
+        assertFloatEquals(0.0f, WaypointWorldRenderer.beaconRotationDegrees(20.0f));
     }
 
     @Test
@@ -869,23 +797,23 @@ class WaypointRendererTest {
         var far = new Vec3(192.5, 64, 0.5);
 
         assertFloatEquals(1.0f,
-                WaypointRenderer.beaconTextureRadiusScale(waypoint, near, false));
+                WaypointWorldRenderer.beaconTextureRadiusScale(waypoint, near, false));
         assertFloatEquals(2.0f,
-                WaypointRenderer.beaconTextureRadiusScale(waypoint, far, false));
+                WaypointWorldRenderer.beaconTextureRadiusScale(waypoint, far, false));
         assertFloatEquals(1.0f,
-                WaypointRenderer.beaconTextureRadiusScale(waypoint, far, true));
+                WaypointWorldRenderer.beaconTextureRadiusScale(waypoint, far, true));
         assertFloatEquals(1.0f,
-                WaypointRenderer.beaconTextureRadiusScale(waypoint, null, false));
+                WaypointWorldRenderer.beaconTextureRadiusScale(waypoint, null, false));
     }
 
     @Test
     void beaconTopUsesVanillaTwoThousandFortyEightBlockReach() {
         assertFloatEquals(2112.0f,
-                WaypointRenderer.beaconBeamTop(64.0f, 64.0f, 320));
+                WaypointWorldRenderer.beaconBeamTop(64.0f, 64.0f, 320));
         assertFloatEquals(2304.0f,
-                WaypointRenderer.beaconBeamTop(256.0f, -64.0f, 320));
+                WaypointWorldRenderer.beaconBeamTop(256.0f, -64.0f, 320));
         assertFloatEquals(321.0f,
-                WaypointRenderer.beaconBeamTop(-4096.0f, 320.0f, 320));
+                WaypointWorldRenderer.beaconBeamTop(-4096.0f, 320.0f, 320));
     }
 
     private static WaypointGroup groupWith(Waypoint... waypoints) {
@@ -906,7 +834,7 @@ class WaypointRendererTest {
 
     private static List<String> routeLineSegments(WaypointGroup group, boolean depthCheckedPass) {
         List<String> segments = new ArrayList<>();
-        WaypointRenderer.forEachRouteLineSegment(group, depthCheckedPass, i -> true,
+        WaypointWorldRenderer.forEachRouteLineSegment(group, depthCheckedPass, i -> true,
                 (from, to) -> segments.add(from + "-" + to));
         return segments;
     }
@@ -914,7 +842,7 @@ class WaypointRendererTest {
     private static List<String> focusedDungeonRouteLineSegments(
             WaypointGroup group, boolean depthCheckedPass) {
         List<String> segments = new ArrayList<>();
-        WaypointRenderer.forEachFocusedDungeonRouteLineSegment(
+        WaypointWorldRenderer.forEachFocusedDungeonRouteLineSegment(
                 group, depthCheckedPass, i -> true,
                 (from, to) -> segments.add(from + "-" + to));
         return segments;
@@ -932,6 +860,18 @@ class WaypointRendererTest {
     private static void assertFloatEquals(float expected, float actual) {
         assertTrue(Math.abs(expected - actual) < 0.0001f,
                 "expected " + expected + " but was " + actual);
+    }
+
+    @Test
+    void boxEdgePassingBehindTheCameraIsCutAtTheNearDepth() {
+        double fraction = WaypointRenderer.nearClipFraction(2.0, -0.6, 0.05);
+        assertEquals(0.75, fraction, 1.0e-9);
+        assertEquals(0.05, 2.0 + (-0.6 - 2.0) * fraction, 1.0e-9, "the cut point lies at the near depth");
+        assertTrue(Double.isNaN(WaypointRenderer.nearClipFraction(0.04, -1.0, 0.05)),
+                "an edge whose nearer end is inside the near depth is not drawn");
+        assertTrue(Double.isNaN(WaypointRenderer.nearClipFraction(2.0, 0.5, 0.05)),
+                "an edge that does not pass behind the camera has no cut point");
+        assertTrue(Double.isNaN(WaypointRenderer.nearClipFraction(Double.NaN, -1.0, 0.05)));
     }
 
     private static String vecKey(Vec3 vec) {

@@ -57,7 +57,7 @@ final class GallerySmokeTest {
                     throw new AssertionError("My Routes row did not select its publication");
             });
             context.waitTicks(2);
-            context.takeScreenshot("my-routes-gallery-wide");
+            SmokeChecks.screenshot(context, "my-routes-gallery-wide");
             context.runOnClient(client -> {
                 client.options.guiScale().set(4);
                 client.resizeGui();
@@ -67,7 +67,7 @@ final class GallerySmokeTest {
                     throw new AssertionError("Gallery resize lost the visible selection");
             });
             context.waitTicks(2);
-            context.takeScreenshot("my-routes-gallery-compact");
+            SmokeChecks.screenshot(context, "my-routes-gallery-compact");
         } finally {
             context.runOnClient(client -> {
                 MinecraftCompat.setScreen(client, null);

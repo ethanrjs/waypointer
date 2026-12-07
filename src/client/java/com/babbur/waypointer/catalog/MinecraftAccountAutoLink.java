@@ -16,6 +16,8 @@ public final class MinecraftAccountAutoLink {
 
     private static volatile State state = State.IDLE;
     private static CompletableFuture<Void> running;
+    private static boolean runningForPublishing;
+    private static boolean publishingQueued;
 
     private MinecraftAccountAutoLink() {
     }
@@ -37,31 +39,49 @@ public final class MinecraftAccountAutoLink {
     private static synchronized void start(boolean publishing) {
         // Development and test runs have no real account and must not call the live catalog.
         if (FabricLoader.getInstance().isDevelopmentEnvironment()) return;
-        if (running != null && !running.isDone()) return;
-        running = CompletableFuture.runAsync(() -> run(publishing), MinecraftAccountLinker.PRODUCTION_WORKER);
+        if (running != null && !running.isDone()) {
+            // The startup check skips players who have not published; a publishing screen that
+            // opens while it runs still gets its own check afterwards.
+            if (publishing && !runningForPublishing) publishingQueued = true;
+            return;
+        }
+        runningForPublishing = publishing;
+        // Nothing here waits on the link: the worker threads stay free for the link's own steps.
+        running = CompletableFuture.supplyAsync(() -> begin(publishing), CatalogWorker.executor())
+                .thenCompose(link -> link)
+                .handle((ignored, failure) -> {
+                    if (failure != null) {
+                        MinecraftLinkException cause = MinecraftAccountLinker.translate(failure);
+                        state = stateFor(cause.reason());
+                        Waypointer.LOGGER.info("Minecraft account verification did not complete: {}",
+                                cause.reason());
+                    }
+                    return null;
+                });
+        running.thenRun(MinecraftAccountAutoLink::startQueued);
     }
 
-    private static void run(boolean publishing) {
-        try {
-            PublisherIdentityStore store = PublisherIdentityStore.defaultLocation();
-            boolean exists = Files.isRegularFile(store.file());
-            if (!publishing && !exists) return;
-            PublisherIdentity identity = exists ? store.load() : store.loadOrCreate();
-            if (!wanted(publishing, identity)) return;
-            MinecraftAccountLinker linker = MinecraftAccountLinker.production(
-                    RouteCatalogClient.production(), store, CatalogPublicationRegistry.defaultLocation());
-            if (!linker.needsLink(identity)) {
-                state = State.LINKED;
-                return;
-            }
-            state = State.RUNNING;
-            linker.link(identity, null).join();
+    private static synchronized void startQueued() {
+        if (!publishingQueued) return;
+        publishingQueued = false;
+        start(true);
+    }
+
+    /** Starts a link if one is wanted; the returned future completes when it is done. */
+    private static CompletableFuture<Void> begin(boolean publishing) {
+        PublisherIdentityStore store = PublisherIdentityStore.defaultLocation();
+        boolean exists = Files.isRegularFile(store.file());
+        if (!publishing && !exists) return CompletableFuture.completedFuture(null);
+        PublisherIdentity identity = exists ? store.load() : store.loadOrCreate();
+        if (!wanted(publishing, identity)) return CompletableFuture.completedFuture(null);
+        MinecraftAccountLinker linker = MinecraftAccountLinker.production(
+                RouteCatalogClient.production(), store, CatalogPublicationRegistry.defaultLocation());
+        if (!linker.needsLink(identity)) {
             state = State.LINKED;
-        } catch (Throwable failure) {
-            MinecraftLinkException cause = MinecraftAccountLinker.translate(failure);
-            state = stateFor(cause.reason());
-            Waypointer.LOGGER.info("Minecraft account verification did not complete: {}", cause.reason());
+            return CompletableFuture.completedFuture(null);
         }
+        state = State.RUNNING;
+        return linker.link(identity, null).thenAccept(linked -> state = State.LINKED);
     }
 
     /**

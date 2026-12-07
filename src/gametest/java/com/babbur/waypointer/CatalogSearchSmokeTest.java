@@ -5,6 +5,7 @@ import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.screen.RouteCatalogScreen;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.EditBox;
@@ -17,14 +18,14 @@ import java.util.Map;
 final class CatalogSearchSmokeTest {
     static void run(ClientGameTestContext context) {
         context.runOnClient(client -> {
-            var screen = new RouteCatalogScreen(null, RouteCatalogClient.production());
+            var screen = new RouteCatalogScreen(null, RouteCatalogClient.production(), GameTestServices.live());
             try {
                 field(screen, "listRequested", true);
                 @SuppressWarnings("unchecked")
                 var cache = (Map<String, CatalogPage>) field(screen, "searchCache");
                 cache.put("\n", new CatalogPage(List.of(new CatalogRouteSummary(
                         "AAAAAAAAAAAAAAAAAAAAAA", "Route", "", "Tester", "", false,
-                        "public", "hub", "Hub", 44, 1, 10, 1, 0, "", "", "/r/test")), false, null));
+                        CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 44, 1, 10, 1, 0, "", "", "/r/test", List.of(), "", "", false)), false, null));
                 MinecraftCompat.setScreen(client, screen);
                 var hideInstalled = (AbstractWidget) field(screen, "hideInstalledChip");
                 if (hideInstalled == null || hideInstalled.getY() != (int) field(screen, "chipsY"))

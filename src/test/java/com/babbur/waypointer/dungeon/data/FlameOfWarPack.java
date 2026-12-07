@@ -1,8 +1,12 @@
 package com.babbur.waypointer.dungeon.data;
 
+
+import com.babbur.waypointer.codec.DungeonRouteImporter;
+import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.dungeon.DungeonSecretCategory;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -19,6 +23,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.stream.Stream;
 
+/**
+ * Builds the FlameOfWar room pack from SecretRoutes' fowroutes.json and Skyblocker's room secrets. Not a test:
+ * run it with {@code ./gradlew buildFlameOfWarPack -Pfow.routes=... -Pfow.secrets=... -Pfow.out=...}.
+ */
 final class FlameOfWarPack {
 
     static final String ROUTE_NAME = "FlameOfWar";
@@ -41,6 +49,33 @@ final class FlameOfWarPack {
     static final double BAT_SNAP_BLOCKS = 10.0;
 
     private FlameOfWarPack() {}
+
+    /** Arguments: fowroutes.json, the Skyblocker dungeons/catacombs folder, the output folder, then optionally --snap. */
+    public static void main(String[] args) throws IOException {
+        if (args.length < 3 || args.length > 4 || (args.length == 4 && !args[3].equals("--snap"))) {
+            throw new IllegalArgumentException(
+                    "usage: FlameOfWarPack <fowroutes.json> <catacombs folder> <output folder> [--snap]");
+        }
+        JsonObject fowRoutes = JsonParser.parseString(Files.readString(Path.of(args[0]))).getAsJsonObject();
+        Pack pack = build(fowRoutes, readSecretTable(Path.of(args[1])), catalogSecretCounts(), args.length == 4);
+        Path out = Files.createDirectories(Path.of(args[2]));
+        String share = UniversalShareCodec.encodeDungeon(pack.routes());
+        List<WaypointGroup> decoded = ((UniversalShareCodec.DungeonRoutes) UniversalShareCodec.decode(share))
+                .result().groups();
+        if (decoded.size() != pack.routes().size()) {
+            throw new IllegalStateException("the share decodes to " + decoded.size() + " routes, not "
+                    + pack.routes().size());
+        }
+        if (decoded.stream().flatMap(route -> route.waypoints().stream())
+                .anyMatch(w -> w.hasFlag(Waypoint.FLAG_DEPTH_CHECKED))) {
+            throw new IllegalStateException("the pack must not use line-of-sight checks");
+        }
+        Files.writeString(out.resolve("flameofwar-routes.txt"), share);
+        Files.writeString(out.resolve("flameofwar-routes.json"),
+                new GsonBuilder().setPrettyPrinting().create().toJson(reviewJson(pack.routes())));
+        Files.write(out.resolve("flameofwar-report.txt"), pack.report());
+        pack.report().stream().limit(3).forEach(System.out::println);
+    }
 
     static Pack build(JsonObject fowRoutes, Map<String, List<Secret>> secretsByRoom,
                       Map<String, Integer> catalogSecretCounts) {

@@ -21,6 +21,13 @@ import java.util.Map;
 
 final class RouteIcons {
     private static final Map<String, ItemStack> STACKS = new HashMap<>();
+    private static final List<String> TAB_ORDER = List.of("tools_and_utilities", "ingredients",
+            "natural_blocks", "combat", "food_and_drinks", "functional_blocks", "redstone_blocks",
+            "colored_blocks", "building_blocks", "spawn_eggs");
+    private static final int ITEM_SIZE = 16;
+    private static final int SLOT_FILL = 0x50000000;
+    private static final int SLOT_SHADOW = 0x70000000;
+    private static final int SLOT_HIGHLIGHT = 0x14FFFFFF;
 
     private RouteIcons() {}
 
@@ -70,10 +77,6 @@ final class RouteIcons {
         return new ArrayList<>(items);
     }
 
-    private static final List<String> TAB_ORDER = List.of("tools_and_utilities", "ingredients",
-            "natural_blocks", "combat", "food_and_drinks", "functional_blocks", "redstone_blocks",
-            "colored_blocks", "building_blocks", "spawn_eggs");
-
     private static int tabRank(CreativeModeTab tab) {
         Identifier key = BuiltInRegistries.CREATIVE_MODE_TAB.getKey(tab);
         int rank = key == null ? -1 : TAB_ORDER.indexOf(key.getPath());
@@ -86,24 +89,24 @@ final class RouteIcons {
 
     static void draw(GuiGraphicsExtractor g, String spec, int x, int y, int size) {
         ItemStack stack = stack(spec);
-        if (size == 16) {
+        if (size == ITEM_SIZE) {
             g.fakeItem(stack, x, y);
             return;
         }
         var pose = g.pose();
         pose.pushMatrix();
         pose.translate(x, y);
-        pose.scale(size / 16f, size / 16f);
+        pose.scale(size / (float) ITEM_SIZE, size / (float) ITEM_SIZE);
         g.fakeItem(stack, 0, 0);
         pose.popMatrix();
     }
 
     static void slot(GuiGraphicsExtractor g, int x, int y, int size) {
-        g.fill(x, y, x + size, y + size, 0x50000000);
-        g.fill(x, y, x + size, y + 1, 0x70000000);
-        g.fill(x, y + 1, x + 1, y + size, 0x70000000);
-        g.fill(x + 1, y + size - 1, x + size, y + size, 0x14FFFFFF);
-        g.fill(x + size - 1, y + 1, x + size, y + size - 1, 0x14FFFFFF);
+        g.fill(x, y, x + size, y + size, SLOT_FILL);
+        g.fill(x, y, x + size, y + 1, SLOT_SHADOW);
+        g.fill(x, y + 1, x + 1, y + size, SLOT_SHADOW);
+        g.fill(x + 1, y + size - 1, x + size, y + size, SLOT_HIGHLIGHT);
+        g.fill(x + size - 1, y + 1, x + size, y + size - 1, SLOT_HIGHLIGHT);
     }
 
     static void slotted(GuiGraphicsExtractor g, String spec, int x, int y, int size, int itemSize) {

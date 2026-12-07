@@ -5,8 +5,6 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
@@ -58,19 +56,13 @@ class BeamFastPathTest {
         List<Integer> visited = new ArrayList<>();
         WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config) {
             @Override
-            boolean shouldRenderWaypointWorld(WaypointGroup g, int index, int current, boolean completed,
-                                              Vec3 camera, Vec3 player, double distance, double near,
-                                              boolean depth, Minecraft client, ClientLevel level) {
+            boolean shouldRenderWaypointWorld(WaypointGroup g, int index, int current,
+                        Vec3 camera, Vec3 player, boolean depth, Minecraft client, ClientLevel level) {
                 visited.add(index);
                 return false;
             }
         };
-        var emit = WaypointWorldRenderer.class.getDeclaredMethod("emitBeaconBeams",
-                PoseStack.class, VertexConsumer.class, WaypointGroup.class, Vec3.class, Vec3.class,
-                double.class, double.class, int.class, int.class, boolean.class,
-                Minecraft.class, ClientLevel.class, boolean.class);
-        emit.setAccessible(true);
-        emit.invoke(renderer, null, null, group, null, null, 0.0, 0.0, -64, 320, false, null, null, false);
+        renderer.emitBeaconBeams(null, null, group, null, null, -64, 320, false, null, null, false);
         return visited;
     }
 }

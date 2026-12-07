@@ -9,8 +9,6 @@ import java.util.Deque;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 
 /** Recent community route failures for the debug report (/wp debug). Never holds route contents. */
 public final class CatalogFailures {
@@ -44,7 +42,7 @@ public final class CatalogFailures {
      * screen that made it, updates its entry; a repeat of the newest one only counts up.
      */
     public static void record(String action, String subject, Throwable failure) {
-        Throwable cause = unwrap(failure);
+        Throwable cause = CatalogErrors.unwrap(failure);
         if (cause == null || cause instanceof CancellationException) return;
         String what = clean(subject == null ? "(none)" : subject, 120);
         String detail = describe(cause);
@@ -98,14 +96,6 @@ public final class CatalogFailures {
         }
     }
 
-    private static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
-    }
 
     private static String describe(Throwable failure) {
         StringBuilder out = new StringBuilder();

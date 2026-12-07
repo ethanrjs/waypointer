@@ -39,9 +39,9 @@ class CatalogV11Test {
         assertTrue(CatalogProtocol.supportsCodecVersion(CatalogCodec.V11_CODEC_VERSION));
 
         CatalogRouteSummary summary = new CatalogRouteSummary(
-                "Abcdefghijklmnopqrstuv", "Route", "", "Tester", "", false, "public",
+                "Abcdefghijklmnopqrstuv", "Route", "", "Tester", "", false, CatalogPublishRequest.Visibility.PUBLIC,
                 "crystal_hollows", "Crystal Hollows", 3, 1, CatalogCodec.V11_CODEC_VERSION, 1,
-                0, "", "", "/r/Abcdefghijklmnopqrstuv");
+                0, "", "", "/r/Abcdefghijklmnopqrstuv", List.of(), "", "", false);
         ActiveGroupManager manager = new ActiveGroupManager();
         assertEquals(CatalogInstallState.Action.INSTALL,
                 CatalogInstallState.inspect(API_ROOT, summary, manager.allGroups()).action());

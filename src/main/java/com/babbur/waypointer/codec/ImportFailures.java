@@ -1,6 +1,8 @@
 package com.babbur.waypointer.codec;
 
 import com.babbur.waypointer.Waypointer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -22,6 +24,8 @@ public final class ImportFailures {
         DAMAGED("waypointer.import.error.damaged"),
         /** A code that unpacks to more data than an import may hold. */
         TOO_LARGE("waypointer.import.error.too_large"),
+        /** A readable code whose routes have no waypoints. */
+        EMPTY("waypointer.import.error.empty"),
         /** Anything else; its own message already says what is wrong. */
         OTHER(null);
 
@@ -51,44 +55,28 @@ public final class ImportFailures {
     /** One failed import, without the code itself: only its length and format prefix. */
     public record Recent(long atMillis, String origin, Kind kind, int length, String prefix, String detail) {}
 
+    private static final Logger LOGGER = LoggerFactory.getLogger(Waypointer.MOD_ID);
     private static final int MAX_RECENT = 8;
     private static final int MAX_DETAIL = 600;
     private static final Deque<Recent> RECENT = new ArrayDeque<>();
 
     private ImportFailures() {}
 
+    /**
+     * Classifies by the exception types the codecs throw, wherever they sit in the cause chain;
+     * any other failure keeps its own message.
+     */
     public static Kind classify(String payload, Throwable failure) {
         for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
-            if (cause instanceof WaypointCodec.InflatedPayloadLimitException) return Kind.TOO_LARGE;
+            if (cause instanceof InflatedPayloadLimitException) return Kind.TOO_LARGE;
+            if (cause instanceof EmptyShareException) return Kind.EMPTY;
+            if (cause instanceof DamagedShareException) return Kind.DAMAGED;
+            if (cause instanceof UnrecognizedShareException) return Kind.NOT_A_CODE;
             if (cause.getCause() == cause) break;
         }
         String message = failure == null || failure.getMessage() == null ? "" : failure.getMessage().trim();
-        String text = payload == null ? "" : payload.trim();
-        if (message.startsWith("codec decode failed")
-                || message.startsWith("share decode failed")
-                || message.startsWith("route library decode failed")
-                || message.startsWith("catalog v9 decode failed")) {
-            return Kind.DAMAGED;
-        }
-        boolean waypointerCode = text.startsWith(WaypointCodec.MAGIC) || RouteLibraryCodec.isPayload(text);
-        // A Waypointer code is damaged only if it no longer decodes; a good code of the wrong
-        // kind (a config code given to a route import) keeps its own explanation.
-        if (waypointerCode && !decodes(text)) return Kind.DAMAGED;
-        if (message.isEmpty()
-                || message.startsWith("unrecognized waypoint payload")
-                || message.startsWith("not a Waypointer export")) {
-            return Kind.NOT_A_CODE;
-        }
+        if (message.isEmpty()) return Kind.NOT_A_CODE;
         return Kind.OTHER;
-    }
-
-    private static boolean decodes(String text) {
-        try {
-            UniversalShareCodec.decode(text);
-            return true;
-        } catch (RuntimeException failure) {
-            return false;
-        }
     }
 
     /** Classifies a failed import and keeps its decoder detail for the log and the debug report. */
@@ -104,13 +92,9 @@ public final class ImportFailures {
             RECENT.addFirst(recent);
             while (RECENT.size() > MAX_RECENT) RECENT.removeLast();
         }
-        try {
-            Waypointer.LOGGER.warn("Import from {} failed ({}, {} chars, starts {}): {}",
-                    recent.origin(), kind.name().toLowerCase(Locale.ROOT), recent.length(),
-                    recent.prefix(), recent.detail());
-        } catch (RuntimeException | LinkageError loggingUnavailable) {
-            // Unit tests run without the mod's logger.
-        }
+        LOGGER.warn("Import from {} failed ({}, {} chars, starts {}): {}",
+                recent.origin(), kind.name().toLowerCase(Locale.ROOT), recent.length(),
+                recent.prefix(), recent.detail());
         return kind;
     }
 

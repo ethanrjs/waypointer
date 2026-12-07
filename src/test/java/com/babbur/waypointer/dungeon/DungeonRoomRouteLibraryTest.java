@@ -101,6 +101,24 @@ class DungeonRoomRouteLibraryTest {
     }
 
     @Test
+    void changingAnotherRouteOfTheRoomLeavesTheDrawnRoutesMirrorAlone() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        WaypointGroup drawn = route("drawn", "room", true, true);
+        WaypointGroup alternate = route("alternate", "room", true, true);
+        WaypointGroup mirror = generated("room", drawn.id());
+        manager.addAll(List.of(drawn, alternate, mirror));
+
+        DungeonRoomRouteLibrary.setManualCurrentIndex(manager, alternate, 1);
+        DungeonRoomRouteLibrary.setRouteEnabled(manager, null, alternate, false);
+
+        assertEquals(1, alternate.currentIndex());
+        assertFalse(alternate.enabled());
+        assertEquals(0, mirror.currentIndex());
+        assertTrue(mirror.enabled());
+        assertTrue(drawn.enabled());
+    }
+
+    @Test
     void importDisablesOnlyExistingDurableRoutesInImportedRooms() {
         ActiveGroupManager manager = new ActiveGroupManager();
         WaypointGroup existing = route("existing", "old", true, true);

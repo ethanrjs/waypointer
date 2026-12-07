@@ -1,5 +1,6 @@
 package com.babbur.waypointer.chat;
 
+import com.babbur.waypointer.text.CoordScanner;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import net.minecraft.ChatFormatting;
@@ -10,7 +11,6 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -20,35 +20,35 @@ import static org.junit.jupiter.api.Assertions.*;
 class CoordScannerTest {
 
     @Test
-    void parses_basic_space_separated_triple() {
+    void parsesBasicSpaceSeparatedTriple() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Meet me at 100 64 -200 by the spawn");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(100, 64, -200), coords.get(0));
     }
 
     @Test
-    void parses_comma_separated_triple() {
+    void parsesCommaSeparatedTriple() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("[Coords] -42, 80, 17");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(-42, 80, 17), coords.get(0));
     }
 
     @Test
-    void parses_mixed_separators() {
+    void parsesMixedSeparators() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Boss spawns at 250, 70 -310 every minute");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(250, 70, -310), coords.get(0));
     }
 
     @Test
-    void parses_explicit_slash_separated_triple() {
+    void parsesExplicitSlashSeparatedTriple() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Boss spawns at 250/70/-310 every minute");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(250, 70, -310), coords.get(0));
     }
 
     @Test
-    void rejects_fraction_like_mixed_slash_separator() {
+    void rejectsFractionLikeMixedSlashSeparator() {
         assertTrue(CoordScanner.scan("3 99/100").isEmpty(),
                 "progress/fraction text must not be detected as a coordinate");
         assertTrue(CoordScanner.scan("3, 99/100").isEmpty());
@@ -56,7 +56,7 @@ class CoordScannerTest {
     }
 
     @Test
-    void rejects_y_out_of_minecraft_range() {
+    void rejectsYOutOfMinecraftRange() {
         assertTrue(CoordScanner.scan("Score: 5000 9999 250").isEmpty(),
                 "y=9999 must be rejected as out of Minecraft Y range");
         assertTrue(CoordScanner.scan("Players online: 50 500 75").isEmpty(),
@@ -64,18 +64,18 @@ class CoordScannerTest {
     }
 
     @Test
-    void rejects_horizontal_magnitudes_too_large() {
+    void rejectsHorizontalMagnitudesTooLarge() {
         assertTrue(CoordScanner.scan("Top players: 50000 50 60000").isEmpty());
     }
 
     @Test
-    void does_not_match_inside_decimals_or_versions() {
+    void doesNotMatchInsideDecimalsOrVersions() {
         assertTrue(CoordScanner.scan("Server v26.1.2 running").isEmpty());
         assertTrue(CoordScanner.scan("Latency 12.5 14.3 11.1 ms").isEmpty());
     }
 
     @Test
-    void caps_matches_per_message() {
+    void capsMatchesPerMessage() {
         StringBuilder spam = new StringBuilder();
         for (int i = 0; i < 20; i++) spam.append("at ").append(i).append(" 70 ").append(i + 1).append(" ");
 
@@ -86,13 +86,13 @@ class CoordScannerTest {
     }
 
     @Test
-    void empty_or_null_input_is_safe() {
+    void emptyOrNullInputIsSafe() {
         assertTrue(CoordScanner.scan("").isEmpty());
         assertTrue(CoordScanner.scan(null).isEmpty());
     }
 
     @Test
-    void allows_multiple_coords_when_legitimate() {
+    void allowsMultipleCoordsWhenLegitimate() {
         List<CoordScanner.Coord> coords = CoordScanner.scan(
                 "Route: 10 70 20 -> 30 70 40 -> 50 70 60");
         assertEquals(3, coords.size());
@@ -102,14 +102,14 @@ class CoordScannerTest {
     }
 
     @Test
-    void supports_negative_world_coordinates() {
+    void supportsNegativeWorldCoordinates() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Found at -1234, 12, -5678");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(-1234, 12, -5678), coords.get(0));
     }
 
     @Test
-    void rejects_thousands_separated_coin_amounts() {
+    void rejectsThousandsSeparatedCoinAmounts() {
         assertTrue(
                 CoordScanner.scan("You have just received 1,145,926 coins as interest in your co-op bank account!").isEmpty(),
                 "bank-interest coin counts must not be decorated as coordinates");
@@ -118,47 +118,47 @@ class CoordScannerTest {
     }
 
     @Test
-    void still_accepts_comma_space_coords_near_thousands_shape() {
+    void stillAcceptsCommaSpaceCoordsNearThousandsShape() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Meet at 100, 145, 926");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(100, 145, 926), coords.get(0));
     }
 
     @Test
-    void rejects_thousands_separated_number_mixed_in_sentence() {
+    void rejectsThousandsSeparatedNumberMixedInSentence() {
         assertTrue(CoordScanner.scan("Cleared dungeon, earned 2,500,400 xp today").isEmpty());
     }
 
     @Test
-    void parses_labeled_format_with_spaces() {
+    void parsesLabeledFormatWithSpaces() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Meet me at x: 100, y: 64, z: -200 by spawn");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(100, 64, -200), coords.get(0));
     }
 
     @Test
-    void parses_labeled_format_uppercase_no_spaces() {
+    void parsesLabeledFormatUppercaseNoSpaces() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("Boss at X:100,Y:64,Z:-200 right now");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(100, 64, -200), coords.get(0));
     }
 
     @Test
-    void parses_labeled_format_negative_values() {
+    void parsesLabeledFormatNegativeValues() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("warp here -- x: -1234, y: 12, z: -5678");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(-1234, 12, -5678), coords.get(0));
     }
 
     @Test
-    void parses_labeled_format_with_extra_padding_around_punctuation() {
+    void parsesLabeledFormatWithExtraPaddingAroundPunctuation() {
         List<CoordScanner.Coord> coords = CoordScanner.scan("x : 100 , y : 64 , z : -200");
         assertEquals(1, coords.size());
         assertEquals(new CoordScanner.Coord(100, 64, -200), coords.get(0));
     }
 
     @Test
-    void labeled_format_returns_match_spanning_full_callout() {
+    void labeledFormatReturnsMatchSpanningFullCallout() {
         List<CoordScanner.Match> matches = CoordScanner.scanWithPositions("see x: 100, y: 64, z: -200 ok");
         assertEquals(1, matches.size());
         CoordScanner.Match match = matches.get(0);
@@ -167,42 +167,49 @@ class CoordScannerTest {
     }
 
     @Test
-    void labeled_format_rejects_decimals() {
+    void labeledFormatRejectsDecimals() {
         assertTrue(CoordScanner.scan("x: 100.5, y: 64, z: -200").isEmpty());
         assertTrue(CoordScanner.scan("x: 100, y: 64.0, z: -200").isEmpty());
         assertTrue(CoordScanner.scan("x: 100, y: 64, z: -200.5").isEmpty());
     }
 
     @Test
-    void labeled_format_rejects_thousands_separated_x_value() {
+    void labeledFormatRejectsThousandsSeparatedXValue() {
         assertTrue(CoordScanner.scan("x: 1,000, y: 64, z: 0").isEmpty());
     }
 
     @Test
-    void labeled_format_rejects_y_out_of_minecraft_range() {
+    void labeledFormatRejectsYOutOfMinecraftRange() {
         assertTrue(CoordScanner.scan("x: 100, y: 9999, z: -200").isEmpty());
         assertTrue(CoordScanner.scan("x: 100, y: -500, z: -200").isEmpty());
     }
 
     @Test
-    void labeled_format_rejects_horizontal_magnitudes_too_large() {
+    void labeledFormatRejectsHorizontalMagnitudesTooLarge() {
         assertTrue(CoordScanner.scan("x: 50000, y: 64, z: 60000").isEmpty());
     }
 
     @Test
-    void labeled_format_does_not_match_when_axis_letter_is_inside_a_word() {
+    void labeledFormatDoesNotMatchWhenAxisLetterIsInsideAWord() {
         assertTrue(CoordScanner.scan("Trax: 100, y: 64, z: -200").isEmpty());
         assertTrue(CoordScanner.scan("max: 100, y: 64, z: -200").isEmpty());
     }
 
     @Test
-    void labeled_format_requires_correct_axis_order() {
+    void labeledFormatRequiresCorrectAxisOrder() {
         assertTrue(CoordScanner.scan("y: 64, x: 100, z: -200").isEmpty());
         assertTrue(CoordScanner.scan("x: 100, x: 64, x: -200").isEmpty());
     }
 
     @Test
-    void labeled_and_bare_formats_coexist_in_one_message() {
+    void datesAreNotCoordinates() {
+        assertTrue(CoordScanner.scan("event ends 12/25/2024").isEmpty());
+        assertTrue(CoordScanner.scan("since 2024/12/25").isEmpty());
+        assertEquals(List.of(new CoordScanner.Coord(100, 64, 200)), CoordScanner.scan("at 100/64/200"));
+    }
+
+    @Test
+    void labeledAndBareFormatsCoexistInOneMessage() {
         List<CoordScanner.Match> matches = CoordScanner.scanWithPositions(
                 "x: 100, y: 64, z: -200 vs the older 250, 70, -310 callout");
         assertEquals(2, matches.size());
@@ -265,8 +272,7 @@ class CoordScannerTest {
                 .append(Component.literal("1 2 3"));
         String flat = message.getString();
 
-        assertEquals(ChatFormatting.YELLOW + "From "
-                        + ChatFormatting.GOLD + "[MVP++] "
+        assertEquals(ChatFormatting.GOLD + "[MVP++] "
                         + ChatFormatting.LIGHT_PURPLE + "Babbur",
                 ChatCoordDetector.senderLabelForChatTemp(message, flat, flat.indexOf("1 2 3")));
     }
@@ -277,8 +283,7 @@ class CoordScannerTest {
                 "[CHAT] [313] \u2600 \u00A76[MVP\u00A7d++\u00A76] pushhsuq\u00A7f: x: -592, y: 113, z: 6");
         String flat = message.getString();
 
-        assertEquals(ChatFormatting.YELLOW + "From "
-                        + "\u00A76[MVP\u00A7d++\u00A76] pushhsuq\u00A7f",
+        assertEquals("\u00A76[MVP\u00A7d++\u00A76] pushhsuq\u00A7f",
                 ChatCoordDetector.senderLabelForChatTemp(message, flat, flat.indexOf("x:")));
     }
 
@@ -291,8 +296,7 @@ class CoordScannerTest {
                 .append(Component.literal("1 2 3"));
         String flat = message.getString();
 
-        assertEquals(ChatFormatting.YELLOW + "From "
-                        + ChatFormatting.LIGHT_PURPLE + "Babbur",
+        assertEquals(ChatFormatting.LIGHT_PURPLE + "Babbur",
                 ChatCoordDetector.senderLabelForChatTemp(message, flat, flat.indexOf("1 2 3")));
     }
 
@@ -308,7 +312,7 @@ class CoordScannerTest {
                 run.style().getClickEvent() instanceof ClickEvent.RunCommand command
                         && command.command().startsWith("/waypointer chattemp ")));
         config.setShowChatCoordBlockButton(true);
-        assertTrue(invokeCoordDetector(detector, message).getString().endsWith(" [Block]"));
+        assertNotNull(blockAction(invokeCoordDetector(detector, message)));
         config.setShowChatCoordBlockButton(false);
         assertEquals(message.getString(), invokeCoordDetector(detector, message).getString());
     }
@@ -322,15 +326,9 @@ class CoordScannerTest {
                 Component.literal("[CHAT] [334] [MVP++] Babbur: x: 1, y: 2, z: 3"),
                 config);
 
-        assertEquals("[CHAT] [334] [MVP++] Babbur: x: 1, y: 2, z: 3 [Block]", out.getString());
-
-        StyledRun blockRun = runs(out).stream()
-                .filter(run -> run.text().equals(" [Block]"))
-                .findFirst()
-                .orElseThrow(() -> new AssertionError("missing block action run"));
-        ClickEvent clickEvent = blockRun.style().getClickEvent();
-        ClickEvent.RunCommand runCommand = assertInstanceOf(ClickEvent.RunCommand.class, clickEvent);
-        assertEquals("/waypointer blacklist add Babbur", runCommand.command());
+        assertTrue(out.getString().startsWith("[CHAT] [334] [MVP++] Babbur: x: 1, y: 2, z: 3 "));
+        StyledRun blockRun = blockAction(out);
+        assertNotNull(blockRun, "missing block action run");
         assertNotNull(blockRun.style().getHoverEvent());
     }
 
@@ -350,7 +348,7 @@ class CoordScannerTest {
     }
 
     @Test
-    void autoAddChatTempWaypointsKeepsDifferentChatLinesWithSameCoords() throws Exception {
+    void autoAddKeepsOnePlacePerSenderHoweverTheLineIsWorded() throws Exception {
         WaypointerConfig config = new WaypointerConfig();
         config.setAutoAddChatTempWaypoints(true);
         ActiveGroupManager manager = new ActiveGroupManager();
@@ -360,9 +358,28 @@ class CoordScannerTest {
                 Component.literal("[CHAT] [334] [MVP++] Babbur: x: 1, y: 2, z: 3"));
         invokeCoordDetector(detector,
                 Component.literal("[CHAT] [334] [MVP++] Babbur: still x: 1, y: 2, z: 3"));
+        assertEquals(1, manager.getOrCreateTempGroup().size(), "the same place from the same sender");
 
-        assertEquals(2, manager.getOrCreateTempGroup().size(),
-                "a later distinct chat line with the same coordinates should remain actionable");
+        invokeCoordDetector(detector,
+                Component.literal("[CHAT] [12] [VIP] Other: x: 1, y: 2, z: 3"));
+        assertEquals(2, manager.getOrCreateTempGroup().size(), "another sender posting it counts");
+    }
+
+    @Test
+    void autoAddStopsAtTheLimitWhileChatKeepsTheClickableCoordinates() throws Exception {
+        WaypointerConfig config = new WaypointerConfig();
+        config.setAutoAddChatTempWaypoints(true);
+        ActiveGroupManager manager = new ActiveGroupManager();
+        ChatCoordDetector detector = new ChatCoordDetector(config, manager);
+
+        Component last = null;
+        for (int i = 0; i < ChatCoordDetector.AUTO_ADD_LIMIT + 3; i++) {
+            last = invokeCoordDetector(detector, Component.literal("Spammer: " + i + " 70 " + i));
+        }
+
+        assertEquals(ChatCoordDetector.AUTO_ADD_LIMIT, manager.getOrCreateTempGroup().size());
+        assertTrue(runs(last).stream().anyMatch(run -> run.style().getClickEvent() != null
+                && run.style().isUnderlined()), "a coordinate over the limit can still be clicked");
     }
 
     private static Component invokeCoordDetector(Component message, WaypointerConfig config) throws Exception {
@@ -372,9 +389,18 @@ class CoordScannerTest {
 
     private static Component invokeCoordDetector(ChatCoordDetector detector, Component message)
             throws Exception {
-        Method onMessage = ChatCoordDetector.class.getDeclaredMethod("onMessage", Component.class, boolean.class);
-        onMessage.setAccessible(true);
-        return (Component) onMessage.invoke(detector, message, false);
+        return detector.onMessage(message, false);
+    }
+
+    /** The clickable, not underlined run that blocks a sender, or null. */
+    private static StyledRun blockAction(Component component) {
+        return runs(component).stream()
+                .filter(run -> !run.text().isBlank()
+                        && run.style().getClickEvent() instanceof ClickEvent.RunCommand command
+                        && command.command().startsWith("/waypointer blacklist add ")
+                        && !run.style().isUnderlined())
+                .findFirst()
+                .orElse(null);
     }
 
     private static List<StyledRun> runs(Component component) {

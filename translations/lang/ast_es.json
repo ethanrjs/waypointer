@@ -58,7 +58,6 @@
   "waypointer.screen.appearance.inherit": "Heredar",
   "waypointer.screen.appearance.inherit.tooltip": "Definío equí. Primi pa usar %1$s de %2$s.",
   "waypointer.screen.appearance.reset": "Reafitar l'aspeutu",
-  "waypointer.screen.appearance.reset.confirm": "Primi otra vegada pa reafitar",
   "waypointer.screen.appearance.editing": "Editando: %s",
   "waypointer.screen.appearance.everywhere": "En toes partes",
   "waypointer.screen.appearance.set_count": "%s definíos",

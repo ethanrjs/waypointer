@@ -29,6 +29,15 @@ class CrystalHollowsEntityAnchorTest {
         assertTrue(!CrystalHollowsEntityAnchor.isCorleoneProfile("ordinary player", 1_000_000));
     }
 
+    @Test
+    void goldenDragonPetTagsAreNotTheLair() {
+        assertStructure("Golden Dragon", CrystalHollowsStructure.DRAGONS_LAIR);
+        assertStructure("[NPC] Golden Dragon", CrystalHollowsStructure.DRAGONS_LAIR);
+        assertTrue(CrystalHollowsEntityAnchor.match("[Lvl 100] Golden Dragon").isEmpty());
+        assertTrue(CrystalHollowsEntityAnchor.match("Steve's Golden Dragon").isEmpty());
+        assertTrue(CrystalHollowsEntityAnchor.match("[Lvl 200] [MVP+] Steve's Golden Dragon").isEmpty());
+    }
+
     private static void assertKeeper(String name, int x, int z) {
         CrystalHollowsEntityAnchor.Match match = CrystalHollowsEntityAnchor.match(name).orElseThrow();
         assertEquals(CrystalHollowsStructure.MINES_OF_DIVAN, match.structure());

@@ -8,15 +8,9 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
-import java.util.concurrent.LinkedBlockingQueue;
-import java.util.concurrent.ThreadPoolExecutor;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 
 /**
@@ -29,14 +23,6 @@ import java.util.function.Function;
 public final class MinecraftAccountLinker {
     /** A link that runs out within this margin is renewed before the next write. */
     static final Duration RENEW_MARGIN = Duration.ofDays(1);
-
-    /**
-     * Answers that mean "prove the account again". The name codes come from catalogs that still
-     * expected a typed publisher name; linking now settles those too.
-     */
-    private static final Set<String> RELINK_CODES = Set.of(
-            "minecraft_link_expired", "minecraft_link_required",
-            "publisher_name_required", "publisher_name_taken", "invalid_publisher_name");
 
     /** Told when the account check starts and when it is done, so screens can label the step. */
     @FunctionalInterface
@@ -64,30 +50,40 @@ public final class MinecraftAccountLinker {
         PublisherIdentity save(PublisherIdentity identity, MinecraftLink link);
     }
 
+    /** Signing, the Mojang profile fetch and the record files block, so they stay off the common pool. */
+    static final Executor PRODUCTION_WORKER = CatalogWorker.executor();
+    /** Links in flight by device key and account; every game-backed linker shares this map. */
+    private static final Map<String, CompletableFuture<PublisherIdentity>> SHARED_LINKS = new ConcurrentHashMap<>();
+    /** The newest link any game-backed linker made, so screens opened earlier see a background link. */
+    private static volatile PublisherIdentity sharedLatest;
+
     private final Api api;
     private final MinecraftSession session;
     private final Persistence persistence;
     private final CatalogPublicationRegistry registry;
     private final Executor worker;
     private final Clock clock;
+    private final boolean shareLatest;
+    private final Map<String, CompletableFuture<PublisherIdentity>> links;
     private volatile PublisherIdentity latest;
-    /** The newest link any game-backed linker made, so screens opened earlier see a background link. */
-    private static volatile PublisherIdentity sharedLatest;
-    private boolean shareLatest;
-    /** Signing, the Mojang profile fetch and the record files block, so they stay off the common pool. */
-    static final Executor PRODUCTION_WORKER = productionWorker();
-    private static final Map<String, CompletableFuture<PublisherIdentity>> SHARED_LINKS = new ConcurrentHashMap<>();
-    /** Links in flight by device key and account; every game-backed linker shares one map. */
-    private Map<String, CompletableFuture<PublisherIdentity>> links = new ConcurrentHashMap<>();
 
     MinecraftAccountLinker(Api api, MinecraftSession session, Persistence persistence,
                            CatalogPublicationRegistry registry, Executor worker, Clock clock) {
+        this(api, session, persistence, registry, worker, clock, false, new ConcurrentHashMap<>());
+    }
+
+    private MinecraftAccountLinker(Api api, MinecraftSession session, Persistence persistence,
+                                   CatalogPublicationRegistry registry, Executor worker, Clock clock,
+                                   boolean shareLatest,
+                                   Map<String, CompletableFuture<PublisherIdentity>> links) {
         this.api = Objects.requireNonNull(api, "api");
         this.session = Objects.requireNonNull(session, "session");
         this.persistence = Objects.requireNonNull(persistence, "persistence");
         this.registry = registry;
         this.worker = Objects.requireNonNull(worker, "worker");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.shareLatest = shareLatest;
+        this.links = links;
     }
 
     /** The game's session; a missing identity store keeps a new link in memory only. */
@@ -96,22 +92,8 @@ public final class MinecraftAccountLinker {
             CatalogPublicationRegistry registry) {
         Persistence persistence = identityStore == null
                 ? PublisherIdentity::withMinecraftLink : identityStore::saveMinecraftLink;
-        MinecraftAccountLinker linker = new MinecraftAccountLinker(client, MinecraftClientSession.INSTANCE,
-                persistence, registry, PRODUCTION_WORKER, Clock.systemUTC());
-        linker.shareLatest = true;
-        linker.links = SHARED_LINKS;
-        return linker;
-    }
-
-    private static Executor productionWorker() {
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS,
-                new LinkedBlockingQueue<>(), runnable -> {
-                    Thread thread = new Thread(runnable, "Waypointer catalog");
-                    thread.setDaemon(true);
-                    return thread;
-                });
-        pool.allowCoreThreadTimeOut(true);
-        return pool;
+        return new MinecraftAccountLinker(client, MinecraftClientSession.INSTANCE,
+                persistence, registry, PRODUCTION_WORKER, Clock.systemUTC(), true, SHARED_LINKS);
     }
 
     public MinecraftSession.Account currentAccount() {
@@ -165,7 +147,7 @@ public final class MinecraftAccountLinker {
         return ready.thenCompose(signer -> invoke(call, signer)
                 .handle((value, failure) -> {
                     if (failure == null) return CompletableFuture.completedFuture(value);
-                    Throwable cause = unwrap(failure);
+                    Throwable cause = CatalogErrors.unwrap(failure);
                     if (!relinkRequested(cause)) return CompletableFuture.<T>failedFuture(cause);
                     return link(signer, shown).thenCompose(relinked -> invoke(call, relinked));
                 })
@@ -195,7 +177,7 @@ public final class MinecraftAccountLinker {
             running = started;
             proveOnce(identity, account)
                     .exceptionallyCompose(failure -> verificationFailed(failure)
-                            ? proveOnce(identity, account) : CompletableFuture.failedFuture(unwrap(failure)))
+                            ? proveOnce(identity, account) : CompletableFuture.failedFuture(CatalogErrors.unwrap(failure)))
                     .handle((link, failure) -> {
                         if (failure != null) throw translate(failure);
                         return link;
@@ -226,7 +208,7 @@ public final class MinecraftAccountLinker {
     }
 
     private static boolean verificationFailed(Throwable failure) {
-        return unwrap(failure) instanceof CatalogApiException api
+        return CatalogErrors.unwrap(failure) instanceof CatalogApiException api
                 && "minecraft_verification_failed".equals(api.code());
     }
 
@@ -278,7 +260,7 @@ public final class MinecraftAccountLinker {
                     .thenAcceptAsync(routes -> reconcile(linked, routes), worker)
                     .exceptionally(failure -> {
                         Waypointer.LOGGER.warn("Could not refresh the account's routes after linking: {}",
-                                unwrap(failure).toString());
+                                CatalogErrors.unwrap(failure).toString());
                         return null;
                     });
         } catch (RuntimeException failure) {
@@ -295,7 +277,8 @@ public final class MinecraftAccountLinker {
 
     /** Whether a signed call's failure asks for a fresh account proof. */
     public static boolean relinkRequested(Throwable failure) {
-        return unwrap(failure) instanceof CatalogApiException api && RELINK_CODES.contains(api.code());
+        return CatalogErrors.unwrap(failure) instanceof CatalogApiException api
+                && api.kind() == CatalogApiException.Kind.ACCOUNT_LINK;
     }
 
     private static PublisherIdentity newerOf(PublisherIdentity own, PublisherIdentity shared) {
@@ -306,7 +289,7 @@ public final class MinecraftAccountLinker {
     }
 
     static MinecraftLinkException translate(Throwable failure) {
-        Throwable cause = unwrap(failure);
+        Throwable cause = CatalogErrors.unwrap(failure);
         if (cause instanceof MinecraftLinkException link) return link;
         if (cause instanceof CatalogApiException api) {
             return new MinecraftLinkException(MinecraftLinkException.reasonFor(api),
@@ -325,12 +308,4 @@ public final class MinecraftAccountLinker {
         }
     }
 
-    static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
-    }
 }

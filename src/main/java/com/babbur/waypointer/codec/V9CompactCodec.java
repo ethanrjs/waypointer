@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 
@@ -29,14 +30,8 @@ final class V9CompactCodec {
     private static final int COLOR_MODE_PALETTE = 1;
     private static final int COLOR_MODE_RAW = 2;
 
-    private static final int RANGE_PROB_BITS = 12;
-    private static final int RANGE_PROB_SCALE = 1 << RANGE_PROB_BITS;
-    private static final int RANGE_PROB_MOVE = 4;
     private static final int RANGE_MAX_WIDTH = 31;
-    private static final long RANGE_TOP = 1L << 24;
-    private static final long RANGE_BOTTOM = 1L << 16;
-    private static final long RANGE_MASK = 0xFFFF_FFFFL;
-    private static final int MAX_WAYPOINTS = WaypointImporter.MAX_WAYPOINTS_PER_GROUP;
+    private static final int MAX_WAYPOINTS = ShareLimits.MAX_WAYPOINTS_PER_ROUTE;
     private static final int MAX_STRING_BYTES = WaypointCodec.Options.MAX_LABEL_CHARS * 4;
     private static final int MAX_COORD_PAYLOAD_BYTES = 2 << 20;
     private static final int MIN_BLOCK_COORDINATE = Math.floorDiv(Integer.MIN_VALUE, Waypoint.PRECISE_SCALE);
@@ -87,8 +82,8 @@ final class V9CompactCodec {
         if (Double.compare(group.defaultRadius(), Waypoint.DEFAULT_REACH_RADIUS) != 0) return false;
         if (!group.skipAheadEnabled()
                 || group.staticColor() != Waypoint.DEFAULT_COLOR
-                || group.gradientStartColor() != 0x00BFFF
-                || group.gradientEndColor() != 0xFF3040) {
+                || group.gradientStartColor() != WaypointCodec.DEFAULT_GRADIENT_START_COLOR
+                || group.gradientEndColor() != WaypointCodec.DEFAULT_GRADIENT_END_COLOR) {
             return false;
         }
         if (group.size() > MAX_WAYPOINTS) return false;
@@ -98,7 +93,7 @@ final class V9CompactCodec {
                     || waypoint.flags() != 0
                     || waypoint.customRadius() != 0.0
                     || waypoint.hasCustomPrecisePosition()
-                    || waypoint.tempMode() != Waypoint.TEMP_NONE
+                    || waypoint.tempMode() != TempMode.NONE
                     || waypoint.expiresAtMillis() != 0L) {
                 return false;
             }
@@ -124,7 +119,7 @@ final class V9CompactCodec {
             if (waypoint.flags() != 0
                     || waypoint.customRadius() != 0.0
                     || waypoint.hasCustomPrecisePosition()
-                    || waypoint.tempMode() != Waypoint.TEMP_NONE
+                    || waypoint.tempMode() != TempMode.NONE
                     || waypoint.expiresAtMillis() != 0L) {
                 return false;
             }
@@ -133,7 +128,7 @@ final class V9CompactCodec {
     }
 
     private static boolean fitsCompactString(String value) {
-        int length = WaypointCodec.strictUtf8Length(value);
+        int length = WireIO.strictUtf8Length(value);
         return length >= 0 && length <= MAX_STRING_BYTES;
     }
 
@@ -186,7 +181,7 @@ final class V9CompactCodec {
             throw new IOException("compact group name is not canonical");
         }
         int count = readUnsignedVarint(input);
-        if (count < 0 || count > MAX_WAYPOINTS) {
+        if (count > MAX_WAYPOINTS) {
             throw new IOException("compact waypoint count out of range: " + count);
         }
         String[] names = readNameStream(input, count);
@@ -215,7 +210,7 @@ final class V9CompactCodec {
             throw new IOException("compact group name is not canonical");
         }
         int count = readUnsignedVarint(input);
-        if (count < 0 || count > MAX_WAYPOINTS) {
+        if (count > MAX_WAYPOINTS) {
             throw new IOException("compact waypoint count out of range: " + count);
         }
 
@@ -247,7 +242,7 @@ final class V9CompactCodec {
     static WaypointGroup decodeCoordinatePayload(DataInputStream input) throws IOException {
         String zoneId = readZone(input);
         int count = readUnsignedVarint(input);
-        if (count < 0 || count > MAX_WAYPOINTS) {
+        if (count > MAX_WAYPOINTS) {
             throw new IOException("compact coordinate waypoint count out of range: " + count);
         }
         int[][] coordinates = readRangeCoordinates(input, count);
@@ -495,7 +490,7 @@ final class V9CompactCodec {
         int packedWidths = (widths[0] << 10) | (widths[1] << 5) | widths[2];
         output.writeShort(packedWidths);
 
-        RangeEncoder encoder = new RangeEncoder();
+        RangeCoder.Encoder encoder = new RangeCoder.Encoder();
         short[] probabilities = BASE_ZERO_PROBABILITIES.clone();
         for (int axis = 0; axis < 3; axis++) {
             for (int index = 1; index < waypoints.size(); index++) {
@@ -535,14 +530,14 @@ final class V9CompactCodec {
         long bitCount = (long) Math.max(0, count - 1)
                 * (widths[0] + widths[1] + widths[2]);
         long maximumPayloadLength = Math.max(16L, bitCount + 16L);
-        if (payloadLength < 0 || payloadLength > MAX_COORD_PAYLOAD_BYTES
+        if (payloadLength > MAX_COORD_PAYLOAD_BYTES
                 || payloadLength > maximumPayloadLength) {
             throw new IOException("compact coordinate payload length out of range: " + payloadLength);
         }
         byte[] payload = input.readNBytes(payloadLength);
         if (payload.length != payloadLength) throw new EOFException("truncated compact coordinate payload");
 
-        RangeDecoder decoder = new RangeDecoder(payload);
+        RangeCoder.Decoder decoder = new RangeCoder.Decoder(payload);
         short[] probabilities = BASE_ZERO_PROBABILITIES.clone();
         for (int axis = 0; axis < 3; axis++) {
             long previous = count == 0 ? 0 : coordinates[0][axis];
@@ -551,7 +546,7 @@ final class V9CompactCodec {
                 for (int bit = widths[axis] - 1; bit >= 0; bit--) {
                     encoded |= (long) decoder.readBit(probabilities, axis * RANGE_MAX_WIDTH + bit) << bit;
                 }
-                long delta = unzigzag(encoded);
+                long delta = WireIO.unzigzag(encoded);
                 previous += delta;
                 coordinates[index][axis] = validateBlockCoordinate(previous);
             }
@@ -575,7 +570,7 @@ final class V9CompactCodec {
     }
 
     private static byte[] encodeRangePayload(int[][] coordinates, int[] widths) {
-        RangeEncoder encoder = new RangeEncoder();
+        RangeCoder.Encoder encoder = new RangeCoder.Encoder();
         short[] probabilities = BASE_ZERO_PROBABILITIES.clone();
         for (int axis = 0; axis < 3; axis++) {
             for (int index = 1; index < coordinates.length; index++) {
@@ -689,15 +684,11 @@ final class V9CompactCodec {
     }
 
     private static void writeRgb(DataOutputStream output, int color) throws IOException {
-        output.writeByte(color >>> 16);
-        output.writeByte(color >>> 8);
-        output.writeByte(color);
+        WireIO.writeRgb(output, color);
     }
 
     private static int readRgb(DataInputStream input) throws IOException {
-        return (input.readUnsignedByte() << 16)
-                | (input.readUnsignedByte() << 8)
-                | input.readUnsignedByte();
+        return WireIO.readRgb(input);
     }
 
     private static int bitsForCardinality(int cardinality) throws IOException {
@@ -745,7 +736,7 @@ final class V9CompactCodec {
     }
 
     private static void writeString(DataOutputStream output, String value) throws IOException {
-        byte[] bytes = WaypointCodec.encodeUtf8Strict(value);
+        byte[] bytes = WireIO.encodeUtf8Strict(value);
         if (bytes.length > MAX_STRING_BYTES) throw new IOException("compact string is too long");
         writeUnsignedVarint(output, bytes.length);
         output.write(bytes);
@@ -753,12 +744,12 @@ final class V9CompactCodec {
 
     private static String readString(DataInputStream input) throws IOException {
         int length = readUnsignedVarint(input);
-        if (length < 0 || length > MAX_STRING_BYTES) {
+        if (length > MAX_STRING_BYTES) {
             throw new IOException("compact string length out of range: " + length);
         }
         byte[] bytes = input.readNBytes(length);
         if (bytes.length != length) throw new EOFException("truncated compact string");
-        return WaypointCodec.decodeUtf8Strict(bytes);
+        return WireIO.decodeUtf8Strict(bytes);
     }
 
     private static int unsignedVarintLength(int value) {
@@ -772,178 +763,24 @@ final class V9CompactCodec {
 
     private static void writeUnsignedVarint(DataOutputStream output, int value) throws IOException {
         if (value < 0) throw new IOException("negative compact unsigned varint");
-        while ((value & ~0x7F) != 0) {
-            output.writeByte((value & 0x7F) | 0x80);
-            value >>>= 7;
-        }
-        output.writeByte(value);
+        WireIO.writeVarint(output, value);
     }
 
     private static int readUnsignedVarint(DataInputStream input) throws IOException {
-        int value = 0;
-        for (int shift = 0; shift < 35; shift += 7) {
-            int next = input.readUnsignedByte();
-            if (shift == 28 && (next & 0xF0) != 0) {
-                throw new IOException("compact varint exceeds signed 32-bit range");
-            }
-            value |= (next & 0x7F) << shift;
-            if ((next & 0x80) == 0) {
-                if (shift > 0 && (next & 0x7F) == 0) {
-                    throw new IOException("compact varint is non-canonical");
-                }
-                return value;
-            }
-        }
-        throw new IOException("compact varint is too long");
+        return WireIO.readVarint(input);
     }
 
     private static void writeSignedVarLong(DataOutputStream output, long value) throws IOException {
-        writeUnsignedVarLong(output, zigzag(value));
+        WireIO.writeUVarint(output, WireIO.zigzag(value));
     }
 
     private static long readSignedVarLong(DataInputStream input) throws IOException {
-        return unzigzag(readUnsignedVarLong(input));
-    }
-
-    private static void writeUnsignedVarLong(DataOutputStream output, long value) throws IOException {
-        while ((value & ~0x7FL) != 0) {
-            output.writeByte(((int) value & 0x7F) | 0x80);
-            value >>>= 7;
-        }
-        output.writeByte((int) value);
-    }
-
-    private static long readUnsignedVarLong(DataInputStream input) throws IOException {
-        long value = 0;
-        for (int shift = 0; shift < 64; shift += 7) {
-            int next = input.readUnsignedByte();
-            if (shift == 63 && (next & 0xFE) != 0) throw new IOException("compact varlong is too long");
-            value |= (long) (next & 0x7F) << shift;
-            if ((next & 0x80) == 0) {
-                if (shift > 0 && (next & 0x7F) == 0) {
-                    throw new IOException("compact varlong is non-canonical");
-                }
-                return value;
-            }
-        }
-        throw new IOException("compact varlong is too long");
+        return WireIO.unzigzag(WireIO.readUVarint(input, -1L, WireIO.MAX_LONG_VARINT_BYTES));
     }
 
     private static long zigzag(long value) {
-        return (value << 1) ^ (value >> 63);
-    }
-
-    private static long unzigzag(long value) {
-        return (value >>> 1) ^ -(value & 1L);
+        return WireIO.zigzag(value);
     }
 
     private record PrefixArithmetic(String prefix, long start, long step) {}
-
-    private static final class RangeEncoder {
-        private long low;
-        private long range = RANGE_MASK;
-        private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-
-        void writeBit(short[] probabilities, int context, int bit) {
-            int probability = probabilities[context] & 0xFFFF;
-            long bound = (range >>> RANGE_PROB_BITS) * probability;
-            if (bit == 0) {
-                range = bound;
-                probability += (RANGE_PROB_SCALE - probability) >>> RANGE_PROB_MOVE;
-            } else {
-                low = (low + bound) & RANGE_MASK;
-                range = (range - bound) & RANGE_MASK;
-                probability -= probability >>> RANGE_PROB_MOVE;
-            }
-            probabilities[context] = (short) probability;
-            renormalize();
-        }
-
-        private void renormalize() {
-            while (true) {
-                if ((low ^ (low + range)) < RANGE_TOP) {
-
-                } else if (range < RANGE_BOTTOM) {
-                    range = (-low) & (RANGE_BOTTOM - 1L);
-                } else {
-                    break;
-                }
-                output.write((int) (low >>> 24));
-                low = (low << 8) & RANGE_MASK;
-                range = (range << 8) & RANGE_MASK;
-            }
-        }
-
-        byte[] finish() {
-            for (int byteCount = 0; byteCount <= 4; byteCount++) {
-                int shift = 8 * (4 - byteCount);
-                long candidate = shift == 0
-                        ? low
-                        : ((low + ((1L << shift) - 1L)) >>> shift) << shift;
-                if ((((candidate - low) & RANGE_MASK) < range) && candidate <= RANGE_MASK) {
-                    for (int index = 0; index < byteCount; index++) {
-                        output.write((int) (candidate >>> (24 - 8 * index)));
-                    }
-                    return output.toByteArray();
-                }
-            }
-            for (int index = 0; index < 4; index++) {
-                output.write((int) (low >>> (24 - 8 * index)));
-            }
-            return output.toByteArray();
-        }
-    }
-
-    private static final class RangeDecoder {
-        private final byte[] data;
-        private int position;
-        private long low;
-        private long range = RANGE_MASK;
-        private long code;
-
-        RangeDecoder(byte[] data) {
-            this.data = data;
-            for (int index = 0; index < 4; index++) code = ((code << 8) | nextByte()) & RANGE_MASK;
-        }
-
-        int readBit(short[] probabilities, int context) {
-            int probability = probabilities[context] & 0xFFFF;
-            long bound = (range >>> RANGE_PROB_BITS) * probability;
-            int bit;
-            if (((code - low) & RANGE_MASK) < bound) {
-                bit = 0;
-                range = bound;
-                probability += (RANGE_PROB_SCALE - probability) >>> RANGE_PROB_MOVE;
-            } else {
-                bit = 1;
-                low = (low + bound) & RANGE_MASK;
-                range = (range - bound) & RANGE_MASK;
-                probability -= probability >>> RANGE_PROB_MOVE;
-            }
-            probabilities[context] = (short) probability;
-            renormalize();
-            return bit;
-        }
-
-        private int nextByte() {
-            int value = position < data.length ? data[position] & 0xFF : 0;
-            position++;
-            return value;
-        }
-
-        private void renormalize() {
-            while (true) {
-                if ((low ^ (low + range)) < RANGE_TOP) {
-
-                } else if (range < RANGE_BOTTOM) {
-                    range = (-low) & (RANGE_BOTTOM - 1L);
-                } else {
-                    break;
-                }
-                code = ((code << 8) | nextByte()) & RANGE_MASK;
-                low = (low << 8) & RANGE_MASK;
-                range = (range << 8) & RANGE_MASK;
-            }
-        }
-    }
 }

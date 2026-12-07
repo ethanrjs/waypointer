@@ -9,11 +9,18 @@ import java.util.regex.Pattern;
 
 public final class CrystalHollowsSidebar {
 
-    private static final Pattern AREA = Pattern.compile("(?m)[⏣\uE067][\\t ]*([^\\r\\n]+)");
+    /**
+     * The location line: the ⏣ icon (or its resource-pack glyph) then the area's name. The name
+     * must start with a letter and stops at the next private-use glyph: Hypixel draws other
+     * sidebar lines (vote bars) out of the same glyph range, and those are not places.
+     */
+    private static final Pattern AREA = Pattern.compile("(?m)[⏣\uE067][\\t ]*(\\p{L}[^\\r\\n\\p{Co}]*)");
     private static final Pattern COORDINATE_SUFFIX = Pattern.compile(
             "\\s*(?:\\(|\\[)?-?\\d+\\s*[, ]\\s*-?\\d+\\s*[, ]\\s*-?\\d+(?:\\)|\\])?\\s*$");
+    /** A Hypixel server id as the sidebar prints it, e.g. {@code m14AP} or {@code mini123ab}. */
+    public static final String SERVER_ID_PATTERN = "m(?:ini)?\\d{1,6}[A-Za-z]{0,3}";
     private static final Pattern DATE_SERVER = Pattern.compile(
-            "(?m)^\\s*\\d{2}/\\d{2}/\\d{2}\\s+(m(?:ini)?\\d{1,4}[A-Za-z]{0,3})\\b");
+            "(?m)^\\s*\\d{2}/\\d{2}/\\d{2}\\s+(" + SERVER_ID_PATTERN + ")\\b");
     private static final Pattern CLOSING_SERVER = Pattern.compile(
             "(?m)Server closing:\\s*\\d+:\\d+\\s+(\\S+)");
     private static final Pattern CLOSING_COUNTDOWN = Pattern.compile(

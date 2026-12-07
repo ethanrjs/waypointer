@@ -12,11 +12,14 @@ import com.babbur.waypointer.core.WaypointStyle;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteSync;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 public final class CatalogRouteInstaller {
@@ -58,7 +61,7 @@ public final class CatalogRouteInstaller {
             ActiveGroupManager manager, String apiRoot, PreparedRoute prepared) {
         Objects.requireNonNull(manager, "manager");
         Objects.requireNonNull(prepared, "prepared");
-        String normalizedApiRoot = CatalogProtocol.normalizeApiRoot(apiRoot);
+        String normalizedApiRoot = CatalogRouteProvenance.normalizeApiRoot(apiRoot);
 
         CatalogInstallState prior = CatalogInstallState.inspect(
                 normalizedApiRoot, prepared.summary, manager.allGroups());
@@ -66,9 +69,9 @@ public final class CatalogRouteInstaller {
             throw new IllegalStateException(
                     "Catalog route cannot replace the installed version: " + prior.action());
         }
-        Map<Integer, WaypointGroup> priorGroups = priorGroupsByIndex(
+        Map<Integer, WaypointGroup> priorGroups = alignPriorGroups(priorGroupsByIndex(
                 manager, prior.matchingGroupIds(), prepared.summary,
-                prepared.payloadSha256);
+                prepared.payloadSha256), prepared.importResult.groups());
         List<WaypointGroup> groups = prepared.detachedGroups(
                 normalizedApiRoot, priorGroups);
         Set<String> enabledRooms = groups.stream()
@@ -116,6 +119,57 @@ public final class CatalogRouteInstaller {
             }
         }
         return Map.copyOf(groups);
+    }
+
+    /**
+     * Pairs each group of the new version with the installed group it replaces, keyed by the new
+     * group's index. A publisher can reorder a pack or add a room in the middle, so the installed
+     * group at the same index is only taken when it is for the same place; failing that, one for
+     * the same place from elsewhere in the pack is. A new group whose place has no counterpart
+     * keeps the installed group at its index if nothing else claimed it, which is how a route
+     * that moved to another zone keeps its settings.
+     */
+    static Map<Integer, WaypointGroup> alignPriorGroups(
+            Map<Integer, WaypointGroup> priorByIndex, List<WaypointGroup> replacements) {
+        Map<Integer, WaypointGroup> aligned = new LinkedHashMap<>();
+        Set<WaypointGroup> taken = Collections.newSetFromMap(new IdentityHashMap<>());
+        for (int index = 0; index < replacements.size(); index++) {
+            WaypointGroup previous = priorByIndex.get(index);
+            if (previous != null && samePlace(previous, replacements.get(index))) {
+                aligned.put(index, previous);
+                taken.add(previous);
+            }
+        }
+        if (aligned.size() == replacements.size() || taken.size() == priorByIndex.size()) {
+            return Map.copyOf(aligned);
+        }
+        List<WaypointGroup> inOrder = List.copyOf(new TreeMap<>(priorByIndex).values());
+        for (int index = 0; index < replacements.size(); index++) {
+            if (aligned.containsKey(index)) continue;
+            WaypointGroup replacement = replacements.get(index);
+            WaypointGroup found = null;
+            for (WaypointGroup candidate : inOrder) {
+                if (taken.contains(candidate) || !samePlace(candidate, replacement)) continue;
+                boolean sameName = candidate.name().equals(replacement.name());
+                if (found == null || sameName) found = candidate;
+                if (sameName) break;
+            }
+            if (found != null) {
+                aligned.put(index, found);
+                taken.add(found);
+            }
+        }
+        for (int index = 0; index < replacements.size(); index++) {
+            if (aligned.containsKey(index)) continue;
+            WaypointGroup previous = priorByIndex.get(index);
+            if (previous != null && taken.add(previous)) aligned.put(index, previous);
+        }
+        return Map.copyOf(aligned);
+    }
+
+    private static boolean samePlace(WaypointGroup previous, WaypointGroup replacement) {
+        return previous.zoneId().equals(replacement.zoneId())
+                && previous.routeKind() == replacement.routeKind();
     }
 
     private static boolean preferPriorGroup(
@@ -179,6 +233,9 @@ public final class CatalogRouteInstaller {
     private static void preservePersonalStyles(WaypointGroup previous, WaypointGroup replacement) {
         replacement.setStylePresetId(previous.stylePresetId());
         replacement.setStyleOverride(previous.styleOverride());
+        // Paint is never published, so what the route had is the user's own.
+        if (previous.paint() != null) replacement.setPaint(previous.paint());
+        replacement.setPaintEnabled(previous.paintEnabled());
         if (!previous.zoneId().equals(replacement.zoneId())
                 || previous.routeKind() != replacement.routeKind()) return;
         Map<Waypoint, List<Waypoint>> oldPoints = previous.waypoints().stream().collect(

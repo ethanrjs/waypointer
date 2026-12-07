@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -17,6 +18,13 @@ import java.util.function.LongSupplier;
 final class DungeonEntryPathController {
     static final long SUCCESS_RETRY_NANOS = 250_000_000L;
     static final long FAILURE_RETRY_NANOS = 500_000_000L;
+    /**
+     * A target that stays unreachable is the expensive case (the search runs to its expansion
+     * limit), so each failure in a row doubles the wait before the next try, up to this.
+     */
+    static final long MAX_FAILURE_RETRY_NANOS = 4_000_000_000L;
+    /** A failed search is not retried for every block the player crosses, only past this. */
+    private static final int FAILURE_REUSE_BLOCKS = 2;
     private static final int PATH_CACHE_SIZE = 8;
     private static final int MAXIMUM_EXPANSIONS = 8_000;
     private static final int SEARCH_PADDING = 48;
@@ -136,16 +144,24 @@ final class DungeonEntryPathController {
                 && group.routeKind() == WaypointGroup.RouteKind.DUNGEON;
     }
 
-    static boolean shouldReuse(
-            BlockPos cachedStart,
-            boolean cachedPathSucceeded,
-            long computedAtNanos,
-            BlockPos start,
-            long nowNanos) {
-        long interval = cachedPathSucceeded
-                ? SUCCESS_RETRY_NANOS : FAILURE_RETRY_NANOS;
-        return Objects.equals(start, cachedStart)
-                && Math.max(0L, nowNanos - computedAtNanos) < interval;
+    private static boolean shouldReuse(CachedPath cached, BlockPos start, long nowNanos) {
+        long age = Math.max(0L, nowNanos - cached.computedAtNanos());
+        if (cached.result().diagnostics().success()) {
+            return Objects.equals(start, cached.start()) && age < SUCCESS_RETRY_NANOS;
+        }
+        return near(start, cached.start()) && age < failureRetryNanos(cached.failures());
+    }
+
+    static long failureRetryNanos(int failuresInARow) {
+        int doublings = MathUtil.clamp(failuresInARow - 1, 0, 3);
+        return Math.min(MAX_FAILURE_RETRY_NANOS, FAILURE_RETRY_NANOS << doublings);
+    }
+
+    private static boolean near(BlockPos start, BlockPos cachedStart) {
+        if (start == null || cachedStart == null) return Objects.equals(start, cachedStart);
+        return Math.abs(start.getX() - cachedStart.getX()) <= FAILURE_REUSE_BLOCKS
+                && Math.abs(start.getY() - cachedStart.getY()) <= FAILURE_REUSE_BLOCKS
+                && Math.abs(start.getZ() - cachedStart.getZ()) <= FAILURE_REUSE_BLOCKS;
     }
 
     static <T> boolean worldIdentityChanged(T cachedWorld, T nextWorld) {
@@ -162,9 +178,7 @@ final class DungeonEntryPathController {
         PathTarget targetKey = PathTarget.from(target);
         long now = nanoTime.getAsLong();
         CachedPath cached = pathCache.get(targetKey);
-        if (cached != null && shouldReuse(
-                cached.start(), cached.result().diagnostics().success(),
-                cached.computedAtNanos(), start, now)) {
+        if (cached != null && shouldReuse(cached, start, now)) {
             GroundPathfinder.moveLineStart(cached.result().points(), playerPosition);
             return new PathLookup(
                     cached.result(), true, Math.max(0L, now - cached.computedAtNanos()));
@@ -189,7 +203,9 @@ final class DungeonEntryPathController {
                             MAXIMUM_EXPANSIONS,
                             Math.max(0L, nanoTime.getAsLong() - startedAtNanos)));
         }
-        pathCache.put(targetKey, new CachedPath(start, result, now));
+        int failures = result.diagnostics().success() ? 0
+                : cached == null || cached.result().diagnostics().success() ? 1 : cached.failures() + 1;
+        pathCache.put(targetKey, new CachedPath(start, result, now, failures));
         return new PathLookup(result, false, 0L);
     }
 
@@ -205,7 +221,8 @@ final class DungeonEntryPathController {
     private record CachedPath(
             BlockPos start,
             GroundPathfinder.PathResult result,
-            long computedAtNanos) {
+            long computedAtNanos,
+            int failures) {
     }
 
     private record PathLookup(

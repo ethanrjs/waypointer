@@ -13,11 +13,13 @@ import java.util.zip.Deflater;
 
 final class V10BareRouteCodec {
 
-    static final int SEMANTIC_HEADER = 0x2A;
-    static final int MAX_WAYPOINTS = 20_000;
+    static final int CONTENT_KIND = 2;
+    static final int SEMANTIC_HEADER = (CONTENT_KIND << 4) | V9Wire.V10;
+    static final int MAX_WAYPOINTS = ShareLimits.MAX_WAYPOINTS_PER_ROUTE;
     static final int MIN_COORDINATE = Waypoint.MIN_BLOCK_COORDINATE;
     static final int MAX_COORDINATE = Waypoint.MAX_BLOCK_COORDINATE;
-    static final int MAX_ZIGZAG_DELTA = 536_870_910;
+    /** The zigzag of the widest delta between two coordinates: {@code 2 * (MAX - MIN)}. */
+    static final int MAX_ZIGZAG_DELTA = Math.toIntExact(2L * ((long) MAX_COORDINATE - MIN_COORDINATE));
 
     private static final int CONSTANT_AXIS = -1;
     private static final int[][] COMMON_RICE_PARAMETERS = {
@@ -36,6 +38,7 @@ final class V10BareRouteCodec {
         return group.size() <= MAX_WAYPOINTS;
     }
 
+    // Kept for V10GoldenRegeneration (another area's file); everything else uses encodeCandidate.
     static String encode(WaypointGroup group) throws IOException {
         return encodeCandidate(group).transport();
     }
@@ -47,9 +50,13 @@ final class V10BareRouteCodec {
 
         if (coordinates.length > 1
                 && coordinates.length <= V10BareEntropyCodec.MAX_QUOTIENT_WAYPOINTS) {
-            V10Transport.Outbound quotient = V10Transport.direct(
-                    V10BareEntropyCodec.encodeQuotient(coordinates));
-            if (quotient.compareTo(best) < 0) best = quotient;
+            try {
+                V10Transport.Outbound quotient = V10Transport.direct(
+                        V10BareEntropyCodec.encodeQuotient(coordinates));
+                if (quotient.compareTo(best) < 0) best = quotient;
+            } catch (IOException overBudget) {
+                // The quotient form gave up on this route; the other forms stand.
+            }
         }
 
         byte[] deltaSemantic = encodeDeltaSemantic(coordinates);
@@ -61,10 +68,6 @@ final class V10BareRouteCodec {
                 deltaSemantic, Deflater.FILTERED);
         if (filteredDeflate.compareTo(best) < 0) best = filteredDeflate;
         return best;
-    }
-
-    static WaypointGroup decode(String transport) throws IOException {
-        return decode(V10Transport.probe(transport));
     }
 
     static WaypointGroup decode(V10Transport.CheckedFrame frame) throws IOException {
@@ -91,7 +94,7 @@ final class V10BareRouteCodec {
 
     static int waypointCount(byte[] semantic) throws IOException {
         if (semantic == null) throw new IOException("null v10 bare-route semantic body");
-        ByteReader reader = new ByteReader(semantic);
+        WireReader reader = new WireReader(semantic, "v10", "v10 semantic body");
         int header = reader.readUnsignedByte();
         if (header != SEMANTIC_HEADER) {
             throw new IOException("expected v10 bare-route kind 2 child");
@@ -157,7 +160,7 @@ final class V10BareRouteCodec {
                     : chooseK(axes[axis]);
         }
 
-        RiceBitWriter bits = new RiceBitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         writeKDescriptor(bits, parameters);
         for (int axis = 0; axis < 3; axis++) {
             int parameter = parameters[axis];
@@ -169,7 +172,7 @@ final class V10BareRouteCodec {
     }
 
     static int[][] decodeRiceSemantic(byte[] semantic) throws IOException {
-        ByteReader reader = new ByteReader(semantic);
+        WireReader reader = new WireReader(semantic, "v10", "v10 semantic body");
         Prefix prefix = decodePrefix(reader);
         int count = prefix.count;
         if (count == 0) {
@@ -221,7 +224,7 @@ final class V10BareRouteCodec {
     }
 
     static int[][] decodeDeltaSemantic(byte[] semantic) throws IOException {
-        ByteReader reader = new ByteReader(semantic);
+        WireReader reader = new WireReader(semantic, "v10", "v10 semantic body");
         Prefix prefix = decodePrefix(reader);
         int count = prefix.count;
         if (count == 0) {
@@ -260,7 +263,7 @@ final class V10BareRouteCodec {
         return output;
     }
 
-    static Prefix decodePrefix(ByteReader reader) throws IOException {
+    static Prefix decodePrefix(WireReader reader) throws IOException {
         int header = reader.readUnsignedByte();
         if (header != SEMANTIC_HEADER) {
             throw new IOException("unsupported v10 semantic header 0x"
@@ -312,7 +315,7 @@ final class V10BareRouteCodec {
         return true;
     }
 
-    private static void writeKDescriptor(RiceBitWriter bits, int[] parameters) {
+    private static void writeKDescriptor(BitIO.LsbWriter bits, int[] parameters) {
         for (int token = 0; token < COMMON_RICE_PARAMETERS.length; token++) {
             if (Arrays.equals(parameters, COMMON_RICE_PARAMETERS[token])) {
                 bits.writeBits(token, 2);
@@ -366,95 +369,18 @@ final class V10BareRouteCodec {
     }
 
     private static long zigzag(long value) {
-        return value >= 0 ? value * 2 : (-value * 2) - 1;
+        return WireIO.zigzag(value);
     }
 
     static long unzigzag(long value) {
-        return (value & 1) == 0 ? value >>> 1 : -(value >>> 1) - 1;
+        return WireIO.unzigzag(value);
     }
 
     private static void writeUVarint(ByteArrayOutputStream output, long value) {
-        if (value < 0) throw new IllegalArgumentException("negative v10 uvarint");
-        do {
-            int next = (int) (value & 0x7F);
-            value >>>= 7;
-            output.write(value == 0 ? next : next | 0x80);
-        } while (value != 0);
+        WireIO.writeUVarint(output, value);
     }
 
     record Prefix(int count, int[] first) {}
-
-    static final class ByteReader {
-        private final byte[] data;
-        private int position;
-
-        ByteReader(byte[] data) {
-            this.data = data;
-        }
-
-        int readUnsignedByte() throws IOException {
-            if (position >= data.length) throw new IOException("truncated v10 semantic body");
-            return data[position++] & 0xFF;
-        }
-
-        long readUVarint(long maximum, int maximumBytes) throws IOException {
-            long result = 0;
-            for (int byteIndex = 0; byteIndex < maximumBytes; byteIndex++) {
-                int next = readUnsignedByte();
-                result |= (long) (next & 0x7F) << (7 * byteIndex);
-                if ((next & 0x80) == 0) {
-                    if (byteIndex > 0 && (next & 0x7F) == 0) {
-                        throw new IOException("non-canonical v10 uvarint");
-                    }
-                    if (result > maximum) throw new IOException("v10 uvarint exceeds field limit");
-                    return result;
-                }
-            }
-            throw new IOException("v10 uvarint is too long");
-        }
-
-        byte[] remainingBytes() {
-            byte[] remaining = Arrays.copyOfRange(data, position, data.length);
-            position = data.length;
-            return remaining;
-        }
-
-        void requireEnd() throws IOException {
-            if (position != data.length) throw new IOException("trailing v10 semantic bytes");
-        }
-    }
-
-    static final class RiceBitWriter {
-        private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        private int currentByte;
-        private int bitCount;
-
-        void writeBit(int value) {
-            if (value != 0) currentByte |= 1 << bitCount;
-            bitCount++;
-            if (bitCount == 8) {
-                output.write(currentByte);
-                currentByte = 0;
-                bitCount = 0;
-            }
-        }
-
-        void writeBits(int value, int count) {
-            for (int bit = 0; bit < count; bit++) writeBit((value >>> bit) & 1);
-        }
-
-        void writeRice(int value, int k) {
-            int quotient = value >>> k;
-            for (int index = 0; index < quotient; index++) writeBit(0);
-            writeBit(1);
-            if (k > 0) writeBits(value & (int) ((1L << k) - 1), k);
-        }
-
-        byte[] finish() {
-            if (bitCount != 0) output.write(currentByte);
-            return output.toByteArray();
-        }
-    }
 
     static final class RiceBitReader {
         private final byte[] data;

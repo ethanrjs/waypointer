@@ -3,17 +3,19 @@ package com.babbur.waypointer.screen;
 import com.babbur.waypointer.core.RouteIcon;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
 
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 /** The read-only list of routes going into a publish or an update: icon, name, zone and size. */
 final class PublishRouteList {
@@ -34,7 +36,7 @@ final class PublishRouteList {
         rows = Math.max(1, rows);
         int listH = height(rows);
         graphics.fill(x, y, x + width, y + listH, FILL);
-        GuiTokens.drawOutline(graphics, x, y, x + width, y + listH, BORDER);
+        Surfaces.outline(graphics, x, y, x + width, y + listH, BORDER);
         boolean overflow = routes.size() > rows;
         if (overflow && rows == 1) {
             // One row only: the first route, with the rest counted where its details would be.
@@ -77,7 +79,7 @@ final class PublishRouteList {
         String name = route.name() == null || route.name().isBlank()
                 ? Component.translatable("waypointer.screen.route_publish.untitled_route").getString()
                 : route.name().trim();
-        graphics.text(font, GuiTokens.ellipsize(font, name, Math.max(10, nameRoom)), x, y + 5, TEXT, false);
+        graphics.text(font, TextFit.ellipsize(font, name, Math.max(10, nameRoom)), x, y + 5, TEXT, false);
     }
 
     private static Component waypointCount(long value) {

@@ -1,6 +1,7 @@
 package com.babbur.waypointer.catalog;
 
 import com.babbur.waypointer.Waypointer;
+import com.babbur.waypointer.core.CatalogRouteProvenance;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -8,11 +9,11 @@ import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -26,12 +27,10 @@ import java.util.regex.Pattern;
 
 public final class CatalogPublicationRegistry {
     private static final int SCHEMA = 1;
-    private static final int MAX_FILE_BYTES = 2 * 1024 * 1024;
+    /** Room for {@link #MAX_RECORDS} records with full-length descriptions in any script. */
+    private static final int MAX_FILE_BYTES = 8 * 1024 * 1024;
     private static final int MAX_RECORDS = 4096;
-    private static final Pattern ROUTE_ID = Pattern.compile("[A-Za-z0-9_-]{22}");
-    private static final Pattern PUBLISHER_ID = Pattern.compile("wp_[A-Za-z0-9_-]{43}");
-    private static final Pattern ZONE_ID = Pattern.compile("[a-z0-9_]{1,64}");
-    private static final Pattern PAYLOAD_HASH = Pattern.compile("[A-Za-z0-9_-]{43}");
+    private static final int MAX_TITLE_CODE_POINTS = 80;
     private static final Object IO_LOCK = new Object();
     private static final Set<String> REPORTED_SKIPS = ConcurrentHashMap.newKeySet();
 
@@ -79,14 +78,14 @@ public final class CatalogPublicationRegistry {
             String apiRoot,
             Instant recordedAt) {
         CatalogPublication record = recordFromReceipt(receipt, apiRoot, recordedAt);
-        synchronized (IO_LOCK) {
+        return change(() -> {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             records.removeIf(existing -> existing.routeId().equals(record.routeId()));
             records.addFirst(record);
             dropOldest(records, records.size());
             writeRecords(records);
-        }
-        return record;
+            return record;
+        });
     }
 
     public CatalogPublication recordUpdate(
@@ -107,20 +106,16 @@ public final class CatalogPublicationRegistry {
         if (!routeId.equals(route.id())) {
             throw new IllegalArgumentException("The catalog response names a different route");
         }
-        String title = requireCodePoints(route.title(), "title", 1, 80);
-        String zoneId = requireMatch(route.zoneId(), "zone ID", ZONE_ID);
-        CatalogPublishRequest.Visibility visibility = switch (route.visibility()) {
-            case "public" -> CatalogPublishRequest.Visibility.PUBLIC;
-            case "unlisted" -> CatalogPublishRequest.Visibility.UNLISTED;
-            default -> throw new IllegalArgumentException("Invalid route visibility");
-        };
-        synchronized (IO_LOCK) {
+        String title = requireTitle(route.title());
+        String zoneId = requireMatch(route.zoneId(), "zone ID", CatalogIds.ZONE_ID);
+        CatalogPublishRequest.Visibility visibility = requireVisibility(route);
+        return change(() -> {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             for (int index = 0; index < records.size(); index++) {
                 CatalogPublication existing = records.get(index);
                 if (!existing.routeId().equals(routeId)
                         || !publisherIds.contains(existing.publisherId())) continue;
-                String owner = route.publisherId() != null && PUBLISHER_ID.matcher(route.publisherId()).matches()
+                String owner = CatalogIds.publisherId(route.publisherId())
                         ? route.publisherId() : existing.publisherId();
                 CatalogPublication updated = new CatalogPublication(
                         existing.routeId(), owner,
@@ -136,7 +131,7 @@ public final class CatalogPublicationRegistry {
                 return updated;
             }
             return null;
-        }
+        });
     }
 
     public boolean remove(String routeId, String publisherId) {
@@ -146,13 +141,13 @@ public final class CatalogPublicationRegistry {
     public boolean remove(String routeId, Collection<String> publisherIds) {
         requireRouteId(routeId);
         for (String publisherId : publisherIds) requirePublisherId(publisherId);
-        synchronized (IO_LOCK) {
+        return change(() -> {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             boolean removed = records.removeIf(record -> record.routeId().equals(routeId)
                     && publisherIds.contains(record.publisherId()));
             if (removed) writeRecords(records);
             return removed;
-        }
+        });
     }
 
     /**
@@ -166,8 +161,8 @@ public final class CatalogPublicationRegistry {
                                       String apiRoot, Instant now) {
         requirePublisherId(devicePublisherId);
         requirePublisherId(accountPublisherId);
-        String normalizedApiRoot = requireApiRoot(apiRoot);
-        synchronized (IO_LOCK) {
+        String normalizedApiRoot = CatalogRouteProvenance.normalizeApiRoot(apiRoot);
+        return change(() -> {
             List<CatalogPublication> known = readRecords();
             AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(known,
                     devicePublisherId, accountPublisherId, publisherName, routes, normalizedApiRoot, now);
@@ -178,7 +173,7 @@ public final class CatalogPublicationRegistry {
                 writeRecords(records);
             }
             return result.changed();
-        }
+        });
     }
 
     /**
@@ -195,7 +190,7 @@ public final class CatalogPublicationRegistry {
         requirePublisherId(deviceRoutesOwner);
         requirePublisherId(accountPublisherId);
         PublisherNamePolicy.requireValid(publisherName);
-        synchronized (IO_LOCK) {
+        return change(() -> {
             List<CatalogPublication> records = new ArrayList<>(readRecords());
             int changed = 0;
             for (int index = 0; index < records.size(); index++) {
@@ -213,6 +208,23 @@ public final class CatalogPublicationRegistry {
             }
             if (changed > 0) writeRecords(records);
             return changed;
+        });
+    }
+
+    /**
+     * Reads, changes and saves the records as one step, for this game and for any other instance
+     * using the same file: without the shared lock two instances would each save over the other.
+     */
+    private <T> T change(CatalogFileLock.Action<T> action) {
+        synchronized (IO_LOCK) {
+            Path parent = file.getParent();
+            if (parent == null) throw new CatalogStorageException("Registry path has no parent");
+            try {
+                Files.createDirectories(parent);
+                return CatalogFileLock.with(parent.resolve("publications.lock"), action);
+            } catch (IOException failure) {
+                throw new CatalogStorageException("Could not lock published route records", failure);
+            }
         }
     }
 
@@ -227,14 +239,10 @@ public final class CatalogPublicationRegistry {
         requireRouteId(route.id());
         requirePublisherId(route.publisherId());
         PublisherNamePolicy.requireValid(route.authorName());
-        String title = requireCodePoints(route.title(), "title", 1, 80);
-        String zoneId = requireMatch(route.zoneId(), "zone ID", ZONE_ID);
-        CatalogPublishRequest.Visibility visibility = switch (route.visibility()) {
-            case "public" -> CatalogPublishRequest.Visibility.PUBLIC;
-            case "unlisted" -> CatalogPublishRequest.Visibility.UNLISTED;
-            default -> throw new IllegalArgumentException("Invalid route visibility");
-        };
-        String normalizedApiRoot = requireApiRoot(apiRoot);
+        String title = requireTitle(route.title());
+        String zoneId = requireMatch(route.zoneId(), "zone ID", CatalogIds.ZONE_ID);
+        CatalogPublishRequest.Visibility visibility = requireVisibility(route);
+        String normalizedApiRoot = CatalogRouteProvenance.normalizeApiRoot(apiRoot);
         String sharePath = "/r/" + route.id();
         String serverCreatedAt = route.createdAt() == null ? "" : route.createdAt();
         String description = receipt.request() == null
@@ -262,68 +270,96 @@ public final class CatalogPublicationRegistry {
                 excess, MAX_RECORDS);
     }
 
+    /**
+     * The records, newest first. One unreadable record is skipped, not the file; a file that is
+     * not a registry at all is moved aside (the catalog's list for the account brings most of it
+     * back) and reading starts over empty. Only a registry from a newer Waypointer is left in
+     * place, and then writes fail rather than replace it.
+     */
     private List<CatalogPublication> readRecords() {
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return List.of();
         rejectUnsafeFile();
+        String text;
         try {
-            long size = Files.size(file);
-            if (size <= 0 || size > MAX_FILE_BYTES) throw invalidRegistry(null);
-            JsonObject root = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
-            if (!root.has("schema") || root.get("schema").getAsInt() != SCHEMA
-                    || !root.has("publications") || !root.get("publications").isJsonArray()) {
-                throw invalidRegistry(null);
+            if (Files.size(file) > MAX_FILE_BYTES) {
+                quarantine("larger than " + MAX_FILE_BYTES + " bytes");
+                return List.of();
             }
-            JsonArray array = root.getAsJsonArray("publications");
-            if (array.size() > MAX_RECORDS) throw invalidRegistry(null);
-            Map<String, CatalogPublication> unique = new LinkedHashMap<>();
-            int skipped = 0;
-            for (JsonElement element : array) {
-                CatalogPublication record;
-                try {
-                    record = parseRecord(element);
-                } catch (RuntimeException unreadable) {
-                    skipped++;
-                    continue;
-                }
-                if (unique.putIfAbsent(record.routeId(), record) != null) skipped++;
+            text = Files.readString(file);
+        } catch (IOException unreadable) {
+            throw new CatalogStorageException("Could not read published route records", unreadable);
+        }
+        JsonArray array;
+        try {
+            JsonObject root = JsonParser.parseString(text).getAsJsonObject();
+            int schema = root.get("schema").getAsInt();
+            if (schema > SCHEMA) {
+                throw new CatalogStorageException("Published route records were saved by a newer "
+                        + "Waypointer; update Waypointer to change them");
             }
-            if (skipped > 0 && REPORTED_SKIPS.add(file + "#" + skipped)) {
-                Waypointer.LOGGER.warn("Skipped {} unreadable or duplicate published route records in {}",
-                        skipped, file);
+            if (schema != SCHEMA) throw new IllegalStateException("unknown registry schema " + schema);
+            array = root.getAsJsonArray("publications");
+            if (array == null) throw new IllegalStateException("no publications");
+        } catch (CatalogStorageException newer) {
+            throw newer;
+        } catch (RuntimeException malformed) {
+            quarantine(malformed.toString());
+            return List.of();
+        }
+        Map<String, CatalogPublication> unique = new LinkedHashMap<>();
+        int skipped = 0;
+        for (JsonElement element : array) {
+            CatalogPublication record;
+            try {
+                record = parseRecord(element);
+            } catch (RuntimeException unreadable) {
+                skipped++;
+                continue;
             }
-            return unique.values().stream()
-                    .sorted(Comparator.comparing(CatalogPublication::recordedAt).reversed())
-                    .toList();
-        } catch (IOException | RuntimeException failure) {
-            if (failure instanceof CatalogStorageException storage) throw storage;
-            throw invalidRegistry(failure);
+            if (unique.putIfAbsent(record.routeId(), record) != null) skipped++;
+        }
+        if (skipped > 0 && REPORTED_SKIPS.add(file + "#" + skipped)) {
+            Waypointer.LOGGER.warn("Skipped {} unreadable or duplicate published route records in {}",
+                    skipped, file);
+        }
+        return unique.values().stream()
+                .sorted(Comparator.comparing(CatalogPublication::recordedAt).reversed())
+                .limit(MAX_RECORDS)
+                .toList();
+    }
+
+    /** Moves an unreadable registry aside, keeping it for anyone who wants to recover it by hand. */
+    private void quarantine(String reason) {
+        Path aside = file.resolveSibling(file.getFileName() + ".invalid");
+        try {
+            Files.move(file, aside, StandardCopyOption.REPLACE_EXISTING);
+            Waypointer.LOGGER.warn("Moved unreadable published route records to {} ({})", aside, reason);
+        } catch (IOException failure) {
+            throw new CatalogStorageException("Published route records are unreadable and could not "
+                    + "be moved aside", failure);
         }
     }
 
     private static CatalogPublication parseRecord(JsonElement element) {
-        if (!element.isJsonObject()) throw invalidRegistry(null);
+        if (!element.isJsonObject()) throw invalidRecord();
         JsonObject object = element.getAsJsonObject();
         String routeId = requireRouteId(string(object, "routeId"));
         String publisherId = requirePublisherId(string(object, "publisherId"));
         String publisherName = PublisherNamePolicy.requireValid(string(object, "publisherName"));
-        String title = requireCodePoints(string(object, "title"), "title", 1, 80);
-        CatalogPublishRequest.Visibility visibility;
-        try {
-            visibility = CatalogPublishRequest.Visibility.valueOf(string(object, "visibility"));
-        } catch (IllegalArgumentException failure) {
-            throw invalidRegistry(failure);
-        }
-        String zoneId = requireMatch(string(object, "zoneId"), "zone ID", ZONE_ID);
+        String title = requireTitle(string(object, "title"));
+        CatalogPublishRequest.Visibility visibility =
+                CatalogPublishRequest.Visibility.valueOf(string(object, "visibility"));
+        String zoneId = requireMatch(string(object, "zoneId"), "zone ID", CatalogIds.ZONE_ID);
         int version = positiveInt(object, "version");
         int codecVersion = positiveInt(object, "codecVersion");
         String serverCreatedAt = optionalString(object, "serverCreatedAt");
         if (!serverCreatedAt.isEmpty()) Instant.parse(serverCreatedAt);
         String sharePath = string(object, "sharePath");
-        if (!sharePath.equals("/r/" + routeId)) throw invalidRegistry(null);
-        String apiRoot = requireApiRoot(string(object, "apiRoot"));
+        if (!sharePath.equals("/r/" + routeId)) throw invalidRecord();
+        String apiRoot = CatalogRouteProvenance.normalizeApiRoot(string(object, "apiRoot"));
         // Empty for a route published from another computer: there is no local payload to hash.
         String payloadSha256 = optionalString(object, "payloadSha256");
-        if (!payloadSha256.isEmpty()) requireMatch(payloadSha256, "payload hash", PAYLOAD_HASH);
+        if (!payloadSha256.isEmpty()) requireMatch(payloadSha256, "payload hash", CatalogIds.PAYLOAD_HASH);
         Instant recordedAt = Instant.parse(string(object, "recordedAt"));
         String description = optionalString(object, "description");
         return new CatalogPublication(
@@ -337,7 +373,7 @@ public final class CatalogPublicationRegistry {
         if (parent == null) throw new CatalogStorageException("Registry path has no parent");
         try {
             Files.createDirectories(parent);
-            if (Files.isSymbolicLink(file)) throw invalidRegistry(null);
+            if (Files.isSymbolicLink(file)) throw unsafeFile();
             JsonObject root = new JsonObject();
             root.addProperty("schema", SCHEMA);
             JsonArray array = new JsonArray();
@@ -345,7 +381,9 @@ public final class CatalogPublicationRegistry {
             root.add("publications", array);
             byte[] json = (root + System.lineSeparator()).getBytes(
                     StandardCharsets.UTF_8);
-            if (json.length > MAX_FILE_BYTES) throw invalidRegistry(null);
+            if (json.length > MAX_FILE_BYTES) {
+                throw new CatalogStorageException("Published route records are too large to save");
+            }
             CatalogAtomicFile.replace(file, json, "publications-");
         } catch (IOException failure) {
             throw new CatalogStorageException("Could not save published route records", failure);
@@ -374,14 +412,14 @@ public final class CatalogPublicationRegistry {
     private void rejectUnsafeFile() {
         if (Files.isSymbolicLink(file)
                 || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw invalidRegistry(null);
+            throw unsafeFile();
         }
     }
 
     private static String string(JsonObject object, String key) {
         if (!object.has(key) || !object.get(key).isJsonPrimitive()
                 || !object.get(key).getAsJsonPrimitive().isString()) {
-            throw invalidRegistry(null);
+            throw invalidRecord();
         }
         return object.get(key).getAsString();
     }
@@ -391,21 +429,27 @@ public final class CatalogPublicationRegistry {
     }
 
     private static int positiveInt(JsonObject object, String key) {
-        try {
-            int value = object.get(key).getAsInt();
-            if (value <= 0) throw invalidRegistry(null);
-            return value;
-        } catch (RuntimeException failure) {
-            throw invalidRegistry(failure);
-        }
+        int value = object.get(key).getAsInt();
+        if (value <= 0) throw invalidRecord();
+        return value;
     }
 
     private static String requireRouteId(String value) {
-        return requireMatch(value, "route ID", ROUTE_ID);
+        return requireMatch(value, "route ID", CatalogIds.ROUTE_ID);
     }
 
     private static String requirePublisherId(String value) {
-        return requireMatch(value, "publisher ID", PUBLISHER_ID);
+        return requireMatch(value, "publisher ID", CatalogIds.PUBLISHER_ID);
+    }
+
+    private static String requireTitle(String value) {
+        return requireCodePoints(value, "title", 1, MAX_TITLE_CODE_POINTS);
+    }
+
+    private static CatalogPublishRequest.Visibility requireVisibility(CatalogRouteSummary route) {
+        CatalogPublishRequest.Visibility visibility = route.visibility();
+        if (visibility == null) throw new IllegalArgumentException("Invalid route visibility");
+        return visibility;
     }
 
     private static String requireMatch(String value, String name, Pattern pattern) {
@@ -425,23 +469,12 @@ public final class CatalogPublicationRegistry {
         return value;
     }
 
-    private static String requireApiRoot(String value) {
-        try {
-            URI uri = URI.create(value);
-            if (!"https".equals(uri.getScheme()) || uri.getHost() == null
-                    || uri.getUserInfo() != null || uri.getQuery() != null
-                    || uri.getFragment() != null || !uri.getPath().endsWith("/")) {
-                throw new IllegalArgumentException("Invalid catalog API root");
-            }
-            return uri.toString();
-        } catch (RuntimeException failure) {
-            throw new IllegalArgumentException("Invalid catalog API root", failure);
-        }
+    private static IllegalArgumentException invalidRecord() {
+        return new IllegalArgumentException("Invalid published route record");
     }
 
-    private static CatalogStorageException invalidRegistry(Throwable cause) {
-        String message = "Published route registry is invalid. Move publications.json aside manually.";
-        return cause == null ? new CatalogStorageException(message)
-                : new CatalogStorageException(message, cause);
+    private CatalogStorageException unsafeFile() {
+        return new CatalogStorageException("Published route records at " + file
+                + " are not a regular file");
     }
 }

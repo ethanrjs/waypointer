@@ -1,5 +1,7 @@
 package com.babbur.waypointer.core;
 
+import com.babbur.waypointer.util.MathUtil;
+
 public record SequenceVisibility(int previous, boolean current, int next) {
 
     public static final int MAX_CONTEXT_WAYPOINTS = 32;
@@ -29,6 +31,6 @@ public record SequenceVisibility(int previous, boolean current, int next) {
 
     private static int clampCount(int value) {
         if (value == ALL) return ALL;
-        return Math.max(0, Math.min(MAX_CONTEXT_WAYPOINTS, value));
+        return MathUtil.clamp(value, 0, MAX_CONTEXT_WAYPOINTS);
     }
 }

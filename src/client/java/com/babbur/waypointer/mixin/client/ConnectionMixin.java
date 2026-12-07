@@ -14,6 +14,8 @@ public abstract class ConnectionMixin {
     @Inject(method = "channelRead0(Lio/netty/channel/ChannelHandlerContext;Lnet/minecraft/network/protocol/Packet;)V",
             at = @At("HEAD"))
     private void waypointer$receiveTiming(ChannelHandlerContext context, Packet<?> packet, CallbackInfo ci) {
-        ServerTimingDiagnostics.received((Connection) (Object) this, packet, System.nanoTime());
+        if (ServerTimingDiagnostics.observes(packet)) {
+            ServerTimingDiagnostics.received((Connection) (Object) this, packet, System.nanoTime());
+        }
     }
 }

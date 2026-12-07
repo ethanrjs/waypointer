@@ -3,7 +3,6 @@ package com.babbur.waypointer.mixin.client;
 import com.babbur.waypointer.compat.ParticlePacketCompat;
 import com.babbur.waypointer.dungeon.DungeonItemPickupHook;
 import com.babbur.waypointer.dungeon.DungeonSoundHook;
-import com.babbur.waypointer.crystal.CrystalHollowsParticleHook;
 import com.babbur.waypointer.crystal.MetalDetectorController;
 import com.llamalad7.mixinextras.injector.ModifyExpressionValue;
 import net.minecraft.client.Minecraft;

@@ -1,12 +1,12 @@
 package com.babbur.waypointer;
 
+
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.codec.WaypointImporter;
 import com.babbur.waypointer.screen.ExportScreen;
-import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.Screen;
@@ -26,7 +26,7 @@ final class ExportSmokeTest {
                 WaypointGroup route = WaypointGroup.create("SkySoft export smoke", "hub");
                 route.add(Waypoint.at(-12, 70, 34).withName("Exported point"));
                 config.setExportIncludeNames(true);
-                ExportScreen.openForGroup(null, config, route);
+                ExportScreen.openForGroup(null, config, GameTestServices.live().manager(), route);
                 press(MinecraftCompat.screen(client), "SkySoft");
             });
             context.waitFor(client -> !Boolean.TRUE.equals(field(MinecraftCompat.screen(client), "encodePending")), 200);
@@ -55,7 +55,6 @@ final class ExportSmokeTest {
                         || point.z() != 34 || !point.name().equals("Exported point"))
                     throw new AssertionError("Copied Odin code changed the route");
             });
-            context.takeScreenshot("skysoft-export-copied");
         } finally {
             context.runOnClient(client -> {
                 MinecraftCompat.setScreen(client, null);

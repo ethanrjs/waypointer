@@ -23,10 +23,15 @@ public final class WaypointerRenderPipelines {
     private static RenderType beaconBeamDepthTested;
     private static RenderPipeline paintedQuadsThroughWallsPipeline;
     private static RenderPipeline paintedQuadsDepthTestedPipeline;
-    private static final DepthStencilState NO_DEPTH_TEST =
+    public static final DepthStencilState NO_DEPTH_TEST =
             new DepthStencilState(CompareOp.ALWAYS_PASS, false);
-    private static final DepthStencilState DEPTH_TESTED =
+    public static final DepthStencilState DEPTH_TESTED =
             new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false);
+    /** The fragment shader of every Waypointer line, in the world and on the HUD. */
+    public static final Identifier LINE_FRAGMENT_SHADER =
+            Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "core/lines");
+
+    private static boolean shapedBoxEdges;
 
     private WaypointerRenderPipelines() {}
 
@@ -35,7 +40,7 @@ public final class WaypointerRenderPipelines {
     }
 
     public static RenderType quadsThroughWalls() {
-        if (quadsThroughWalls == null) quadsThroughWalls = buildQuadsType();
+        if (quadsThroughWalls == null) quadsThroughWalls = buildQuadsType("quads_through_walls", NO_DEPTH_TEST);
         return quadsThroughWalls;
     }
 
@@ -44,7 +49,7 @@ public final class WaypointerRenderPipelines {
     }
 
     public static RenderType quadsDepthTested() {
-        if (quadsDepthTested == null) quadsDepthTested = buildDepthTestedQuadsType();
+        if (quadsDepthTested == null) quadsDepthTested = buildQuadsType("quads_depth_tested", DEPTH_TESTED);
         return quadsDepthTested;
     }
 
@@ -84,8 +89,6 @@ public final class WaypointerRenderPipelines {
     public static void setAntialiasing(boolean enabled) {
         antialiasing = enabled;
     }
-
-    private static boolean shapedBoxEdges;
 
     /**
      * Whether Waypointer's own line shaders draw box edges. A shader pack replaces them with its
@@ -145,9 +148,9 @@ public final class WaypointerRenderPipelines {
         var builder = RenderPipeline.builder(RenderPipelines.LINES_SNIPPET)
                 .withLocation(location)
                 .withDepthStencilState(depth)
-                .withFragmentShader(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "core/screen_line"));
-        builder.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT));
-        ScreenLinePipelineCompat.worldLines(builder);
+                .withVertexShader(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "core/lines"))
+                .withFragmentShader(LINE_FRAGMENT_SHADER)
+                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT));
         if (smooth) {
             Identifier shader = Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "core/antialiased_lines");
             builder.withVertexShader(shader).withShaderDefine("ANTIALIASING");
@@ -173,49 +176,45 @@ public final class WaypointerRenderPipelines {
 
     private static RenderPipeline buildPaintedQuadsPipeline(String path,
                                                              DepthStencilState depthState) {
-        return RenderPipeline.builder(RenderPipelines.BEACON_BEAM_SNIPPET)
-                .withLocation(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, path))
-                .withDepthStencilState(depthState)
+        return buildTexturedQuadsPipeline(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, path),
+                depthState, false);
+    }
+
+    /** Untextured translucent quads (filled boxes, flat beams), drawn from both sides. */
+    public static RenderPipeline buildQuadsPipeline(Identifier location, DepthStencilState depth) {
+        return RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
+                .withLocation(location)
+                .withDepthStencilState(depth)
                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
                 .withCull(false)
                 .build();
     }
 
-    private static RenderType buildQuadsType() {
-        RenderPipeline pipeline = RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
-                .withLocation(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "quads_through_walls"))
-                .withDepthStencilState(NO_DEPTH_TEST)
+    /** Translucent quads textured like a beacon beam (beams and painted boxes). */
+    public static RenderPipeline buildTexturedQuadsPipeline(Identifier location, DepthStencilState depth,
+                                                            boolean cull) {
+        return RenderPipeline.builder(RenderPipelines.BEACON_BEAM_SNIPPET)
+                .withLocation(location)
+                .withDepthStencilState(depth)
                 .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                .withCull(false)
+                .withCull(cull)
                 .build();
-        return RenderType.create("waypointer_quads_through_walls",
-                RenderSetup.builder(pipeline).createRenderSetup());
+    }
+
+    private static RenderType buildQuadsType(String path, DepthStencilState depth) {
+        RenderPipeline pipeline = buildQuadsPipeline(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, path), depth);
+        return RenderType.create("waypointer_" + path, RenderSetup.builder(pipeline).createRenderSetup());
     }
 
     private static RenderType buildBeaconBeamType(String renderTypeName,
                                                   String pipelinePath,
                                                   DepthStencilState depthState) {
-        RenderPipeline pipeline = RenderPipeline.builder(RenderPipelines.BEACON_BEAM_SNIPPET)
-                .withLocation(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, pipelinePath))
-                .withDepthStencilState(depthState)
-                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                .build();
+        RenderPipeline pipeline = buildTexturedQuadsPipeline(
+                Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, pipelinePath), depthState, true);
         RenderSetup setup = RenderSetup.builder(pipeline)
                 .withTexture("Sampler0", BeaconRenderer.BEAM_LOCATION)
                 .sortOnUpload()
                 .createRenderSetup();
         return RenderType.create(renderTypeName, setup);
     }
-
-    private static RenderType buildDepthTestedQuadsType() {
-        RenderPipeline pipeline = RenderPipeline.builder(RenderPipelines.DEBUG_FILLED_SNIPPET)
-                .withLocation(Identifier.fromNamespaceAndPath(Waypointer.MOD_ID, "quads_depth_tested"))
-                .withDepthStencilState(DEPTH_TESTED)
-                .withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
-                .withCull(false)
-                .build();
-        return RenderType.create("waypointer_quads_depth_tested",
-                RenderSetup.builder(pipeline).createRenderSetup());
-    }
-
 }

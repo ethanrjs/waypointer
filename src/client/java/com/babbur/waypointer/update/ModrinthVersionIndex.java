@@ -83,7 +83,9 @@ final class ModrinthVersionIndex {
                 return null;
             }
             if (!expectedDownloadUrl(url) || !url.getRawPath().endsWith("/" + fileName)) return null;
-            long size = file.has("size") ? file.get("size").getAsLong() : -1;
+            JsonElement declared = file.get("size");
+            long size = declared != null && declared.isJsonPrimitive()
+                    && declared.getAsJsonPrimitive().isNumber() ? declared.getAsLong() : -1;
             if (size <= 0 || size > MAX_JAR_BYTES) return null;
             JsonObject hashes = file.has("hashes") && file.get("hashes").isJsonObject()
                     ? file.getAsJsonObject("hashes") : null;

@@ -35,7 +35,7 @@ class CanonicalOracleTest {
                 } else {
                     groups = WaypointImporter.importAny(code).groups();
                 }
-                String canonical = WaypointCodec.encodeV9ForTest(groups,
+                String canonical = WaypointCodec.encodeV9(groups,
                         WaypointCodec.Options.FULL_FIDELITY.toBuilder().label(label).build());
                 WaypointCodec.decodeCanonicalV9(canonical);
                 entry.addProperty("canonical", canonical);

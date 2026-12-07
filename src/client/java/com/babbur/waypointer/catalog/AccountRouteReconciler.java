@@ -7,7 +7,6 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 /**
  * Folds the catalog's list of the linked account's routes into the local publication records.
@@ -23,9 +22,6 @@ import java.util.regex.Pattern;
  * </ul>
  */
 final class AccountRouteReconciler {
-    private static final Pattern ROUTE_ID = Pattern.compile("[A-Za-z0-9_-]{22}");
-    private static final Pattern ZONE_ID = Pattern.compile("[a-z0-9_]{1,64}");
-
     record Result(List<CatalogPublication> records, int changed) {
     }
 
@@ -84,18 +80,14 @@ final class AccountRouteReconciler {
     /** The catalog files the route under the account and it fits what the records can hold. */
     private static boolean valid(CatalogRouteSummary route, String accountPublisherId) {
         if (route == null || !accountPublisherId.equals(route.publisherId())) return false;
-        if (route.id() == null || !ROUTE_ID.matcher(route.id()).matches()) return false;
-        if (route.zoneId() == null || !ZONE_ID.matcher(route.zoneId()).matches()) return false;
+        if (!CatalogIds.routeId(route.id())) return false;
+        if (!CatalogIds.zoneId(route.zoneId())) return false;
         int titleLength = route.title() == null ? 0 : route.title().codePointCount(0, route.title().length());
         return titleLength >= 1 && titleLength <= 80 && route.version() > 0 && route.codecVersion() > 0;
     }
 
     private static CatalogPublishRequest.Visibility visibility(CatalogRouteSummary route) {
-        return switch (route == null || route.visibility() == null ? "" : route.visibility()) {
-            case "public" -> CatalogPublishRequest.Visibility.PUBLIC;
-            case "unlisted" -> CatalogPublishRequest.Visibility.UNLISTED;
-            default -> null;
-        };
+        return route == null ? null : route.visibility();
     }
 
     private static String description(CatalogRouteSummary route) {

@@ -17,6 +17,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class SceneKeyTest {
 
+    private static final WaypointGroup FINGERPRINTED = WaypointGroup.create("Fingerprinted", "hub");
+
     private static SceneKey key(double camX, double camY, double camZ, long extra) {
         return SceneKey.builder()
                 .origin(SceneKey.originFor(camX), SceneKey.originFor(camY), SceneKey.originFor(camZ))
@@ -26,35 +28,49 @@ class SceneKeyTest {
 
     private static SceneKey configKey(WaypointerConfig config) {
         SceneKey.Builder builder = SceneKey.builder();
-        SceneKeyFactory.mixConfig(builder, config);
+        SceneKeyFactory.mixGlobal(builder, config);
+        SceneKeyFactory.mixStyle(builder, config);
         return builder.finish();
     }
 
     private static SceneKey keyWithBlockShapeFingerprint(long fingerprint) {
-        return new SceneKeyFactory(OverlayRendererOptions.defaults()).build(
-                List.of(), new WaypointerConfig(),
+        return sceneKey(new SceneKeyFactory(OverlayRendererOptions.defaults()),
+                List.of(FINGERPRINTED), new WaypointerConfig(),
                 new Vec3(0.0, 64.0, 0.0), null, -64, 320,
                 0L, 0L, fingerprint, null);
     }
 
     private static SceneKey keyWithRuntimePaint(WaypointPaint paint) {
-        return new SceneKeyFactory(OverlayRendererOptions.defaults()).build(
-                List.of(), new WaypointerConfig(),
+        return sceneKey(new SceneKeyFactory(OverlayRendererOptions.defaults()),
+                List.of(FINGERPRINTED), new WaypointerConfig(),
                 new Vec3(0.0, 64.0, 0.0), null, -64, 320,
                 0L, 0L, 0L, paint);
     }
 
     private static SceneKey keyWithWorldVisibility(long fingerprint) {
-        return new SceneKeyFactory(OverlayRendererOptions.defaults()).build(
-                List.of(), new WaypointerConfig(),
+        return sceneKey(new SceneKeyFactory(OverlayRendererOptions.defaults()),
+                List.of(FINGERPRINTED), new WaypointerConfig(),
                 new Vec3(0.0, 64.0, 0.0), null, -64, 320,
                 0L, fingerprint, 0L, null);
     }
 
     private static SceneKey retainedKey(SceneKeyFactory factory, Object level, double cameraX) {
-        return factory.build(List.of(), new WaypointerConfig(),
+        return sceneKey(factory, List.of(), new WaypointerConfig(),
                 new Vec3(cameraX, 64.0, 0.0), level, -64, 320,
                 0L, 0L, 0L, null);
+    }
+
+    /** The scene key the overlay renderer builds: the global key combined with each route's key. */
+    static SceneKey sceneKey(SceneKeyFactory factory, List<WaypointGroup> groups, WaypointerConfig config,
+                             Vec3 camera, Object level, int minY, int maxY, long occlusion,
+                             long worldVisibility, long blockShape, WaypointPaint paint) {
+        SceneKey global = factory.buildGlobal(config, camera, level, minY, maxY, 0L, paint);
+        long[] keys = new long[groups.size()];
+        java.util.Map<com.babbur.waypointer.config.ResolvedStyle, Long> styleHashes = new java.util.IdentityHashMap<>();
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = factory.groupKey(groups.get(i), config, styleHashes, occlusion, worldVisibility, blockShape);
+        }
+        return SceneKeyFactory.combine(global, keys);
     }
 
     @Test
@@ -80,6 +96,34 @@ class SceneKeyTest {
         assertAll(
                 () -> assertEquals(16, SceneKey.originFor(17.9)),
                 () -> assertEquals(-16, SceneKey.originFor(-0.1)));
+    }
+
+    @Test
+    void routeStateFollowsADisplaySettingTheVisibilityFingerprintsRead() {
+        SceneKeyFactory factory = new SceneKeyFactory(OverlayRendererOptions.defaults());
+        WaypointerConfig config = new WaypointerConfig();
+        WaypointGroup group = WaypointGroup.create("State", "hub");
+        group.add(new Waypoint(0, 64, 0, "", 0, 0, 0.0));
+
+        long before = factory.groupState(group, config, new java.util.IdentityHashMap<>());
+        group.setShowAllWaypoints(!group.showAllWaypoints());
+        long after = factory.groupState(group, config, new java.util.IdentityHashMap<>());
+
+        assertNotEquals(before, after, "a kept fingerprint must not outlive the setting it was taken with");
+        assertEquals(factory.groupKey(group, config, new java.util.IdentityHashMap<>(), 1L, 2L, 3L),
+                SceneKeyFactory.groupKey(after, 1L, 2L, 3L));
+        assertNotEquals(SceneKeyFactory.groupKey(after, 1L, 2L, 3L), SceneKeyFactory.groupKey(after, 1L, 2L, 4L));
+    }
+
+    @Test
+    void combiningReadsOnlyTheRouteKeysInUse() {
+        SceneKey global = new SceneKeyFactory(OverlayRendererOptions.defaults()).buildGlobal(
+                new WaypointerConfig(), new Vec3(0.0, 64.0, 0.0), null, -64, 320, 0L, null);
+
+        assertEquals(SceneKeyFactory.combine(global, new long[]{7L, 9L}),
+                SceneKeyFactory.combine(global, new long[]{7L, 9L, 11L, 0L}, 2));
+        assertNotEquals(SceneKeyFactory.combine(global, new long[]{7L, 9L}),
+                SceneKeyFactory.combine(global, new long[]{7L, 9L, 11L, 0L}, 3));
     }
 
     @Test
@@ -195,7 +239,7 @@ class SceneKeyTest {
         WaypointGroup group = WaypointGroup.create("Painted", "hub");
         group.add(new Waypoint(0, 64, 0, "", 0xFFFFFF, 0, 0.0));
         SceneKeyFactory factory = new SceneKeyFactory(OverlayRendererOptions.defaults());
-        Supplier<SceneKey> currentKey = () -> factory.build(
+        Supplier<SceneKey> currentKey = () -> sceneKey(factory,
                 List.of(group), config, new Vec3(0, 64, 0), null, -64, 320,
                 0L, 0L, 0L, null);
         SceneKey unpainted = currentKey.get();
@@ -220,7 +264,7 @@ class SceneKeyTest {
         WaypointGroup group = WaypointGroup.create("Styled", "hub");
         group.add(new Waypoint(0, 64, 0, "", 0xFFFFFF, 0, 0));
         SceneKeyFactory factory = new SceneKeyFactory(OverlayRendererOptions.defaults());
-        Supplier<SceneKey> current = () -> factory.build(List.of(group), config,
+        Supplier<SceneKey> current = () -> sceneKey(factory, List.of(group), config,
                 Vec3.ZERO, null, -64, 320, 0, 0, 0, null);
         SceneKey plain = current.get();
         group.setStyleOverride(WaypointStyle.EMPTY.with("beaconWidthScale", 2));

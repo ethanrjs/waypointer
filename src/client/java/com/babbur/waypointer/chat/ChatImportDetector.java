@@ -1,7 +1,6 @@
 package com.babbur.waypointer.chat;
 
 import com.babbur.waypointer.codec.UniversalShareCodec;
-import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
@@ -33,7 +32,7 @@ public final class ChatImportDetector {
         ClientReceiveMessageEvents.MODIFY_GAME.register(this::onMessage);
     }
 
-    private Component onMessage(Component msg, boolean overlay) {
+    Component onMessage(Component msg, boolean overlay) {
         if (overlay) return msg;
         return decorate(msg);
     }
@@ -41,6 +40,8 @@ public final class ChatImportDetector {
     public Component decorate(Component msg) {
         if (msg == null) return Component.empty();
         if (!config.chatCodecDetection()) return msg;
+        // A line the mod printed itself is not someone sharing a code.
+        if (WaypointerChatFeedback.isSuppressed(msg)) return msg;
 
         String text = msg.getString();
         List<CodecScanner.Match> matches = CodecScanner.scan(text);
@@ -122,10 +123,10 @@ public final class ChatImportDetector {
 
     private static String importCommand(UniversalShareCodec.Type type, String handle) {
         return switch (type) {
-            case WAYPOINTS -> "/waypointer importchat " + handle;
-            case CONFIG -> "/waypointer importchat config " + handle;
-            case DUNGEON -> "/waypointer importchat dungeon " + handle;
-            case CATALOG -> "/waypointer importchat catalog " + handle;
+            case WAYPOINTS -> CommandLinks.PREFIX + "importchat " + handle;
+            case CONFIG -> CommandLinks.PREFIX + "importchat config " + handle;
+            case DUNGEON -> CommandLinks.PREFIX + "importchat dungeon " + handle;
+            case CATALOG -> CommandLinks.PREFIX + "importchat catalog " + handle;
         };
     }
 
@@ -172,9 +173,8 @@ public final class ChatImportDetector {
                 })
                 .withStyle(ChatFormatting.AQUA, ChatFormatting.BOLD));
 
-        String label = type == UniversalShareCodec.Type.WAYPOINTS
-                ? peekLabelSafely(match.text())
-                : "";
+        // The label the scanner read when it decoded the code: no second decode for the hover.
+        String label = type == UniversalShareCodec.Type.WAYPOINTS ? match.label() : "";
         if (!label.isEmpty()) {
             c.append(Component.literal("\n"));
             c.append(Component.literal("\u201C").withStyle(ChatFormatting.GRAY));
@@ -194,13 +194,5 @@ public final class ChatImportDetector {
                 })
                 .withStyle(ChatFormatting.YELLOW));
         return c;
-    }
-
-    private static String peekLabelSafely(String codec) {
-        try {
-            return WaypointCodec.peekLabel(codec).orElse("");
-        } catch (RuntimeException ignored) {
-            return "";
-        }
     }
 }

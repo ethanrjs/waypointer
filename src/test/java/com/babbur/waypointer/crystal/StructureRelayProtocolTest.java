@@ -1,7 +1,6 @@
 package com.babbur.waypointer.crystal;
 
 import static org.junit.jupiter.api.Assertions.*;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -134,9 +133,7 @@ class StructureRelayProtocolTest {
             lobby.merge(remoteFirst ? compass : confirmed);
             assertEquals(confirmed, lobby.sightings().getFirst());
             assertEquals(List.of(compass), lobby.localSightings());
-            var encode = CrystalHollowsStore.class.getDeclaredMethod("encodeLobby", CrystalHollowsLobbyState.class);
-            encode.setAccessible(true);
-            var saved = (JsonObject) encode.invoke(null, lobby);
+            var saved = CrystalHollowsStore.encodeLobby(lobby);
             var savedSighting = saved.getAsJsonArray("sightings").get(0).getAsJsonObject();
             assertEquals("COMPASS", savedSighting.get("confidence").getAsString());
             assertEquals(compass.x(), savedSighting.get("x").getAsInt());
@@ -219,9 +216,7 @@ class StructureRelayProtocolTest {
                 assertEquals(remote, lobby.sightings().getFirst());
                 assertEquals(List.of(local), lobby.localSightings());
                 assertEquals(CrystalHollowsLobbyState.MergeResult.IGNORED, lobby.merge(local));
-                var encode = CrystalHollowsStore.class.getDeclaredMethod("encodeLobby", CrystalHollowsLobbyState.class);
-                encode.setAccessible(true);
-                var json = (JsonObject) encode.invoke(null, lobby);
+                var json = CrystalHollowsStore.encodeLobby(lobby);
                 assertEquals(confidence.name(), json.getAsJsonArray("sightings").get(0)
                         .getAsJsonObject().get("confidence").getAsString());
                 for (boolean restored : new boolean[] {false, true}) {
@@ -294,9 +289,7 @@ class StructureRelayProtocolTest {
     void remoteSightingsStayOutOfSavedData() throws Exception {
         var lobby = new CrystalHollowsLobbyState("m123a", NOW, 1);
         lobby.merge(StructureRelayProtocol.decode(message("\"x\":600,\"y\":100,\"z\":300", 1), 1, NOW).getFirst());
-        var encode = CrystalHollowsStore.class.getDeclaredMethod("encodeLobby", CrystalHollowsLobbyState.class);
-        encode.setAccessible(true);
-        var json = (JsonObject) encode.invoke(null, lobby);
+        var json = CrystalHollowsStore.encodeLobby(lobby);
         assertTrue(json.getAsJsonArray("sightings").isEmpty());
     }
 }

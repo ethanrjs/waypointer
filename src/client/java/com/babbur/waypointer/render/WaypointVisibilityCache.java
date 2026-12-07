@@ -7,7 +7,15 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
 
+/**
+ * Line-of-sight results, each worth up to nine raycasts. They are kept for the rest of a game tick
+ * while the camera stays within a small distance of where they were taken, so a moving camera
+ * raycasts at most about once per tick instead of every frame.
+ */
 final class WaypointVisibilityCache {
+
+    /** How far the camera may move (blocks) before cached results are taken again. */
+    static final double CAMERA_TOLERANCE = 0.1;
 
     private final Map<Waypoint, Boolean> values = new IdentityHashMap<>();
     private ClientLevel level;
@@ -18,11 +26,12 @@ final class WaypointVisibilityCache {
 
     void beginFrame(ClientLevel nextLevel, long nextGameTime,
                     double nextCameraX, double nextCameraY, double nextCameraZ) {
+        double dx = nextCameraX - cameraX;
+        double dy = nextCameraY - cameraY;
+        double dz = nextCameraZ - cameraZ;
         if (nextLevel == level
                 && nextGameTime == gameTime
-                && Double.compare(nextCameraX, cameraX) == 0
-                && Double.compare(nextCameraY, cameraY) == 0
-                && Double.compare(nextCameraZ, cameraZ) == 0) {
+                && dx * dx + dy * dy + dz * dz <= CAMERA_TOLERANCE * CAMERA_TOLERANCE) {
             return;
         }
         values.clear();

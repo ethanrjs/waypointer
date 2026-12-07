@@ -1,6 +1,8 @@
 package com.babbur.waypointer.screen;
 
-import java.util.Locale;
+import com.babbur.waypointer.screen.ui.TextFit;
+import com.babbur.waypointer.util.HexColor;
+import com.babbur.waypointer.screen.ui.Theme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractButton;
@@ -16,6 +18,9 @@ public final class ColorSwatchButton extends AbstractButton {
     private static final int INNER_SHADOW   = 0x66000000;
     private static final int INNER_HIGHLIGHT = 0x33FFFFFF;
     private static final int DISABLED_OVERLAY = 0xAA000000;
+    private static final int CHIP_BORDER = 0xFF000000;
+    private static final int CHIP_BORDER_DISABLED = 0xFF3A3F45;
+    private static final int CONTENT_INSET = 4;
 
     private static final int WIDE_ENOUGH_FOR_LABEL = 40;
     private static final int CHIP = 12;
@@ -39,10 +44,6 @@ public final class ColorSwatchButton extends AbstractButton {
         return rgb;
     }
 
-    public void extractOverPanel(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-        extractWidgetRenderState(g, mouseX, mouseY, partial);
-    }
-
     @Override
     public void onPress(InputWithModifiers input) {
         onPress.run();
@@ -60,16 +61,17 @@ public final class ColorSwatchButton extends AbstractButton {
         GuiTokens.drawControlFrame(g, x1, y1, getWidth(), getHeight(), active, highlighted, isFocused());
         int chip = Math.min(CHIP, getHeight() - 6);
         var font = Minecraft.getInstance().font;
-        String label = caption == null || caption.isBlank() ? hex(rgb) : caption;
-        String clipped = font.plainSubstrByWidth(label, Math.max(0, getWidth() - 8 - chip - 4));
-        int groupW = chip + 4 + font.width(clipped);
-        int chipX = Math.max(x1 + 4, x1 + (getWidth() - groupW) / 2);
+        String label = caption == null || caption.isBlank() ? HexColor.format(rgb) : caption;
+        String clipped = TextFit.ellipsize(font, label,
+                Math.max(0, getWidth() - CONTENT_INSET * 3 - chip));
+        int groupW = chip + CONTENT_INSET + font.width(clipped);
+        int chipX = Math.max(x1 + CONTENT_INSET, x1 + (getWidth() - groupW) / 2);
         int chipY = y1 + (getHeight() - chip) / 2;
-        g.fill(chipX, chipY, chipX + chip, chipY + chip, active ? 0xFF000000 : 0xFF3A3F45);
+        g.fill(chipX, chipY, chipX + chip, chipY + chip, active ? CHIP_BORDER : CHIP_BORDER_DISABLED);
         g.fill(chipX + 1, chipY + 1, chipX + chip - 1, chipY + chip - 1, 0xFF000000 | rgb);
         if (!active) g.fill(chipX + 1, chipY + 1, chipX + chip - 1, chipY + chip - 1, DISABLED_OVERLAY);
-        g.text(font, clipped, chipX + chip + 4, GuiTokens.opticalTextY(y1, getHeight()),
-                active ? GuiTokens.TEXT : GuiTokens.TEXT_MUTED, false);
+        g.text(font, clipped, chipX + chip + CONTENT_INSET, GuiTokens.opticalTextY(y1, getHeight()),
+                active ? Theme.TEXT : Theme.TEXT_MUTED, false);
     }
 
     private void renderPlainSwatch(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2) {
@@ -82,11 +84,6 @@ public final class ColorSwatchButton extends AbstractButton {
         g.fill(x1 + 1, y2 - 2, x2 - 1, y2 - 1, INNER_SHADOW);
         if (!active) g.fill(x1 + 1, y1 + 1, x2 - 1, y2 - 1, DISABLED_OVERLAY);
     }
-
-    static String hex(int rgb) {
-        return String.format(Locale.ROOT, "#%06X", rgb & 0xFFFFFF);
-    }
-
 
     @Override
     protected void updateWidgetNarration(NarrationElementOutput output) {

@@ -6,8 +6,6 @@ import com.babbur.waypointer.core.WaypointGroup;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -18,6 +16,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -36,8 +35,10 @@ public final class FairyGrottoRoutes {
     private static final int TICK_INTERVAL = 40;
     private static final int EDIT_RETRY_TICKS = 5;
     private static final double REMATCH_DISTANCE_SQ = 64.0 * 64.0;
-    private static final Block JASPER_GLASS = block("magenta_stained_glass");
-    private static final Block JASPER_PANE = block("magenta_stained_glass_pane");
+    /** A scan that matched nothing is not repeated until the player has moved this far. */
+    private static final double RESCAN_DISTANCE_SQ = 4.0 * 4.0;
+    private static final Block JASPER_GLASS = Blocks.STAINED_GLASS.magenta();
+    private static final Block JASPER_PANE = Blocks.STAINED_GLASS_PANE.magenta();
     private static final Predicate<BlockState> JASPER = FairyGrottoRoutes::isJasper;
 
     private static volatile FairyGrottoRoutes instance;
@@ -47,6 +48,8 @@ public final class FairyGrottoRoutes {
     private final FairyGrottoStore store;
     private final Runnable onPlacementsChanged;
     private final Map<String, StructurePlacement> placements = new HashMap<>();
+    /** Each route's layout as last parsed, by route id; parsed again only when its text changes. */
+    private final Map<String, ParsedLayout> layouts = new HashMap<>();
     private final ExecutorService matcher = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "Waypointer grotto matcher");
         thread.setDaemon(true);
@@ -54,6 +57,10 @@ public final class FairyGrottoRoutes {
     });
     private CrystalHollowsLobbyState lobby;
     private CompletableFuture<Map<String, StructurePlacement>> pending;
+    private CrystalHollowsPosition pendingScanAt;
+    private Set<String> pendingScanRoutes = Set.of();
+    private CrystalHollowsPosition fruitlessScanAt;
+    private Set<String> fruitlessScanRoutes = Set.of();
     private int ticks;
     private int lastEditAttemptTick = -EDIT_RETRY_TICKS;
 
@@ -87,7 +94,8 @@ public final class FairyGrottoRoutes {
 
     /**
      * Placement for adding or moving waypoints. A route without a layout records the grotto the
-     * player stands in; a route with one is matched right away if it has not been yet.
+     * player stands in; a route with one starts matching on the matcher thread and is placed a
+     * moment later.
      */
     public static StructurePlacement placementForEdit(WaypointGroup group) {
         FairyGrottoRoutes routes = instance;
@@ -105,23 +113,35 @@ public final class FairyGrottoRoutes {
         return group != null && !group.isEmpty() && FairyGrottoLayout.fromText(group.grottoLayout()) == null;
     }
 
+    private record ParsedLayout(String text, FairyGrottoLayout layout) {}
+
+    private FairyGrottoLayout layoutOf(WaypointGroup group) {
+        String text = group.grottoLayout();
+        ParsedLayout parsed = layouts.get(group.id());
+        if (parsed == null || !Objects.equals(parsed.text(), text)) {
+            parsed = new ParsedLayout(text, FairyGrottoLayout.fromText(text));
+            layouts.put(group.id(), parsed);
+        }
+        return parsed.layout();
+    }
+
     private StructurePlacement placeForEdit(WaypointGroup group) {
         Minecraft client = Minecraft.getInstance();
         if (!inLobby() || client.level == null || client.player == null) return null;
         CrystalHollowsPosition player = playerPosition(client);
-        FairyGrottoLayout layout = FairyGrottoLayout.fromText(group.grottoLayout());
+        FairyGrottoLayout layout = layoutOf(group);
         Set<Long> glass = scan(client.level, player);
-        StructurePlacement placement;
-        if (layout == null) {
-            if (!group.isEmpty() || glass.size() < FairyGrottoLayout.MIN_CELLS) return null;
-            layout = FairyGrottoLayout.capture(player, glass);
-            if (layout == null) return null;
-            group.setGrottoLayout(layout.toText());
-            placement = StructurePlacement.at(player);
-        } else {
-            placement = layout.match(glass, player).map(FairyGrottoLayout.Match::placement).orElse(null);
-            if (placement == null) return null;
+        if (layout != null) {
+            if (pending == null && glass.size() >= FairyGrottoLayout.MIN_MATCH) {
+                startMatching(Map.of(group.id(), layout), glass, player);
+            }
+            return null;
         }
+        if (!group.isEmpty() || glass.size() < FairyGrottoLayout.MIN_CELLS) return null;
+        layout = FairyGrottoLayout.capture(player, glass);
+        if (layout == null) return null;
+        group.setGrottoLayout(layout.toText());
+        StructurePlacement placement = StructurePlacement.at(player);
         place(group.id(), placement);
         onPlacementsChanged.run();
         return placement;
@@ -137,21 +157,39 @@ public final class FairyGrottoRoutes {
         Map<String, FairyGrottoLayout> wanted = new HashMap<>();
         for (WaypointGroup group : manager.allGroups()) {
             if (!isGrottoRoute(group) || !group.enabled() || group.isEmpty()) continue;
-            FairyGrottoLayout layout = FairyGrottoLayout.fromText(group.grottoLayout());
-            if (layout == null) continue;
             StructurePlacement placed = placements.get(group.id());
             if (placed != null && placed.pivot().distanceSquared(player) < REMATCH_DISTANCE_SQ) continue;
+            FairyGrottoLayout layout = layoutOf(group);
+            if (layout == null) continue;
             wanted.put(group.id(), layout);
         }
         if (wanted.isEmpty()) return;
+        if (fruitlessScanAt != null && fruitlessScanAt.distanceSquared(player) < RESCAN_DISTANCE_SQ
+                && fruitlessScanRoutes.equals(wanted.keySet())) return;
         Set<Long> glass = scan(client.level, player);
-        if (glass.size() < FairyGrottoLayout.MIN_MATCH) return;
+        if (glass.size() < FairyGrottoLayout.MIN_MATCH) {
+            rememberFruitlessScan(player, wanted.keySet());
+            return;
+        }
+        startMatching(wanted, glass, player);
+    }
+
+    private void startMatching(Map<String, FairyGrottoLayout> wanted, Set<Long> glass,
+                               CrystalHollowsPosition player) {
+        Set<String> routes = Set.copyOf(wanted.keySet());
         pending = CompletableFuture.supplyAsync(() -> {
             Map<String, StructurePlacement> found = new HashMap<>();
             wanted.forEach((id, layout) -> layout.match(glass, player)
                     .ifPresent(match -> found.put(id, match.placement())));
             return found;
         }, matcher);
+        pendingScanAt = player;
+        pendingScanRoutes = routes;
+    }
+
+    private void rememberFruitlessScan(CrystalHollowsPosition player, Set<String> routes) {
+        fruitlessScanAt = player;
+        fruitlessScanRoutes = Set.copyOf(routes);
     }
 
     private void applyFinishedMatches() {
@@ -165,6 +203,8 @@ public final class FairyGrottoRoutes {
         } finally {
             pending = null;
         }
+        if (found.isEmpty() && pendingScanAt != null) rememberFruitlessScan(pendingScanAt, pendingScanRoutes);
+        else fruitlessScanAt = null;
         boolean changed = false;
         for (Map.Entry<String, StructurePlacement> match : found.entrySet()) {
             if (match.getValue().equals(placements.get(match.getKey()))) continue;
@@ -186,7 +226,9 @@ public final class FairyGrottoRoutes {
         lobby = current;
         boolean hadPlacements = !placements.isEmpty();
         placements.clear();
+        layouts.clear();
         pending = null;
+        fruitlessScanAt = null;
         String serverId = tracker.serverId();
         if (current != null && serverId != null) {
             for (WaypointGroup group : manager.allGroups()) {
@@ -241,12 +283,7 @@ public final class FairyGrottoRoutes {
     }
 
     private static boolean isJasper(BlockState state) {
-        // block(id) falls back to air when the id is unknown; air must never read as glass.
-        return !state.isAir() && (state.is(JASPER_GLASS) || state.is(JASPER_PANE));
-    }
-
-    private static Block block(String id) {
-        return BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace(id)).orElse(Blocks.AIR);
+        return state.is(JASPER_GLASS) || state.is(JASPER_PANE);
     }
 
     private static CrystalHollowsPosition playerPosition(Minecraft client) {

@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.Objects;
+import java.util.TreeSet;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 public final class MetalDetectorSolver {
@@ -20,6 +22,14 @@ public final class MetalDetectorSolver {
         {-31,-21,-12}, {-31,-21,-40}, {30,-21,-25}, {-32,-21,-40}, {-36,-20,42},
         {-37,-21,-14}, {-37,-21,-22}
     };
+
+    // A chest outside the table is searched for on the floor of the mines and, when a Divan centre
+    // is known, on the layer the table's chests sit on relative to it (the centre may be wrong).
+    private static final int MINES_FLOOR_MIN_Y = 65;
+    private static final int MINES_FLOOR_MAX_Y = 75;
+    private static final int CHEST_LAYER_MIN_DY = -22;
+    private static final int CHEST_LAYER_MAX_DY = -19;
+    private static final int CHEST_LAYER_MARGIN = 3;
 
     private CrystalHollowsPosition centre;
     private Reading previous;
@@ -55,6 +65,13 @@ public final class MetalDetectorSolver {
 
     public void accept(CrystalHollowsPosition centre, double x, double y, double z, double distance,
                        Collection<CrystalHollowsPosition> visibleChests, boolean positionStable) {
+        accept(centre, x, y, z, distance, () -> visibleChests, positionStable);
+    }
+
+    /** {@code visibleChests} is only asked once the reading is stable and still being narrowed. */
+    public void accept(CrystalHollowsPosition centre, double x, double y, double z, double distance,
+                       Supplier<? extends Collection<CrystalHollowsPosition>> visibleChests,
+                       boolean positionStable) {
         if (!Double.isFinite(x) || !Double.isFinite(y)
                 || !Double.isFinite(z) || !Double.isFinite(distance) || distance < 0 || distance > 200) {
             reset();
@@ -83,10 +100,10 @@ public final class MetalDetectorSolver {
             for (CrystalHollowsPosition position : knownPositions) {
                 if (reading.matches(position)) matches.add(position);
             }
-            if (matches.isEmpty()) addDistanceShell(reading, matches);
+            if (matches.isEmpty()) addDistanceShell(reading, matches, centre);
         }
         if (readings.size() < 64) {
-            for (CrystalHollowsPosition chest : visibleChests) {
+            for (CrystalHollowsPosition chest : visibleChests.get()) {
                 if (chest != null && reading.matches(chest)
                         && readings.stream().allMatch(old -> old.matches(chest))) matches.add(chest);
             }
@@ -95,10 +112,17 @@ public final class MetalDetectorSolver {
         candidates = List.copyOf(matches);
     }
 
-    private static void addDistanceShell(Reading reading, Collection<CrystalHollowsPosition> matches) {
+    private static void addDistanceShell(Reading reading, Collection<CrystalHollowsPosition> matches,
+                                         CrystalHollowsPosition centre) {
         double lower = Math.max(0, reading.distance - 0.05);
         double upper = reading.distance + 0.05;
-        for (int y = 65; y <= 75; y++) {
+        var layers = new TreeSet<Integer>();
+        for (int y = MINES_FLOOR_MIN_Y; y <= MINES_FLOOR_MAX_Y; y++) layers.add(y);
+        if (centre != null) {
+            for (int y = centre.y() + CHEST_LAYER_MIN_DY - CHEST_LAYER_MARGIN;
+                 y <= centre.y() + CHEST_LAYER_MAX_DY + CHEST_LAYER_MARGIN; y++) layers.add(y);
+        }
+        for (int y : layers) {
             double dy = y + 1 - reading.y;
             for (int x = (int) Math.ceil(reading.x - upper); x <= Math.floor(reading.x + upper); x++) {
                 double dx = x - reading.x;

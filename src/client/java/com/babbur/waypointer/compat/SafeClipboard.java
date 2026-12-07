@@ -28,6 +28,8 @@ public final class SafeClipboard {
         void write(String text) throws Exception;
     }
 
+    private static final String REPLACEMENT = String.valueOf((char) 0xFFFD);
+
     private SafeClipboard() {
     }
 
@@ -68,8 +70,6 @@ public final class SafeClipboard {
     public static boolean fitsVanillaClipboard(String text) {
         return utf8Length(sanitize(Objects.requireNonNullElse(text, ""))) <= VANILLA_SAFE_BYTES;
     }
-
-    private static final String REPLACEMENT = String.valueOf((char) 0xFFFD);
 
     /**
      * Replaces characters a NUL-terminated UTF-8 string cannot carry: NUL (would truncate the copy)

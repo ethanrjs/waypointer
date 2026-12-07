@@ -305,7 +305,7 @@ class SettingsInvariantTest {
     void searchIsCaseInsensitiveSortedAndMonotoneInTokens() {
         List<String> words = new ArrayList<>();
         for (Setting setting : SettingsCatalog.allSettings()) {
-            for (String word : (setting.label() + " " + String.join(" ", setting.aliases())).split("\\s+")) {
+            for (String word : (EnglishText.RESOLVER.resolve(setting.labelTranslationKey()) + " " + String.join(" ", setting.aliases())).split("\\s+")) {
                 if (!word.isBlank() && !words.contains(word)) words.add(word);
             }
         }
@@ -316,21 +316,21 @@ class SettingsInvariantTest {
         for (int i = 0; i < 1500; i++) {
             String a = words.get(random.nextInt(words.size()));
             String b = words.get(random.nextInt(words.size()));
-            List<SettingsSearch.Match> single = SettingsSearch.search(a, categories);
-            List<SettingsSearch.Match> both = SettingsSearch.search(a + " " + b, categories);
-            assertEquals(ids(single), ids(SettingsSearch.search("  " + a.toUpperCase(java.util.Locale.ROOT) + " ", categories)));
+            List<SettingsSearch.Match> single = SettingsSearch.search(a, categories, EnglishText.RESOLVER);
+            List<SettingsSearch.Match> both = SettingsSearch.search(a + " " + b, categories, EnglishText.RESOLVER);
+            assertEquals(ids(single), ids(SettingsSearch.search("  " + a.toUpperCase(java.util.Locale.ROOT) + " ", categories, EnglishText.RESOLVER)));
             for (List<SettingsSearch.Match> matches : List.of(single, both)) {
                 for (int k = 1; k < matches.size(); k++) {
-                    assertTrue(matches.get(k - 1).tier() <= matches.get(k).tier());
+                    assertTrue(matches.get(k - 1).tier().compareTo(matches.get(k).tier()) <= 0);
                 }
                 assertTrue(matches.stream().noneMatch(m -> m.setting().kind() == Setting.Kind.HIDDEN));
             }
-            Map<String, Integer> singleTiers = new LinkedHashMap<>();
+            Map<String, SettingsSearch.Tier> singleTiers = new LinkedHashMap<>();
             single.forEach(m -> singleTiers.put(m.setting().id(), m.tier()));
             for (SettingsSearch.Match match : both) {
-                Integer tier = singleTiers.get(match.setting().id());
+                SettingsSearch.Tier tier = singleTiers.get(match.setting().id());
                 assertNotNull(tier, "'" + a + " " + b + "' matched " + match.setting().id() + " but '" + a + "' did not");
-                assertTrue(match.tier() >= tier, a + " " + b);
+                assertTrue(match.tier().compareTo(tier) >= 0, a + " " + b);
             }
         }
     }
@@ -372,4 +372,26 @@ class SettingsInvariantTest {
                 + d.hideCompletedRooms() + "," + d.showDungeonRouteLines() + "," + d.showDungeonTracers() + ","
                 + d.visibleSecretStages() + "," + d.secretCompletionSound() + "," + d.roomTimes();
     }
+
+    // Disable All leaves no switch on, whatever the config was before.
+    @Test
+    void disableAllTurnsEveryToggleOff() {
+        Random random = new Random(0xD15AB1EL);
+        for (int c = 0; c < 60; c++) {
+            WaypointerConfig main = c == 0 ? new WaypointerConfig() : ReachableConfigs.random(random);
+            for (Setting setting : stored()) {
+                if (setting.kind() == Setting.Kind.BOOL && setting.store() == Setting.Store.MAIN) {
+                    setting.set(main, null, Boolean.TRUE);
+                }
+            }
+            DungeonConfig dungeon = randomDungeon(random);
+            main.disableAllSettings(dungeon);
+            TreeSet<String> stillOn = new TreeSet<>();
+            for (Setting setting : stored()) {
+                if (setting.get(main, dungeon) instanceof Boolean on && on) stillOn.add(setting.id());
+            }
+            assertEquals(new TreeSet<>(), stillOn);
+        }
+    }
+
 }

@@ -1,15 +1,21 @@
 package com.babbur.waypointer.crystal;
 
 import com.babbur.waypointer.core.Waypoint;
-import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.List;
+import java.util.EnumSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
+import java.util.Set;
 
+/**
+ * Navigation marks on the compass target and the generated structure waypoints. Marks belong to
+ * the waypoint object, not its value: a structure waypoint and the compass marker often share a
+ * place and a name and must still be told apart. Code that swaps a marked waypoint for an edited
+ * copy moves its marks with {@link #transfer}; all marks go when the lobby is left.
+ */
 public final class CompassMarkerState {
-    private static final List<WeakReference<Waypoint>> arrived = new ArrayList<>();
-    private static final List<WeakReference<Waypoint>> defocused = new ArrayList<>();
-    private static final List<WeakReference<Waypoint>> targets = new ArrayList<>();
-    private static final List<WeakReference<Waypoint>> regionExited = new ArrayList<>();
+    private enum Mark { TARGET, ARRIVED, DEFOCUSED, REGION_EXITED }
+
+    private static final Map<Waypoint, Set<Mark>> marks = new IdentityHashMap<>();
 
     private static int version;
 
@@ -20,15 +26,15 @@ public final class CompassMarkerState {
     }
 
     public static boolean arrived(Waypoint waypoint) {
-        return contains(arrived, waypoint);
+        return has(waypoint, Mark.ARRIVED);
     }
 
     public static boolean isTarget(Waypoint waypoint) {
-        return contains(targets, waypoint);
+        return has(waypoint, Mark.TARGET);
     }
 
     public static boolean regionExited(Waypoint waypoint) {
-        return contains(regionExited, waypoint);
+        return has(waypoint, Mark.REGION_EXITED);
     }
 
     public static boolean navigationStopped(Waypoint waypoint) {
@@ -36,46 +42,53 @@ public final class CompassMarkerState {
     }
 
     public static boolean defocused(Waypoint waypoint) {
-        return contains(defocused, waypoint);
+        return has(waypoint, Mark.DEFOCUSED);
     }
 
     static void clear() {
-        if (arrived.isEmpty() && defocused.isEmpty() && targets.isEmpty() && regionExited.isEmpty()) return;
-        arrived.clear();
-        defocused.clear();
-        targets.clear();
-        regionExited.clear();
+        if (marks.isEmpty()) return;
+        marks.clear();
         version++;
     }
 
     static void markDefocused(Waypoint waypoint) {
-        mark(defocused, waypoint);
+        mark(waypoint, Mark.DEFOCUSED);
     }
 
     static void markRegionExited(Waypoint waypoint) {
-        mark(regionExited, waypoint);
+        mark(waypoint, Mark.REGION_EXITED);
     }
 
     static void markTarget(Waypoint waypoint) {
-        mark(targets, waypoint);
+        mark(waypoint, Mark.TARGET);
     }
 
     static void markArrived(Waypoint waypoint) {
-        mark(arrived, waypoint);
+        mark(waypoint, Mark.ARRIVED);
     }
 
-    private static void mark(List<WeakReference<Waypoint>> markers, Waypoint waypoint) {
-        if (waypoint == null || contains(markers, waypoint)) return;
-        markers.removeIf(reference -> reference.get() == null);
-        markers.add(new WeakReference<>(waypoint));
+    /** Moves every mark of {@code from} to its replacement {@code to}. */
+    static void transfer(Waypoint from, Waypoint to) {
+        if (from == null || to == null || from == to) return;
+        Set<Mark> moved = marks.remove(from);
+        if (moved == null) return;
+        marks.computeIfAbsent(to, ignored -> EnumSet.noneOf(Mark.class)).addAll(moved);
         version++;
     }
 
-    private static boolean contains(List<WeakReference<Waypoint>> markers, Waypoint waypoint) {
-        if (waypoint == null || markers.isEmpty()) return false;
-        for (WeakReference<Waypoint> reference : markers) {
-            if (reference.get() == waypoint) return true;
-        }
-        return false;
+    /** Drops the marks of a waypoint that is going away. */
+    static void forget(Waypoint waypoint) {
+        if (waypoint != null && marks.remove(waypoint) != null) version++;
+    }
+
+    private static void mark(Waypoint waypoint, Mark mark) {
+        if (waypoint == null) return;
+        if (marks.computeIfAbsent(waypoint, ignored -> EnumSet.noneOf(Mark.class)).add(mark)) version++;
+    }
+
+    private static boolean has(Waypoint waypoint, Mark mark) {
+        if (waypoint == null || marks.isEmpty()) return false;
+        Set<Mark> set = marks.get(waypoint);
+        return set != null && set.contains(mark);
     }
 }

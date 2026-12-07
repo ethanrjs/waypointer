@@ -59,7 +59,6 @@
   "waypointer.screen.appearance.inherit": "Miras al",
   "waypointer.screen.appearance.inherit.tooltip": "Burada təyin edilib. %2$s-dən %1$s istifadə etmək üçün klikləyin.",
   "waypointer.screen.appearance.reset": "Görünüşü sıfırla",
-  "waypointer.screen.appearance.reset.confirm": "Sıfırlamaq üçün yenə klikləyin",
   "waypointer.screen.appearance.editing": "Redaktə: %s",
   "waypointer.screen.appearance.everywhere": "Hər yerdə",
   "waypointer.screen.appearance.set_count": "%s təyin edilib",

@@ -20,7 +20,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DungeonEntryPathControllerTest {
     @Test
     void prepareReusesSuccessfulPathUntilTheExactRetryBoundary() {
-        assertEquals(250_000_000L, DungeonEntryPathController.SUCCESS_RETRY_NANOS);
         AtomicInteger computations = new AtomicInteger();
         AtomicLong now = new AtomicLong();
         DungeonEntryPathController controller = new DungeonEntryPathController(
@@ -79,7 +78,6 @@ class DungeonEntryPathControllerTest {
 
     @Test
     void pathfinderFailureFallsBackAndRetriesAtTheFailureBoundary() {
-        assertEquals(500_000_000L, DungeonEntryPathController.FAILURE_RETRY_NANOS);
         AtomicInteger computations = new AtomicInteger();
         AtomicLong now = new AtomicLong();
         DungeonEntryPathController controller = new DungeonEntryPathController(
@@ -114,6 +112,36 @@ class DungeonEntryPathControllerTest {
                 List.of(group), new Vec3(2.75D, 64.0D, 3.75D), world, false);
         assertEquals(2, computations.get());
         assertFalse(retried.lookups().get(0).cacheHit());
+    }
+
+    @Test
+    void anUnreachableTargetIsRetriedLessOftenAndNotForEveryBlockCrossed() {
+        AtomicInteger computations = new AtomicInteger();
+        AtomicLong now = new AtomicLong();
+        DungeonEntryPathController controller = new DungeonEntryPathController(
+                (level, playerPosition, target) -> {
+                    computations.incrementAndGet();
+                    throw new IllegalStateException("unreachable");
+                },
+                now::get);
+        WaypointGroup group = dungeonGroup(Waypoint.at(10, 70, -4));
+        Object world = new Object();
+
+        controller.prepareInWorld(List.of(group), new Vec3(2.5D, 64.0D, 3.5D), world, false);
+        controller.prepareInWorld(List.of(group), new Vec3(4.5D, 64.0D, 3.5D), world, false);
+        assertEquals(1, computations.get(), "two blocks away reuses the failure");
+
+        now.set(DungeonEntryPathController.failureRetryNanos(1));
+        controller.prepareInWorld(List.of(group), new Vec3(4.5D, 64.0D, 3.5D), world, false);
+        assertEquals(2, computations.get());
+        now.addAndGet(DungeonEntryPathController.failureRetryNanos(1));
+        controller.prepareInWorld(List.of(group), new Vec3(4.5D, 64.0D, 3.5D), world, false);
+        assertEquals(2, computations.get(), "the second failure in a row waits longer");
+        assertTrue(DungeonEntryPathController.failureRetryNanos(2)
+                > DungeonEntryPathController.failureRetryNanos(1));
+
+        controller.prepareInWorld(List.of(group), new Vec3(9.5D, 64.0D, 3.5D), world, false);
+        assertEquals(3, computations.get(), "walking away tries again");
     }
 
     @Test

@@ -33,7 +33,6 @@ public final class MinecraftLinkException extends RuntimeException {
         if ("minecraft_unavailable".equals(api.code()) || api.status() == 503) {
             return Reason.SERVICES_UNAVAILABLE;
         }
-        if (api.status() == 429 || "rate_limited".equals(api.code())) return Reason.RATE_LIMITED;
-        return Reason.FAILED;
+        return api.kind() == CatalogApiException.Kind.RATE_LIMITED ? Reason.RATE_LIMITED : Reason.FAILED;
     }
 }

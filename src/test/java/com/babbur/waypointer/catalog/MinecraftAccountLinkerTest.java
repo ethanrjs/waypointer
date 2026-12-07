@@ -418,15 +418,15 @@ class MinecraftAccountLinkerTest {
     }
 
     private static CatalogPublishReceipt receipt(PublisherIdentity identity, String publisherId, String name) {
-        CatalogPublishRequest request = new CatalogPublishRequest(
-                com.babbur.waypointer.codec.WaypointCodec.encodeCatalog(List.of(route())),
+        CatalogProtocol.PreparedCatalogPayload prepared = CatalogProtocol.prepareCatalogPayload(List.of(route()));
+        CatalogPublishRequest request = new CatalogPublishRequest(prepared.payload(),
                 "Route", "A useful route description.", CatalogPublishRequest.Visibility.UNLISTED, "hub");
         CatalogPublishResult result = new CatalogPublishResult(new CatalogRouteSummary(
                 "Abcdefghijklmnopqrstuv", "Route", "A useful route description.", name, publisherId, true,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/Abcdefghijklmnopqrstuv"), "");
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/Abcdefghijklmnopqrstuv", List.of(), "", "", false));
         PublisherIdentity named = identity.withPublisherName(name);
         return CatalogProtocol.validatePublishResponse(result, request, named,
-                CatalogProtocol.validatePublishRequest(request, named));
+                CatalogProtocol.validatePreparedPublishRequest(request, named, prepared));
     }
 
     private static com.babbur.waypointer.core.WaypointGroup route() {

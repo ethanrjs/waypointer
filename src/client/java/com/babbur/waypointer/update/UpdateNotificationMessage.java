@@ -1,6 +1,7 @@
 package com.babbur.waypointer.update;
 
 import com.babbur.waypointer.i18n.Counts;
+import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -11,21 +12,19 @@ import net.minecraft.network.chat.Style;
 import java.net.URI;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
+import java.time.format.FormatStyle;
 import java.util.Locale;
 
 final class UpdateNotificationMessage {
 
     static final URI MODRINTH_VERSIONS =
             URI.create("https://modrinth.com/mod/waypointer/versions");
-    private static final DateTimeFormatter DATE_FORMAT = DateTimeFormatter
-            .ofPattern("MMM d, uuuu", Locale.ENGLISH)
-            .withZone(ZoneOffset.UTC);
 
     private UpdateNotificationMessage() {
     }
 
     static Component create(AvailableUpdate update) {
-        Component hover = hoverDetails(update);
+        Component hover = hoverDetails(update, dateFormat(LocalizedNumberFormatter.active().locale()));
         Component detailsLink = Component.translatable("waypointer.update.hover_for_details")
                 .withStyle(Style.EMPTY
                         .withUnderlined(true)
@@ -40,18 +39,25 @@ final class UpdateNotificationMessage {
                 .append(detailsLink);
     }
 
-    private static Component hoverDetails(AvailableUpdate update) {
+    /** Release dates in the selected language's own medium style, in UTC like the release listing. */
+    static DateTimeFormatter dateFormat(Locale locale) {
+        return DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+                .withLocale(locale)
+                .withZone(ZoneOffset.UTC);
+    }
+
+    private static Component hoverDetails(AvailableUpdate update, DateTimeFormatter dates) {
         MutableComponent hover = Component.empty()
                 .append(versionLine(
                         "waypointer.update.your_version",
                         update.currentVersion(),
-                        DATE_FORMAT.format(update.currentPublishedAt()),
+                        dates.format(update.currentPublishedAt()),
                         ChatFormatting.GRAY))
                 .append(Component.literal("\n"))
                 .append(versionLine(
                         "waypointer.update.latest_version",
                         update.latestVersion(),
-                        DATE_FORMAT.format(update.latestPublishedAt()),
+                        dates.format(update.latestPublishedAt()),
                         ChatFormatting.YELLOW))
                 .append(Component.literal("\n\n"))
                 .append(Component.translatable(

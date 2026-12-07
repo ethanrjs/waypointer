@@ -1,12 +1,13 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.TestServices;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.ParseResults;
 import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import com.mojang.brigadier.tree.CommandNode;
 import com.mojang.brigadier.tree.LiteralCommandNode;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.dungeon.DungeonRoomWaypointPlacement;
 import com.babbur.waypointer.chat.ChatImportCache;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
@@ -19,16 +20,13 @@ import com.babbur.waypointer.dungeon.DungeonDetectionConfidence;
 import com.babbur.waypointer.dungeon.DungeonRoom;
 import com.babbur.waypointer.dungeon.DungeonRoomShape;
 import com.babbur.waypointer.dungeon.DungeonRoomType;
-import com.babbur.waypointer.dungeon.DungeonStateTracker;
-import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.input.WaypointAddFlow;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
@@ -89,6 +87,7 @@ class WaypointerCommandTreeTest {
                 "wp route folder Gemstones", "wp route folder none",
                 "wp show 2", "wp show all", "wp hide", "wp hide Ruby route", "wp hide all",
                 "wp folder new Gemstones", "wp folder rename \"Gem stuff\" Gemstones", "wp folder color Gemstones 4FB3C4", "wp folder delete Gemstones",
+                "wp folder delete Gemstones confirm", "wp folder delete \"Gem stuff\" confirm",
                 "wp clear", "wp clear confirm",
                 "wp add", "wp add Secret Lever", "wp add at 10 64 -20", "wp add at 10 64 -20 Secret Lever",
                 "wp add 10 64 -20", "wp add 10 64 -20 Secret Lever", "wp add ~ ~3 ~", "wp add rel 2 0 -5 Chest",
@@ -106,13 +105,16 @@ class WaypointerCommandTreeTest {
                 "wp coords", "wp coords boss", "wp coords big boss 3",
                 "wp visible next 5", "wp visible next all", "wp visible previous 0", "wp visible current off",
                 "wp addtemp", "wp addtemp at -5 70 9", "wp addtemp at -5 70 9 Party Chat",
+                "wp addtemp at ~ ~10 ~", "wp addtemp at rel 0 3 0 Party",
                 "wp chattemp 1 2 3 Babbur party", "wp blacklist", "wp blacklist add Babbur",
                 "wp blacklist remove Babbur",
-                "wp export", "wp export routes", "wp export config", "wp export dungeon", "wp export copypending", "wp export bare",
+                "wp export", "wp export routes", "wp export config", "wp export dungeon", "wp export copypending 3", "wp export bare",
                 "wp export names", "wp export nonames", "wp export @mod1", "wp export @mod1 @mod2#15,@f7:3",
                 "wp target @mod1", "wp waypoint @mod1#15 rename Lever", "wp remove @mod1#2.1",
                 "wp remove @mod#5", "wp remove @mod", "wp remove @mod1 confirm", "wp remove 3",
                 "wp gui @mod1", "wp edit @mod1", "wp publish @mod1", "wp waypoints @mod1",
+                "wp edit Ruby route", "wp publish Ruby route", "wp waypoints Ruby route",
+                "wp route 2 rename Divan", "wp route \"Ruby route\" skip",
                 "wp appearance waypoint @mod1#5", "wp move @mod1#1 @mod1#5",
                 "wp route @mod1 rename Divan", "wp route @mod1 color 123456",
                 "wp route @mod1 add", "wp route @mod1 add Chest", "wp route @mod1 add at 1 2 3 Chest",
@@ -133,6 +135,21 @@ class WaypointerCommandTreeTest {
     }
 
     @Test
+    void aMistypedRouteSubcommandIsASyntaxErrorNotAnUnknownRoute() throws Exception {
+        CommandDispatcher<FabricClientCommandSource> dispatcher = registeredDispatcher();
+
+        for (String command : List.of("wp route renam Divan", "wp route skp", "wp route Ruby skip")) {
+            ParseResults<FabricClientCommandSource> parsed = dispatcher.parse(command, null);
+            assertFalse(parsed.getReader().getRemaining().isEmpty(), command + " must stop at the typo");
+            assertTrue(parsed.getExceptions().values().stream().anyMatch(failure ->
+                            failure.getRawMessage() instanceof Component message
+                                    && message.getContents() instanceof TranslatableContents key
+                                    && key.getKey().equals("waypointer.command.error.route_reference_expected")),
+                    command + " is reported as a typo, not looked up as a route");
+        }
+    }
+
+    @Test
     void reachRadiusCommandsRejectValuesAboveTheCanonicalMaximum() throws Exception {
         CommandDispatcher<FabricClientCommandSource> dispatcher = registeredDispatcher();
 
@@ -146,9 +163,9 @@ class WaypointerCommandTreeTest {
 
     @Test
     void successfulCommandExportDoesNotShowRedundantManualCopyAction() {
-        Component copied = WaypointerCommands.exportSuccessMessage(
+        Component copied = WaypointerShareCommands.exportSuccessMessage(
                 1, "WP:payload", WaypointCodec.Options.WITH_NAMES, true);
-        Component failed = WaypointerCommands.exportSuccessMessage(
+        Component failed = WaypointerShareCommands.exportSuccessMessage(
                 1, "WP:payload", WaypointCodec.Options.WITH_NAMES, false);
 
         assertTrue(copied.getSiblings().stream()
@@ -166,8 +183,8 @@ class WaypointerCommandTreeTest {
         manager.onZoneChanged(new Zone("hub", "Hub"));
         WaypointerConfig config = new WaypointerConfig();
 
-        int index = WaypointerCommands.addPersistentWaypointAt(manager, config,
-                new WaypointAddFlow(), 10, 64, -20, null);
+        int index = WaypointerWaypointCommands.addPersistentWaypointAt(manager, config,
+                new WaypointAddFlow(manager), 10, 64, -20, null);
 
         List<WaypointGroup> hubGroups = manager.groupsForZone("hub");
         assertEquals(1, hubGroups.size());
@@ -198,24 +215,15 @@ class WaypointerCommandTreeTest {
                 "command-room",
                 "Command Room",
                 DungeonDetectionConfidence.CORE_CONFIRMED);
-        DungeonStateTracker tracker = new DungeonStateTracker(manager, new DungeonConfig());
-        Field trackerField = WaypointerClient.class.getDeclaredField("dungeonTracker");
-        trackerField.setAccessible(true);
-        Object previousTracker = trackerField.get(null);
-        Method setCurrentRoom = DungeonStateTracker.class.getDeclaredMethod(
-                "setCurrentRoom", DungeonRoom.class);
-        setCurrentRoom.setAccessible(true);
-
         try {
-            trackerField.set(null, tracker);
-            setCurrentRoom.invoke(tracker, room);
+            DungeonRoomWaypointPlacement.useRoomsFrom(() -> room);
             manager.onZoneChanged(new Zone("command-room", "Command Room"));
             WaypointGroup route = WaypointGroup.create("Route", "command-room");
             route.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
             manager.add(route);
 
-            int index = WaypointerCommands.addPersistentWaypointAt(manager, config,
-                    new WaypointAddFlow(), -95, 68, -121, "beam");
+            int index = WaypointerWaypointCommands.addPersistentWaypointAt(manager, config,
+                    new WaypointAddFlow(manager), -95, 68, -121, "beam");
 
             Waypoint waypoint = manager.groupsForZone("command-room").get(0).get(index);
             assertEquals(21, waypoint.x());
@@ -223,7 +231,7 @@ class WaypointerCommandTreeTest {
             assertEquals(-17, waypoint.z());
             assertEquals("beam", waypoint.name());
         } finally {
-            trackerField.set(null, previousTracker);
+            DungeonRoomWaypointPlacement.useRoomsFrom(null);
         }
     }
 
@@ -233,15 +241,15 @@ class WaypointerCommandTreeTest {
         group.add(Waypoint.at(0, 64, 0));
         group.add(Waypoint.at(2, 64, 2));
         WaypointerConfig config = new WaypointerConfig();
-        WaypointAddFlow addFlow = new WaypointAddFlow();
+        WaypointAddFlow addFlow = new WaypointAddFlow(new ActiveGroupManager());
 
-        assertEquals(-1, WaypointerCommands.insertPersistentWaypointAt(
+        assertEquals(-1, WaypointerWaypointCommands.insertPersistentWaypointAt(
                 group, config, addFlow, -1, 9, 70, 9, "Bad"));
-        assertEquals(-1, WaypointerCommands.insertPersistentWaypointAt(
+        assertEquals(-1, WaypointerWaypointCommands.insertPersistentWaypointAt(
                 group, config, addFlow, 3, 9, 70, 9, "Bad"));
         assertEquals(2, group.size());
 
-        assertEquals(1, WaypointerCommands.insertPersistentWaypointAt(
+        assertEquals(1, WaypointerWaypointCommands.insertPersistentWaypointAt(
                 group, config, addFlow, 1, 1, 65, 1, "Middle"));
 
         assertEquals(3, group.size());
@@ -263,10 +271,10 @@ class WaypointerCommandTreeTest {
         manager.add(dungeon);
         manager.onZoneChanged(new Zone("hub", "Hub"));
 
-        assertEquals(0, WaypointerCommands.clearCurrentZoneGroups(manager, false));
+        assertEquals(0, WaypointerRouteCommands.clearCurrentZoneGroups(manager, false));
         assertEquals(3, manager.allGroupsList().size());
 
-        assertEquals(2, WaypointerCommands.clearCurrentZoneGroups(manager, true));
+        assertEquals(2, WaypointerRouteCommands.clearCurrentZoneGroups(manager, true));
 
         assertEquals(List.of(dungeon), manager.allGroupsList());
         assertEquals(List.of(), manager.groupsForZone("hub"));
@@ -394,11 +402,8 @@ class WaypointerCommandTreeTest {
         }
     }
 
-    private static int invokeRetargetUnknownGroups(List<WaypointGroup> groups, Zone target) throws Exception {
-        Method retarget = WaypointerCommands.class.getDeclaredMethod(
-                "retargetUnknownGroups", List.class, Zone.class);
-        retarget.setAccessible(true);
-        return (Integer) retarget.invoke(null, groups, target);
+    private static int invokeRetargetUnknownGroups(List<WaypointGroup> groups, Zone target) {
+        return WaypointerShareCommands.retargetUnknownGroups(groups, target);
     }
 
     @Test
@@ -438,6 +443,8 @@ class WaypointerCommandTreeTest {
         assertEquals(0, divan.get(4).x());
         assertEquals(0, dispatcher.execute("wp move @mod1#1 @hub1#1", source));
         assertEquals(1, errors.size());
+        assertEquals(1, dispatcher.execute("wp route pinned radius 4", source));
+        assertEquals(4.0, pinned.defaultRadius());
         assertEquals(1, dispatcher.execute("wp route rename Still pinned", source));
         assertEquals("Still pinned", pinned.name());
     }
@@ -605,18 +612,10 @@ class WaypointerCommandTreeTest {
     private static CommandDispatcher<FabricClientCommandSource> registeredDispatcher(ActiveGroupManager manager) throws Exception {
         CommandDispatcher<FabricClientCommandSource> dispatcher = new CommandDispatcher<>();
         WaypointerCommands commands = new WaypointerCommands(
-                manager,
-                null,
-                new WaypointerConfig(),
+                TestServices.of(manager, new WaypointerConfig()),
                 new ChatImportCache(),
                 WaypointerCommandTreeTest::doNothingOpenGui);
-        Method register = WaypointerCommands.class.getDeclaredMethod(
-                "register", CommandDispatcher.class, String.class);
-        register.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        LiteralCommandNode<FabricClientCommandSource> root =
-                (LiteralCommandNode<FabricClientCommandSource>) register.invoke(
-                        commands, dispatcher, "wp");
+        LiteralCommandNode<FabricClientCommandSource> root = commands.register(dispatcher, "wp");
         commands.registerAlias(dispatcher, "wptr", root);
         commands.registerAlias(dispatcher, "waypointer", root);
         return dispatcher;

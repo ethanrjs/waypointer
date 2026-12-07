@@ -13,9 +13,12 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 
@@ -78,8 +81,7 @@ final class StagedUpdate {
         try (Writer writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
             properties.store(writer, null);
         }
-        Files.move(temp, dir.resolve(UpdateInstaller.PENDING_FILE),
-                StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        UpdateInstaller.move(temp, dir.resolve(UpdateInstaller.PENDING_FILE));
     }
 
     void discard() {
@@ -119,13 +121,7 @@ final class StagedUpdate {
     private void launchInstaller() throws IOException {
         recordInstallAttempt();
         Path helperRoot = dir.resolve("installer");
-        Path classFile = helperRoot.resolve(UpdateInstaller.class.getName().replace('.', '/') + ".class");
-        Files.createDirectories(classFile.getParent());
-        try (InputStream in = UpdateInstaller.class.getResourceAsStream(
-                UpdateInstaller.class.getSimpleName() + ".class")) {
-            if (in == null) throw new IOException("installer class is not readable");
-            Files.copy(in, classFile, StandardCopyOption.REPLACE_EXISTING);
-        }
+        copyInstallerClasses(helperRoot);
         List<String> command = new ArrayList<>();
         command.add(javaExecutable());
         command.add("-Xmx64m");
@@ -146,6 +142,42 @@ final class StagedUpdate {
                 .start();
     }
 
+    /**
+     * Copies {@link UpdateInstaller} and every class compiled from it (nested, local and
+     * anonymous) out of the mod, so the installer can run after the game, and the mod jar it
+     * replaces, have closed. The installer may only use the JDK besides these; the test suite runs
+     * a copy made this way in a fresh JVM to hold it to that.
+     */
+    static void copyInstallerClasses(Path helperRoot) throws IOException {
+        Set<String> names = new LinkedHashSet<>();
+        collectNestedClasses(UpdateInstaller.class, names);
+        // Anonymous classes are not declared members; javac numbers them from 1.
+        for (int index = 1; resourceExists(UpdateInstaller.class.getName() + "$" + index); index++) {
+            names.add(UpdateInstaller.class.getName() + "$" + index);
+        }
+        for (String name : names) {
+            Path classFile = helperRoot.resolve(name.replace('.', '/') + ".class");
+            Files.createDirectories(classFile.getParent());
+            try (InputStream in = UpdateInstaller.class.getResourceAsStream(resourceName(name))) {
+                if (in == null) throw new IOException("installer class " + name + " is not readable");
+                Files.copy(in, classFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+    }
+
+    private static void collectNestedClasses(Class<?> type, Set<String> names) {
+        if (!names.add(type.getName())) return;
+        for (Class<?> nested : type.getDeclaredClasses()) collectNestedClasses(nested, names);
+    }
+
+    private static boolean resourceExists(String className) {
+        return UpdateInstaller.class.getResource(resourceName(className)) != null;
+    }
+
+    private static String resourceName(String className) {
+        return "/" + className.replace('.', '/') + ".class";
+    }
+
     private java.io.File emptyInput() throws IOException {
         Path empty = dir.resolve("installer").resolve("stdin");
         if (!Files.exists(empty)) {
@@ -155,10 +187,10 @@ final class StagedUpdate {
         return empty.toFile();
     }
 
-    private static String javaExecutable() {
+    static String javaExecutable() {
         Optional<String> running = ProcessHandle.current().info().command();
         if (running.isPresent() && Files.isExecutable(Path.of(running.get()))) return running.get();
-        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
         return Path.of(System.getProperty("java.home"), "bin", windows ? "javaw.exe" : "java").toString();
     }
 
@@ -195,6 +227,11 @@ final class StagedUpdate {
     boolean isRelease(String listedVersion, String listedSha512) throws IOException {
         return version.equals(listedVersion) && sha512.equals(listedSha512)
                 && sha512.equals(UpdateInstaller.sha512(jar));
+    }
+
+    /** GitHub's checksum for the same release file, checked as well as Modrinth's. */
+    boolean hasSha256(String listedSha256) throws IOException {
+        return listedSha256.equals(UpdateInstaller.hash("SHA-256", jar));
     }
 
     /** Empties the folder except for the previous jar's backup and the installer's log. */

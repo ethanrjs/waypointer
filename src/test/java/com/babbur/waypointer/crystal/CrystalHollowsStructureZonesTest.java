@@ -69,7 +69,8 @@ class CrystalHollowsStructureZonesTest {
         Waypoint actual = new Waypoint(302, 103, -396, "Door", 0x123456, Waypoint.FLAG_THROUGH_WALL, 2.5)
                 .withPreciseSixteenths(302 * 16 + 4, 103 * 16, -396 * 16 + 12)
                 .withStyleOverride(style);
-        Waypoint local = CrystalHollowsStructureZones.toStructureLocal(actual, pivot);
+        StructurePlacement placement = StructurePlacement.at(pivot);
+        Waypoint local = actual.withPreciseTransform(placement::toLocalPrecise);
         assertEquals(2 * 16 + 4, local.preciseX());
         assertEquals(3 * 16, local.preciseY());
         assertEquals(4 * 16 + 12, local.preciseZ());
@@ -81,16 +82,11 @@ class CrystalHollowsStructureZonesTest {
         assertEquals(Waypoint.FLAG_THROUGH_WALL, local.flags());
         assertEquals(2.5, local.customRadius());
         assertEquals(style, local.styleOverride());
-        Waypoint world = CrystalHollowsStructureZones.toWorld(local, pivot);
+        Waypoint world = local.withPreciseTransform(placement::toWorldPrecise);
         assertEquals(actual.preciseX(), world.preciseX());
         assertEquals(actual.preciseY(), world.preciseY());
         assertEquals(actual.preciseZ(), world.preciseZ());
         assertEquals(302, world.x());
         assertEquals(-396, world.z());
-        int[] precise = CrystalHollowsStructureZones.toStructureLocalPrecise(
-                actual.preciseX(), actual.preciseY(), actual.preciseZ(), pivot);
-        assertEquals(local.preciseX(), precise[0]);
-        assertEquals(local.preciseY(), precise[1]);
-        assertEquals(local.preciseZ(), precise[2]);
     }
 }

@@ -48,7 +48,7 @@ class V10NoNamesZlibTest {
     @Test
     void theEncoderStillPicksTheShortestText() throws Exception {
         WaypointGroup route = route(new Random(7), 40);
-        String code = V10CompactRouteCodec.encode(route, WaypointCodec.Options.NO_NAMES);
+        String code = V10CompactRouteCodec.encodeCandidate(route, WaypointCodec.Options.NO_NAMES).transport();
         V10Transport.CheckedFrame frame = V10Transport.probe(code);
         assertEquals(V10CompactRouteCodec.SUBTYPE_NO_NAMES, frame.semantic()[1] & 1);
         assertEquals(Arrays.deepToString(V10BareRouteCodec.coordinatesOf(route)),
@@ -76,7 +76,7 @@ class V10NoNamesZlibTest {
         assertThrows(IOException.class, () -> decodeDirect(paddedRice));
         WaypointGroup origin = plain(2);
         ByteArrayOutputStream k29 = V10BareRouteCodec.semanticPrefix(new int[2][3]);
-        V10BareRouteCodec.RiceBitWriter bits = new V10BareRouteCodec.RiceBitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         bits.writeBits(3, 2);
         bits.writeBits(7, 3);
         bits.writeBits(1, 5);

@@ -1,6 +1,7 @@
 package com.babbur.waypointer.render;
 
 import com.mojang.blaze3d.pipeline.RenderPipeline;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.render.TextureSetup;
@@ -68,13 +69,15 @@ record ScreenLineRenderState(Matrix3x2fc pose, float x1, float y1, float x2, flo
         static final RenderPipeline CRISP = build(false);
 
         private static RenderPipeline build(boolean antialiasing) {
-            Identifier shader = Identifier.fromNamespaceAndPath("waypointer", "core/screen_line");
             RenderPipeline.Builder builder = RenderPipeline.builder(RenderPipelines.GUI_SNIPPET)
                     .withLocation(Identifier.fromNamespaceAndPath("waypointer",
                             antialiasing ? "screen_line_smooth" : "screen_line_crisp"))
-                    .withVertexShader(shader).withFragmentShader(shader).withCull(false);
+                    .withVertexShader(Identifier.fromNamespaceAndPath("waypointer", "core/screen_line"))
+                    .withFragmentShader(WaypointerRenderPipelines.LINE_FRAGMENT_SHADER)
+                    .withVertexBinding(0, DefaultVertexFormat.POSITION_TEX_COLOR)
+                    .withCull(false);
             if (antialiasing) builder.withShaderDefine("ANTIALIASING");
-            return ScreenLinePipelineCompat.vertexFormat(builder).build();
+            return builder.build();
         }
     }
 }

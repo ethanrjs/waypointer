@@ -20,7 +20,7 @@ public record RouteLibraryMetadata(
         List<FolderDefinition> folders,
         List<PaintEntry> paints) {
 
-    public static final int MAX_GROUPS = 256;
+    public static final int MAX_GROUPS = ShareLimits.MAX_ROUTES;
     public static final int MAX_FOLDERS = 256;
     public static final int MAX_FOLDER_NAME_CHARS = 64;
     public static final int MAX_FOLDER_NAME_BYTES = 256;

@@ -1,9 +1,10 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.screen.GroupEditPolicy.SubwaypointStyle;
+import com.babbur.waypointer.screen.GroupEditPolicy.WaypointControl;
 import com.mojang.blaze3d.platform.InputConstants;
-import static com.babbur.waypointer.screen.GroupEditPolicy.SUBWAY_STYLE_ACTION_NONE;
-import static com.babbur.waypointer.screen.GroupEditPolicy.WAYPOINT_CONTROL_ACTION_NONE;
 
+/** Decides what a click in the route editor's list does, before and after the widgets see it. */
 final class GroupEditInputRouter {
     static final int MOUSE_BUTTON_LEFT = InputConstants.MOUSE_BUTTON_LEFT;
     static final int MOUSE_BUTTON_RIGHT = InputConstants.MOUSE_BUTTON_RIGHT;
@@ -32,23 +33,35 @@ final class GroupEditInputRouter {
         RENAME
     }
 
-    record Action(ActionType type, int rowIndex, int value) {
-        private static final Action NONE = new Action(ActionType.NONE, -1, -1);
+    /**
+     * What to do. {@code typeIndex} is the dungeon type for {@link ActionType#SELECT_DUNGEON_TYPE};
+     * {@code control} and {@code style} name the toggle for the two toggle actions.
+     */
+    record Action(ActionType type, int rowIndex, int typeIndex, WaypointControl control, SubwaypointStyle style) {
+        private static final Action NONE = of(ActionType.NONE);
 
         Action {
             if (type == null) throw new IllegalArgumentException("action type cannot be null");
         }
 
         static Action of(ActionType type) {
-            return new Action(type, -1, -1);
+            return new Action(type, -1, -1, null, null);
         }
 
         static Action row(ActionType type, int rowIndex) {
-            return new Action(type, rowIndex, -1);
+            return new Action(type, rowIndex, -1, null, null);
         }
 
-        static Action rowValue(ActionType type, int rowIndex, int value) {
-            return new Action(type, rowIndex, value);
+        static Action dungeonType(int typeIndex) {
+            return new Action(ActionType.SELECT_DUNGEON_TYPE, -1, typeIndex, null, null);
+        }
+
+        static Action control(int rowIndex, WaypointControl control) {
+            return new Action(ActionType.TOGGLE_WAYPOINT_CONTROL, rowIndex, -1, control, null);
+        }
+
+        static Action style(int rowIndex, SubwaypointStyle style) {
+            return new Action(ActionType.TOGGLE_SUBWAYPOINT_STYLE, rowIndex, -1, null, style);
         }
 
         boolean handledBeforeWidgets() {
@@ -75,9 +88,11 @@ final class GroupEditInputRouter {
 
         int dungeonTypeButtonIndexAt(double x, double y);
 
-        int waypointControlActionAt(double x, double y);
+        /** The selected row's toggle under the point, or null. */
+        WaypointControl waypointControlAt(double x, double y);
 
-        int subwaypointStyleActionAt(double x, double y);
+        /** The selected subwaypoint's look toggle under the point, or null. */
+        SubwaypointStyle subwaypointStyleAt(double x, double y);
 
         int swatchIndexAt(double x, double y);
 
@@ -110,17 +125,11 @@ final class GroupEditInputRouter {
             return Action.row(ActionType.OPEN_DUNGEON_TYPE_PICKER, dungeonTypeIndex);
         }
 
-        int controlAction = geometry.waypointControlActionAt(pointer.x(), pointer.y());
-        if (controlAction != WAYPOINT_CONTROL_ACTION_NONE) {
-            return Action.rowValue(ActionType.TOGGLE_WAYPOINT_CONTROL,
-                    rowIndex, controlAction);
-        }
+        WaypointControl control = geometry.waypointControlAt(pointer.x(), pointer.y());
+        if (control != null) return Action.control(rowIndex, control);
 
-        int styleAction = geometry.subwaypointStyleActionAt(pointer.x(), pointer.y());
-        if (styleAction != SUBWAY_STYLE_ACTION_NONE) {
-            return Action.rowValue(ActionType.TOGGLE_SUBWAYPOINT_STYLE,
-                    rowIndex, styleAction);
-        }
+        SubwaypointStyle style = geometry.subwaypointStyleAt(pointer.x(), pointer.y());
+        if (style != null) return Action.style(rowIndex, style);
 
         int swatchIndex = geometry.swatchIndexAt(pointer.x(), pointer.y());
         if (pointer.shiftDown() && rowIndex >= 0 && swatchIndex < 0) {
@@ -147,9 +156,7 @@ final class GroupEditInputRouter {
     private static Action dungeonPickerAction(Pointer pointer, Geometry geometry) {
         if (pointer.button() == MOUSE_BUTTON_LEFT) {
             int typeIndex = geometry.dungeonPickerTypeAt(pointer.x(), pointer.y());
-            if (typeIndex >= 0) {
-                return Action.rowValue(ActionType.SELECT_DUNGEON_TYPE, -1, typeIndex);
-            }
+            if (typeIndex >= 0) return Action.dungeonType(typeIndex);
             if (geometry.dungeonPickerAnchorAt(pointer.x(), pointer.y())) {
                 return Action.of(ActionType.CLOSE_DUNGEON_PICKER_WITH_SOUND);
             }

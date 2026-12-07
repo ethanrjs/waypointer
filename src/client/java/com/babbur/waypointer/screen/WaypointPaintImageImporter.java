@@ -15,13 +15,33 @@ import javax.imageio.ImageReader;
 import javax.imageio.stream.ImageInputStream;
 import javax.imageio.stream.FileImageInputStream;
 
+import static com.babbur.waypointer.util.MathUtil.clampLowWins;
+
 final class WaypointPaintImageImporter {
 
     static final int ATLAS_WIDTH = WaypointPaint.SIZE * 4;
     static final int ATLAS_HEIGHT = WaypointPaint.SIZE * 3;
     static final int MAX_IMAGE_DIMENSION = 8192;
     static final long MAX_IMAGE_PIXELS = 8L * 1024 * 1024;
+    static final long MAX_FILE_BYTES = 64L * 1024 * 1024;
     private static final int K_MEANS_ITERATIONS = 16;
+
+    /** Why an image was refused; the painter shows a translated message for each. */
+    enum Problem { TOO_LARGE_FILE, UNSUPPORTED_FORMAT, GIF, BAD_DIMENSIONS }
+
+    /** An image the importer refuses on purpose, as opposed to an I/O failure. */
+    static final class RejectedImageException extends IOException {
+        private final Problem problem;
+
+        RejectedImageException(Problem problem) {
+            super(problem.name());
+            this.problem = problem;
+        }
+
+        Problem problem() {
+            return problem;
+        }
+    }
 
     private WaypointPaintImageImporter() {}
 
@@ -29,17 +49,17 @@ final class WaypointPaintImageImporter {
             throws IOException {
         if (file == null || existing == null) throw new IllegalArgumentException("file and paint are required");
         try (ImageInputStream input = new FileImageInputStream(file)) {
-            if (input.length() > 64L * 1024 * 1024) throw new IOException("image file exceeds 64 MiB");
+            if (input.length() > MAX_FILE_BYTES) throw new RejectedImageException(Problem.TOO_LARGE_FILE);
             var readers = ImageIO.getImageReaders(input);
-            if (!readers.hasNext()) throw new IOException("unsupported image format");
+            if (!readers.hasNext()) throw new RejectedImageException(Problem.UNSUPPORTED_FORMAT);
             ImageReader reader = readers.next();
             try {
                 reader.setInput(input);
                 if ("gif".equalsIgnoreCase(reader.getFormatName())) {
-                    throw new IOException("GIF images are not supported. Use PNG, JPEG or BMP.");
+                    throw new RejectedImageException(Problem.GIF);
                 }
                 if (!acceptsImageDimensions(reader.getWidth(0), reader.getHeight(0))) {
-                    throw new IOException("image dimensions are outside the supported range");
+                    throw new RejectedImageException(Problem.BAD_DIMENSIONS);
                 }
                 return importFrom(() -> reader.read(0), existing, atlas);
             } finally {
@@ -136,12 +156,12 @@ final class WaypointPaintImageImporter {
         int[] result = new int[targetPixelCount];
         for (int y = 0; y < targetHeight; y++) {
             double sourceY = (y + 0.5) * sourceHeight / targetHeight - 0.5;
-            int y0 = clamp((int) Math.floor(sourceY), 0, sourceHeight - 1);
+            int y0 = clampLowWins((int) Math.floor(sourceY), 0, sourceHeight - 1);
             int y1 = Math.min(y0 + 1, sourceHeight - 1);
             double fy = sourceY <= 0 ? 0 : sourceY >= sourceHeight - 1 ? 0 : sourceY - y0;
             for (int x = 0; x < targetWidth; x++) {
                 double sourceX = (x + 0.5) * sourceWidth / targetWidth - 0.5;
-                int x0 = clamp((int) Math.floor(sourceX), 0, sourceWidth - 1);
+                int x0 = clampLowWins((int) Math.floor(sourceX), 0, sourceWidth - 1);
                 int x1 = Math.min(x0 + 1, sourceWidth - 1);
                 double fx = sourceX <= 0 ? 0 : sourceX >= sourceWidth - 1 ? 0 : sourceX - x0;
                 result[y * targetWidth + x] = bilinear(
@@ -190,11 +210,11 @@ final class WaypointPaintImageImporter {
                         blue += alphaWeight * (color & 0xFF);
                     }
                 }
-                int a = clamp((int) Math.round(alpha / totalWeight), 0, 255);
+                int a = clampLowWins((int) Math.round(alpha / totalWeight), 0, 255);
                 if (alpha > 0) {
-                    int r = clamp((int) Math.round(red / alpha), 0, 255);
-                    int g = clamp((int) Math.round(green / alpha), 0, 255);
-                    int b = clamp((int) Math.round(blue / alpha), 0, 255);
+                    int r = clampLowWins((int) Math.round(red / alpha), 0, 255);
+                    int g = clampLowWins((int) Math.round(green / alpha), 0, 255);
+                    int b = clampLowWins((int) Math.round(blue / alpha), 0, 255);
                     result[y * targetWidth + x] = (a << 24) | (r << 16) | (g << 8) | b;
                 }
             }
@@ -245,11 +265,11 @@ final class WaypointPaintImageImporter {
             green += alphaWeight * ((colors[i] >>> 8) & 0xFF);
             blue += alphaWeight * (colors[i] & 0xFF);
         }
-        int a = clamp((int) Math.round(alpha), 0, 255);
+        int a = clampLowWins((int) Math.round(alpha), 0, 255);
         if (alpha <= 0) return 0;
-        int r = clamp((int) Math.round(red / alpha), 0, 255);
-        int g = clamp((int) Math.round(green / alpha), 0, 255);
-        int b = clamp((int) Math.round(blue / alpha), 0, 255);
+        int r = clampLowWins((int) Math.round(red / alpha), 0, 255);
+        int g = clampLowWins((int) Math.round(green / alpha), 0, 255);
+        int b = clampLowWins((int) Math.round(blue / alpha), 0, 255);
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 
@@ -382,10 +402,6 @@ final class WaypointPaintImageImporter {
         return ((512 + redMean) * red * red >> 8)
                 + 4 * green * green
                 + ((767 - redMean) * blue * blue >> 8);
-    }
-
-    private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
     }
 
     private record ColorCount(int rgb, int count) {}

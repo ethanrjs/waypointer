@@ -1,6 +1,8 @@
 package com.babbur.waypointer.catalog;
 
+import com.babbur.waypointer.core.CatalogRouteProvenance;
 import com.babbur.waypointer.debug.DebugSignals;
+import com.babbur.waypointer.update.WaypointerUserAgent;
 import com.babbur.waypointer.util.BoundedBody;
 import java.net.URI;
 import java.net.URLEncoder;
@@ -12,26 +14,39 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.function.Supplier;
-import java.util.regex.Pattern;
-import net.fabricmc.loader.api.FabricLoader;
 
 public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     static final URI PRODUCTION_API = URI.create("https://waypointermod.com/api/");
     private static final String PRODUCTION_AUDIENCE =
             CatalogRequestSigner.PRODUCTION_AUDIENCE;
-    static final int MAX_LIST_BYTES = 256 * 1024;
+    /** One page of the public catalog: up to {@link CatalogJson#MAX_ROUTES} summaries. */
+    static final int MAX_PAGE_BYTES = 256 * 1024;
+    /** A route's map preview, at most {@code CatalogJson.MAX_PREVIEW_POINTS} points. */
+    static final int MAX_PREVIEW_BYTES = 256 * 1024;
+    /** One route with its code. */
     static final int MAX_ROUTE_BYTES = 512 * 1024;
+    /**
+     * Every route of an account in one answer (the endpoint has no paging): up to
+     * {@link CatalogJson#MAX_PUBLISHER_ROUTES} summaries whose title and description may be
+     * four-byte characters throughout, about 3 KB each at worst.
+     */
+    static final int MAX_PUBLISHER_ROUTES_BYTES = 1024 * 1024;
+    /** Answers that carry one route summary or less: publish, update, delete, link, challenge. */
+    static final int MAX_SMALL_RESPONSE_BYTES = 64 * 1024;
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(10);
-    private static final Pattern ROUTE_ID = Pattern.compile("[A-Za-z0-9_-]{22}");
-    private static final Pattern ZONE_ID = Pattern.compile("[a-z0-9_]{1,64}");
-    private static final Pattern CATALOG_CURSOR = Pattern.compile("[A-Za-z0-9_-]{1,683}");
+    /** The request timeout plus slack for connecting and reading a body that is still arriving. */
+    private static final Duration RESPONSE_TIMEOUT = REQUEST_TIMEOUT.plusSeconds(2);
+    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+    private static final int MAX_SEARCH_CODE_POINTS = 80;
+    static final String INSTALL_TOKEN_HEADER = "X-Waypointer-Install-Token";
+    public static final List<String> SORTS =
+            List.of("recommended", "popular", "newest", "updated", "waypoints", "name");
 
     interface Transport {
         CompletableFuture<Response> send(HttpRequest request, int maximumBytes);
@@ -46,22 +61,17 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     private final String userAgent;
 
     public RouteCatalogClient(String version) {
-        this(PRODUCTION_API, new HttpTransport(), "Waypointer/" + version);
+        this(PRODUCTION_API, new HttpTransport(), WaypointerUserAgent.forVersion(version));
     }
-
-    private static volatile RouteCatalogClient production;
 
     public static RouteCatalogClient production() {
-        RouteCatalogClient client = production;
-        if (client == null) production = client = newProduction();
-        return client;
+        return Production.CLIENT;
     }
 
-    private static RouteCatalogClient newProduction() {
-        String version = FabricLoader.getInstance().getModContainer("waypointer")
-                .map(container -> container.getMetadata().getVersion().getFriendlyString())
-                .orElse("unknown");
-        return new RouteCatalogClient(version);
+    /** Created on first use, once: class initialisation is the lock. */
+    private static final class Production {
+        private static final RouteCatalogClient CLIENT =
+                new RouteCatalogClient(WaypointerUserAgent.modVersion());
     }
 
     RouteCatalogClient(URI apiRoot, Transport transport, String userAgent) {
@@ -89,19 +99,16 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     public CompletableFuture<CatalogPage> listRoutes(
             String query, String zone, String tag, String sort, String cursor) {
         return orFailed(() -> {
-            StringBuilder relative = new StringBuilder("routes?limit=50");
+            StringBuilder relative = new StringBuilder("routes?limit=").append(CatalogJson.MAX_ROUTES);
             appendQuery(relative, "q", normalizeSearch(query));
             appendQuery(relative, "zone", normalizeZone(zone));
             appendQuery(relative, "tag", normalizeTag(tag));
             appendQuery(relative, "sort", normalizeSort(sort));
             appendQuery(relative, "cursor", normalizeCursor(cursor));
             HttpRequest request = request(relative.toString()).GET().build();
-            return sendJson(request, MAX_LIST_BYTES, 200).thenApply(CatalogJson::parsePage);
+            return sendJson(request, MAX_PAGE_BYTES, 200, CatalogJson::parsePage);
         });
     }
-
-    public static final List<String> SORTS =
-            List.of("recommended", "popular", "newest", "updated", "waypoints", "name");
 
     public CompletableFuture<CatalogRoutePreviewData> getRoutePreview(String routeId) {
         return getRoutePreview(routeId, 0);
@@ -112,50 +119,33 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
      * its edge cache; 0 asks for whatever is current.
      */
     public CompletableFuture<CatalogRoutePreviewData> getRoutePreview(String routeId, int version) {
-        if (!isValidRouteId(routeId)) {
-            return CompletableFuture.failedFuture(
-                    new IllegalArgumentException("Invalid catalog route ID"));
-        }
-        String path = "routes/" + routeId + "/preview" + (version > 0 ? "?v=" + version : "");
-        HttpRequest request = request(path).GET().build();
-        return sendJson(request, MAX_LIST_BYTES, 200).thenApply(CatalogJson::parsePreview);
+        return orFailed(() -> {
+            requireRouteId(routeId);
+            String path = "routes/" + routeId + "/preview" + (version > 0 ? "?v=" + version : "");
+            HttpRequest request = request(path).GET().build();
+            return sendJson(request, MAX_PREVIEW_BYTES, 200, CatalogJson::parsePreview);
+        });
     }
 
     public CompletableFuture<CatalogRouteDetails> getRoute(String routeId) {
-        if (!isValidRouteId(routeId)) {
-            return CompletableFuture.failedFuture(
-                    new IllegalArgumentException("Invalid catalog route ID"));
-        }
-        HttpRequest request = request("routes/" + routeId).GET().build();
-        return sendJson(request, MAX_ROUTE_BYTES, 200).thenApply(json -> {
-            CatalogRouteDetails details = CatalogJson.parseDetails(json);
-            if (!routeId.equals(details.summary().id())) {
-                throw new CatalogApiException(200, "route_id_mismatch",
-                        "The catalog returned a different route than requested.");
-            }
-            return details;
-        });
-    }
-
-    CompletableFuture<CatalogPublishReceipt> publishRoute(
-            CatalogPublishRequest publish, PublisherIdentity identity) {
         return orFailed(() -> {
-            requirePublishArguments(publish, identity);
-            return publishValidated(publish, identity,
-                    CatalogProtocol.validatePublishRequest(publish, identity), null);
+            requireRouteId(routeId);
+            HttpRequest request = request("routes/" + routeId).GET().build();
+            return sendJson(request, MAX_ROUTE_BYTES, 200, json -> {
+                CatalogRouteDetails details = CatalogJson.parseDetails(json);
+                if (!routeId.equals(details.summary().id())) {
+                    throw new CatalogApiException(200, "route_id_mismatch",
+                            "The catalog returned a different route than requested.");
+                }
+                return details;
+            });
         });
-    }
-
-    CompletableFuture<CatalogPublishReceipt> publishPreparedRoute(
-            CatalogPublishRequest publish,
-            PublisherIdentity identity,
-            CatalogProtocol.PreparedCatalogPayload prepared) {
-        return publishPreparedRoute(publish, identity, prepared, null);
     }
 
     /**
-     * {@code bodySent} runs at most once, on an HTTP thread, when the whole request body has
-     * been handed to the network; the catalog's review happens after that, before it answers.
+     * Publishes a payload made by {@link CatalogProtocol#prepareCatalogPayload}. {@code bodySent}
+     * (may be null) runs at most once, on an HTTP thread, when the whole request body has been
+     * handed to the network; the catalog's review happens after that, before it answers.
      */
     CompletableFuture<CatalogPublishReceipt> publishPreparedRoute(
             CatalogPublishRequest publish,
@@ -163,43 +153,19 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
             CatalogProtocol.PreparedCatalogPayload prepared,
             Runnable bodySent) {
         return orFailed(() -> {
-            requirePublishArguments(publish, identity);
-            return publishValidated(publish, identity,
-                    CatalogProtocol.validatePreparedPublishRequest(
-                            publish, identity, prepared), bodySent);
+            requireArgument(publish != null, "Publish request is required");
+            requireIdentity(identity);
+            CatalogProtocol.PublishExpectation expectation =
+                    CatalogProtocol.validatePreparedPublishRequest(publish, identity, prepared);
+            byte[] body = CatalogJson.publishBody(publish).getBytes(StandardCharsets.UTF_8);
+            HttpRequest.Builder builder = request("routes")
+                    .header("Content-Type", "application/json")
+                    .POST(bodyPublisher(body, bodySent));
+            addSignature(builder, identity, "POST", "/api/routes", body);
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 201,
+                    json -> CatalogProtocol.validatePublishResponse(
+                            CatalogJson.parsePublishResult(json), publish, identity, expectation));
         });
-    }
-
-    private CompletableFuture<CatalogPublishReceipt> publishValidated(
-            CatalogPublishRequest publish,
-            PublisherIdentity identity,
-            CatalogProtocol.PublishExpectation expectation,
-            Runnable bodySent) {
-        String json = CatalogJson.publishBody(publish);
-        byte[] body = json.getBytes(StandardCharsets.UTF_8);
-        HttpRequest.BodyPublisher bodyPublisher = HttpRequest.BodyPublishers.ofByteArray(body);
-        HttpRequest.Builder builder = request("routes")
-                .header("Content-Type", "application/json")
-                .POST(bodySent == null ? bodyPublisher
-                        : new SentSignalBodyPublisher(bodyPublisher, bodySent));
-        for (Map.Entry<String, String> header : CatalogRequestSigner.sign(
-                identity, signatureAudience, "POST", "/api/routes", body).entrySet()) {
-            builder.header(header.getKey(), header.getValue());
-        }
-        return sendJson(builder.build(), MAX_LIST_BYTES, 201)
-                .thenApply(CatalogJson::parsePublishResult)
-                .thenApply(result -> CatalogProtocol.validatePublishResponse(
-                        result, publish, identity, expectation));
-    }
-
-    private static void requirePublishArguments(
-            CatalogPublishRequest publish, PublisherIdentity identity) {
-        if (publish == null) {
-            throw new IllegalArgumentException("Publish request is required");
-        }
-        if (identity == null) {
-            throw new IllegalArgumentException("Publisher identity is required");
-        }
     }
 
     @Override
@@ -215,14 +181,10 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
             String routeId, PublisherIdentity identity) {
         return orFailed(() -> {
             requireRouteId(routeId);
-            if (identity == null) {
-                throw new IllegalArgumentException("Publisher identity is required");
-            }
-            String path = "/api/routes/" + routeId;
-            byte[] body = new byte[0];
+            requireIdentity(identity);
             HttpRequest.Builder builder = request("routes/" + routeId).DELETE();
-            addSignature(builder, identity, "DELETE", path, body);
-            return sendEmpty(builder.build(), MAX_LIST_BYTES, 204);
+            addSignature(builder, identity, "DELETE", "/api/routes/" + routeId, new byte[0]);
+            return sendEmpty(builder.build(), 204);
         });
     }
 
@@ -236,39 +198,79 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
             String routeId, CatalogRouteUpdate update, PublisherIdentity identity, Runnable bodySent) {
         return orFailed(() -> {
             requireRouteId(routeId);
-            if (identity == null) {
-                throw new IllegalArgumentException("Publisher identity is required");
-            }
-            if (update == null || update.isEmpty()) {
-                throw new IllegalArgumentException("Route update has no changes");
-            }
+            requireIdentity(identity);
+            requireArgument(update != null && !update.isEmpty(), "Route update has no changes");
             byte[] body = CatalogJson.updateBody(update).getBytes(StandardCharsets.UTF_8);
-            String path = "/api/routes/" + routeId;
             HttpRequest.Builder builder = request("routes/" + routeId)
                     .header("Content-Type", "application/json")
-                    .method("PATCH", bodySent == null ? HttpRequest.BodyPublishers.ofByteArray(body)
-                            : new SentSignalBodyPublisher(HttpRequest.BodyPublishers.ofByteArray(body), bodySent));
-            addSignature(builder, identity, "PATCH", path, body);
-            return sendJson(builder.build(), MAX_LIST_BYTES, 200)
-                    .thenApply(json -> {
-                        try {
-                            CatalogRouteSummary route = CatalogJson.parseRouteResponse(json);
-                            if (!routeId.equals(route.id())) {
-                                throw new CatalogApiException(200, "invalid_response",
-                                        "The catalog confirmed a different route.");
-                            }
-                            if (!identity.accountPublisherId().equals(route.publisherId())) {
-                                throw new CatalogApiException(200, "invalid_response",
-                                        "The catalog confirmed a different publisher.");
-                            }
-                            return route;
-                        } catch (RuntimeException failure) {
-                            DebugSignals.recordCatalogFailure("PATCH", 200, "invalid_response");
-                            if (failure instanceof CatalogApiException) throw failure;
-                            throw new CatalogApiException(200, "invalid_response", "The catalog returned an invalid route.");
-                        }
-                    });
+                    .method("PATCH", bodyPublisher(body, bodySent));
+            addSignature(builder, identity, "PATCH", "/api/routes/" + routeId, body);
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 200,
+                    json -> confirmedUpdate(json, routeId, identity));
         });
+    }
+
+    /**
+     * An administrator's edit of a route someone else published: signed like the owner's, but the
+     * route keeps its publisher, so only the route id is checked in the reply.
+     */
+    public CompletableFuture<CatalogRouteSummary> updateRouteAsAdmin(
+            String routeId, CatalogRouteUpdate update, PublisherIdentity identity, Runnable bodySent) {
+        return orFailed(() -> {
+            requireRouteId(routeId);
+            requireIdentity(identity);
+            requireArgument(update != null && !update.isEmpty(), "Route update has no changes");
+            byte[] body = CatalogJson.updateBody(update).getBytes(StandardCharsets.UTF_8);
+            HttpRequest.Builder builder = request("routes/" + routeId)
+                    .header("Content-Type", "application/json")
+                    .method("PATCH", bodyPublisher(body, bodySent));
+            addSignature(builder, identity, "PATCH", "/api/routes/" + routeId, body);
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 200, json -> {
+                CatalogRouteSummary route;
+                try {
+                    route = CatalogJson.parseRouteResponse(json);
+                } catch (RuntimeException failure) {
+                    throw new CatalogApiException(200, "invalid_response", "The catalog returned an invalid route.");
+                }
+                if (!routeId.equals(route.id())) {
+                    throw new CatalogApiException(200, "invalid_response", "The catalog confirmed a different route.");
+                }
+                return route;
+            });
+        });
+    }
+
+    /**
+     * Whether the catalog lets this publisher manage other people's routes. A signed GET with an
+     * empty body; a catalog without the check answers no.
+     */
+    public CompletableFuture<Boolean> checkAdmin(PublisherIdentity identity) {
+        return orFailed(() -> {
+            requireIdentity(identity);
+            HttpRequest.Builder builder = request("publisher/admin").GET();
+            addSignature(builder, identity, "GET", "/api/publisher/admin", new byte[0]);
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 200, CatalogJson::parseAdminStatus);
+        });
+    }
+
+    private static CatalogRouteSummary confirmedUpdate(
+            String json, String routeId, PublisherIdentity identity) {
+        try {
+            CatalogRouteSummary route = CatalogJson.parseRouteResponse(json);
+            if (!routeId.equals(route.id())) {
+                throw new CatalogApiException(200, "invalid_response",
+                        "The catalog confirmed a different route.");
+            }
+            if (!identity.accountPublisherId().equals(route.publisherId())) {
+                throw new CatalogApiException(200, "invalid_response",
+                        "The catalog confirmed a different publisher.");
+            }
+            return route;
+        } catch (RuntimeException failure) {
+            DebugSignals.recordCatalogFailure("PATCH", 200, "invalid_response");
+            if (failure instanceof CatalogApiException) throw failure;
+            throw new CatalogApiException(200, "invalid_response", "The catalog returned an invalid route.");
+        }
     }
 
     /**
@@ -278,13 +280,11 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     @Override
     public CompletableFuture<List<CatalogRouteSummary>> listPublisherRoutes(PublisherIdentity identity) {
         return orFailed(() -> {
-            if (identity == null) {
-                throw new IllegalArgumentException("Publisher identity is required");
-            }
+            requireIdentity(identity);
             HttpRequest.Builder builder = request("publisher/routes").GET();
             addSignature(builder, identity, "GET", "/api/publisher/routes", new byte[0]);
-            return sendJson(builder.build(), MAX_ROUTE_BYTES, 200)
-                    .thenApply(CatalogJson::parsePublisherRoutes);
+            return sendJson(builder.build(), MAX_PUBLISHER_ROUTES_BYTES, 200,
+                    CatalogJson::parsePublisherRoutes);
         });
     }
 
@@ -292,16 +292,14 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     @Override
     public CompletableFuture<String> requestMinecraftChallenge(PublisherIdentity identity) {
         return orFailed(() -> {
-            if (identity == null) {
-                throw new IllegalArgumentException("Publisher identity is required");
-            }
+            requireIdentity(identity);
             byte[] body = "{}".getBytes(StandardCharsets.UTF_8);
             HttpRequest.Builder builder = request("publisher/minecraft/challenge")
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             addSignature(builder, identity, "POST", "/api/publisher/minecraft/challenge", body);
-            return sendJson(builder.build(), MAX_LIST_BYTES, 200)
-                    .thenApply(CatalogJson::parseMinecraftChallenge);
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 200,
+                    CatalogJson::parseMinecraftChallenge);
         });
     }
 
@@ -313,43 +311,30 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     public CompletableFuture<MinecraftLink> linkMinecraftAccount(
             PublisherIdentity identity, MinecraftLinkProof proof, String sessionName) {
         return orFailed(() -> {
-            if (identity == null) {
-                throw new IllegalArgumentException("Publisher identity is required");
-            }
+            requireIdentity(identity);
             byte[] body = CatalogJson.minecraftLinkBody(proof).getBytes(StandardCharsets.UTF_8);
             HttpRequest.Builder builder = request("publisher/minecraft/link")
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body));
             addSignature(builder, identity, "POST", "/api/publisher/minecraft/link", body);
-            return sendJson(builder.build(), MAX_LIST_BYTES, 200)
-                    .thenApply(json -> CatalogJson.parseMinecraftLink(json, sessionName, Instant.now()));
+            return sendJson(builder.build(), MAX_SMALL_RESPONSE_BYTES, 200,
+                    json -> CatalogJson.parseMinecraftLink(json, sessionName, Instant.now()));
         });
     }
 
-    public CompletableFuture<Void> recordInstall(String routeId) {
-        return recordInstall(routeId, null, null);
-    }
-
-    public CompletableFuture<Void> recordInstall(
-            String routeId, PublisherIdentity identity) {
-        return recordInstall(routeId, identity, null);
-    }
-
-    public CompletableFuture<Void> recordInstall(
-            String routeId, PublisherIdentity identity, String installToken) {
+    /**
+     * Counts an install. {@code installToken} (may be null) lets the catalog count repeats from
+     * this device once; it is not a credential.
+     */
+    public CompletableFuture<Void> recordInstall(String routeId, String installToken) {
         return orFailed(() -> {
             requireRouteId(routeId);
-            String path = "/api/routes/" + routeId + "/install";
-            byte[] body = new byte[0];
             HttpRequest.Builder builder = request("routes/" + routeId + "/install")
                     .POST(HttpRequest.BodyPublishers.noBody());
             if (installToken != null && !installToken.isBlank()) {
-                builder.header("x-waypointer-install-token", installToken);
+                builder.header(INSTALL_TOKEN_HEADER, installToken);
             }
-            if (identity != null) {
-                addSignature(builder, identity, "POST", path, body);
-            }
-            return sendEmpty(builder.build(), MAX_LIST_BYTES, 204);
+            return sendEmpty(builder.build(), 204);
         });
     }
 
@@ -379,10 +364,9 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
                 .header("User-Agent", userAgent);
     }
 
-    private CompletableFuture<String> sendJson(
-            HttpRequest request, int maximumBytes, int expectedStatus) {
-        CompletableFuture<Response> network = transport.send(request, maximumBytes);
-        CompletableFuture<String> result = network.thenApply(response -> {
+    private <T> CompletableFuture<T> sendJson(
+            HttpRequest request, int maximumBytes, int expectedStatus, Function<String, T> parse) {
+        return send(request, maximumBytes, response -> {
             String json = new String(response.body(), StandardCharsets.UTF_8);
             if (response.status() != expectedStatus) {
                 throw CatalogJson.parseError(response.status(), json);
@@ -392,12 +376,36 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
                 throw new CatalogApiException(response.status(), "invalid_response",
                         "The catalog returned non-JSON data.");
             }
-            return json;
-        }).orTimeout(12, TimeUnit.SECONDS);
-        return result.whenComplete((ignored, failure) -> {
-            recordFailure(request, failure);
-            if (failure instanceof TimeoutException) network.cancel(true);
+            return parse.apply(json);
         });
+    }
+
+    private CompletableFuture<Void> sendEmpty(HttpRequest request, int expectedStatus) {
+        return send(request, MAX_SMALL_RESPONSE_BYTES, response -> {
+            if (response.status() != expectedStatus) {
+                String json = new String(response.body(), StandardCharsets.UTF_8);
+                throw CatalogJson.parseError(response.status(), json);
+            }
+            return (Void) null;
+        });
+    }
+
+    /**
+     * Sends {@code request} and maps its answer. The returned future is the only stage: when it
+     * times out after {@link #RESPONSE_TIMEOUT} or its caller cancels it, the exchange itself is
+     * cancelled, so the connection does not keep running in the background.
+     */
+    private <T> CompletableFuture<T> send(
+            HttpRequest request, int maximumBytes, Function<Response, T> map) {
+        CompletableFuture<Response> network = transport.send(request, maximumBytes);
+        CompletableFuture<T> result = network.thenApply(map)
+                .orTimeout(RESPONSE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+        result.whenComplete((ignored, failure) -> {
+            if (failure == null) return;
+            network.cancel(true);
+            if (!(failure instanceof CancellationException)) recordFailure(request, failure);
+        });
+        return result;
     }
 
     private static boolean isJsonMediaType(String contentType) {
@@ -408,37 +416,22 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
                 || (mediaType.startsWith("application/") && mediaType.endsWith("+json"));
     }
 
-    private CompletableFuture<Void> sendEmpty(
-            HttpRequest request, int maximumBytes, int expectedStatus) {
-        CompletableFuture<Response> network = transport.send(request, maximumBytes);
-        CompletableFuture<Void> result = network.thenApply(response -> {
-            if (response.status() != expectedStatus) {
-                String json = new String(response.body(), StandardCharsets.UTF_8);
-                throw CatalogJson.parseError(response.status(), json);
-            }
-            return (Void) null;
-        }).orTimeout(12, TimeUnit.SECONDS);
-        return result.whenComplete((ignored, failure) -> {
-            recordFailure(request, failure);
-            if (failure instanceof TimeoutException) network.cancel(true);
-        });
-    }
-
     private static void recordFailure(HttpRequest request, Throwable failure) {
-        if (failure == null) return;
-        while ((failure instanceof CompletionException
-                || failure instanceof ExecutionException) && failure.getCause() != null) {
-            failure = failure.getCause();
-        }
-        int status = failure instanceof CatalogApiException api ? api.status() : 0;
-        String code = failure instanceof CatalogApiException api ? api.code()
-                : failure instanceof TimeoutException ? "timeout" : "transport_error";
+        Throwable cause = CatalogErrors.unwrap(failure);
+        int status = cause instanceof CatalogApiException api ? api.status() : 0;
+        String code = cause instanceof CatalogApiException api ? api.code()
+                : cause instanceof TimeoutException ? "timeout" : "transport_error";
         DebugSignals.recordCatalogFailure(request.method(), status, code);
         // A route without a stored preview answers 404 here and is then decoded instead.
         String path = request.uri().getPath();
         if (path == null || !path.endsWith("/preview")) {
-            CatalogFailures.record(request.method() + " request", path, failure);
+            CatalogFailures.record(request.method() + " request", path, cause);
         }
+    }
+
+    private static HttpRequest.BodyPublisher bodyPublisher(byte[] body, Runnable bodySent) {
+        HttpRequest.BodyPublisher bytes = HttpRequest.BodyPublishers.ofByteArray(body);
+        return bodySent == null ? bytes : new SentSignalBodyPublisher(bytes, bodySent);
     }
 
     private void addSignature(
@@ -459,27 +452,22 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     private static String normalizeSearch(String value) {
         if (value == null || value.isBlank()) return null;
         String trimmed = value.trim();
-        if (trimmed.codePointCount(0, trimmed.length()) > 80) {
-            throw new IllegalArgumentException("Catalog search is too long");
-        }
+        requireArgument(trimmed.codePointCount(0, trimmed.length()) <= MAX_SEARCH_CODE_POINTS,
+                "Catalog search is too long");
         return trimmed;
     }
 
     private static String normalizeZone(String value) {
         if (value == null || value.isBlank()) return null;
         String trimmed = value.trim().toLowerCase(Locale.ROOT);
-        if (!ZONE_ID.matcher(trimmed).matches()) {
-            throw new IllegalArgumentException("Invalid catalog zone ID");
-        }
+        requireArgument(CatalogIds.zoneId(trimmed), "Invalid catalog zone ID");
         return trimmed;
     }
 
     private static String normalizeTag(String value) {
         if (value == null || value.isBlank()) return null;
         String trimmed = value.trim().toLowerCase(Locale.ROOT);
-        if (!trimmed.matches("[a-z0-9][a-z0-9-]{0,31}")) {
-            throw new IllegalArgumentException("Invalid catalog tag");
-        }
+        requireArgument(CatalogIds.TAG.matcher(trimmed).matches(), "Invalid catalog tag");
         return trimmed;
     }
 
@@ -492,44 +480,42 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     private static String normalizeCursor(String value) {
         if (value == null || value.isBlank()) return null;
         String trimmed = value.trim();
-        if (!CATALOG_CURSOR.matcher(trimmed).matches()) {
-            throw new IllegalArgumentException("Invalid catalog cursor");
-        }
+        requireArgument(CatalogIds.CURSOR.matcher(trimmed).matches(), "Invalid catalog cursor");
         return trimmed;
     }
 
     private static URI requireApiRoot(URI uri) {
-        if (uri == null || !"https".equals(uri.getScheme())
-                || uri.getHost() == null || uri.getUserInfo() != null
-                || uri.getQuery() != null || uri.getFragment() != null) {
-            throw new IllegalArgumentException("Catalog API must use a plain HTTPS origin");
-        }
-        String text = uri.toString();
-        return text.endsWith("/") ? uri : URI.create(text + "/");
+        requireArgument(uri != null, "Catalog API must use a plain HTTPS origin");
+        return URI.create(CatalogRouteProvenance.normalizeApiRoot(uri.toString()));
     }
 
     private static String requireSignatureAudience(String audience) {
-        if (audience == null || !audience.matches("[a-z0-9:-]{1,64}")) {
-            throw new IllegalArgumentException("Invalid catalog signature audience");
-        }
+        requireArgument(audience != null && CatalogIds.SIGNATURE_AUDIENCE.matcher(audience).matches(),
+                "Invalid catalog signature audience");
         return audience;
     }
 
     public static boolean isValidRouteId(String routeId) {
-        return routeId != null && ROUTE_ID.matcher(routeId).matches();
+        return CatalogIds.routeId(routeId);
     }
 
     private static void requireRouteId(String routeId) {
-        if (!isValidRouteId(routeId)) {
-            throw new IllegalArgumentException("Invalid catalog route ID");
-        }
+        requireArgument(isValidRouteId(routeId), "Invalid catalog route ID");
+    }
+
+    private static void requireIdentity(PublisherIdentity identity) {
+        requireArgument(identity != null, "Publisher identity is required");
+    }
+
+    private static void requireArgument(boolean valid, String message) {
+        if (!valid) throw new IllegalArgumentException(message);
     }
 
     private static final class HttpTransport implements Transport {
         // One client for the whole game session: its pooled HTTP/2 connection makes every
         // catalog screen after the first skip DNS, TCP and TLS.
         private static final HttpClient SHARED = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
+                .connectTimeout(CONNECT_TIMEOUT)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         private final HttpClient client = SHARED;

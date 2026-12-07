@@ -1,5 +1,6 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.util.MathUtil;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -39,7 +40,7 @@ public final class CoordinateInput {
         /** Saturates at the int range, so base plus offset can never wrap around. */
         int resolve(int base) {
             double block = Math.floor(relative ? base + value : value);
-            return (int) Math.max(Integer.MIN_VALUE, Math.min(Integer.MAX_VALUE, block));
+            return (int) MathUtil.clampLowWins(block, Integer.MIN_VALUE, Integer.MAX_VALUE);
         }
     }
 

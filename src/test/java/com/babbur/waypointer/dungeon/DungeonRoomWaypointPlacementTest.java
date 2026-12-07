@@ -1,6 +1,6 @@
 package com.babbur.waypointer.dungeon;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.config.Storage;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
@@ -12,7 +12,6 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -75,7 +74,7 @@ class DungeonRoomWaypointPlacementTest {
         DungeonRoom room = room(Direction.SE, -74, -138);
         Waypoint actual = new Waypoint(-94, 69, -121, "", 0x00BFFF,
                 Waypoint.FLAG_SUBWAYPOINT | Waypoint.FLAG_SMALL_SUBWAYPOINT, 0.0,
-                Waypoint.TEMP_NONE, 0L,
+                TempMode.NONE, 0L,
                 -1489, 1104, -1936);
 
         Waypoint stored = DungeonRoomWaypointPlacement.toRoomLocal(room, actual);
@@ -110,12 +109,9 @@ class DungeonRoomWaypointPlacementTest {
     }
 
     @Test
-    void rejectsWorldPlacementOutsideTheStoredRoomWithoutChangingLocalWaypoints() throws Exception {
+    void rejectsWorldPlacementOutsideTheStoredRoomWithoutChangingLocalWaypoints() {
         ActiveGroupManager manager = new ActiveGroupManager();
         DungeonStateTracker tracker = new DungeonStateTracker(manager, new DungeonConfig());
-        Field trackerField = WaypointerClient.class.getDeclaredField("dungeonTracker");
-        trackerField.setAccessible(true);
-        Object previousTracker = trackerField.get(null);
         WaypointGroup route = new WaypointGroup("saved", "Saved route", "creeper-beams");
         route.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         route.setGradientMode(WaypointGroup.GradientMode.MANUAL);
@@ -123,7 +119,7 @@ class DungeonRoomWaypointPlacementTest {
         route.add(original);
         Waypoint actual = Waypoint.at(-95, 68, -121);
         try {
-            trackerField.set(null, tracker);
+            DungeonRoomWaypointPlacement.useRoomsFrom(tracker::currentRoom);
             assertFalse(DungeonRoomWaypointPlacement.canPlaceInCurrentRoom(route));
             assertNull(DungeonRoomWaypointPlacement.toStoredWaypoint(route, actual));
             assertNull(DungeonRoomWaypointPlacement.toStoredPrecisePosition(route,
@@ -146,7 +142,7 @@ class DungeonRoomWaypointPlacementTest {
             WaypointGroup regular = WaypointGroup.create("Hub", "hub");
             assertEquals(actual, DungeonRoomWaypointPlacement.toStoredWaypoint(regular, actual));
         } finally {
-            trackerField.set(null, previousTracker);
+            DungeonRoomWaypointPlacement.useRoomsFrom(null);
         }
     }
 
@@ -157,13 +153,10 @@ class DungeonRoomWaypointPlacementTest {
         ActiveGroupManager manager = new ActiveGroupManager();
         DungeonRoom room = room(direction, -74, -138);
         DungeonStateTracker tracker = new DungeonStateTracker(manager, new DungeonConfig());
-        Field trackerField = WaypointerClient.class.getDeclaredField("dungeonTracker");
-        trackerField.setAccessible(true);
-        Object previousTracker = trackerField.get(null);
 
         try {
             tracker.setCurrentRoom(room);
-            trackerField.set(null, tracker);
+            DungeonRoomWaypointPlacement.useRoomsFrom(tracker::currentRoom);
 
             WaypointGroup stored = new WaypointGroup("stored", "User Route", "creeper-beams");
             stored.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
@@ -204,7 +197,7 @@ class DungeonRoomWaypointPlacementTest {
             assertEquals(desiredActual.z(), reprojected.z());
             assertEquals("move me", loaded.get(0).name());
         } finally {
-            trackerField.set(null, previousTracker);
+            DungeonRoomWaypointPlacement.useRoomsFrom(null);
         }
     }
 

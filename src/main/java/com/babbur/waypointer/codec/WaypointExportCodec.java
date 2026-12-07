@@ -9,65 +9,50 @@ import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
 import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
 import java.util.Base64;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.GZIPOutputStream;
 
 public final class WaypointExportCodec {
 
     public enum Target {
-        WAYPOINTER("Waypointer", true, true, true, true, true, true, true),
-        SKYBLOCKER("Skyblocker", true, true, false, false, false, false, false),
-        SKYTILS("Skytils", true, true, false, false, false, false, false),
-        SKYHANNI("SkyHanni", false, false, false, false, false, false, false),
-        SKYSOFT("SkySoft", true, true, true, false, true, false, false),
-        ODIN("Odin", true, true, true, false, false, false, false);
+        WAYPOINTER("Waypointer", Feature.values()),
+        SKYBLOCKER("Skyblocker", Feature.NAMES, Feature.COLORS),
+        SKYTILS("Skytils", Feature.NAMES, Feature.COLORS),
+        SKYHANNI("SkyHanni"),
+        SKYSOFT("SkySoft", Feature.NAMES, Feature.COLORS, Feature.RADII, Feature.GROUP_META),
+        ODIN("Odin", Feature.NAMES, Feature.COLORS, Feature.RADII);
+
+        /** What a target format can carry. */
+        private enum Feature { NAMES, COLORS, RADII, WAYPOINT_FLAGS, GROUP_META, LABEL, ISLAND_CHOICE }
 
         private final String displayName;
-        private final boolean supportsNames;
-        private final boolean supportsColors;
-        private final boolean supportsRadii;
-        private final boolean supportsWaypointFlags;
-        private final boolean supportsGroupMeta;
-        private final boolean supportsLabel;
-        private final boolean supportsIslandChoice;
+        private final Set<Feature> features;
 
-        Target(String displayName, boolean supportsNames, boolean supportsColors,
-               boolean supportsRadii, boolean supportsWaypointFlags,
-               boolean supportsGroupMeta, boolean supportsLabel,
-               boolean supportsIslandChoice) {
+        Target(String displayName, Feature... features) {
             this.displayName = displayName;
-            this.supportsNames = supportsNames;
-            this.supportsColors = supportsColors;
-            this.supportsRadii = supportsRadii;
-            this.supportsWaypointFlags = supportsWaypointFlags;
-            this.supportsGroupMeta = supportsGroupMeta;
-            this.supportsLabel = supportsLabel;
-            this.supportsIslandChoice = supportsIslandChoice;
+            this.features = features.length == 0 ? EnumSet.noneOf(Feature.class) : EnumSet.copyOf(List.of(features));
         }
 
-        public String displayName()          { return displayName; }
+        public String displayName() { return displayName; }
 
-        public boolean supportsNames()       { return supportsNames; }
+        public boolean supportsNames() { return features.contains(Feature.NAMES); }
 
-        public boolean supportsColors()      { return supportsColors; }
+        public boolean supportsColors() { return features.contains(Feature.COLORS); }
 
-        public boolean supportsRadii()       { return supportsRadii; }
+        public boolean supportsRadii() { return features.contains(Feature.RADII); }
 
-        public boolean supportsWaypointFlags() { return supportsWaypointFlags; }
+        public boolean supportsWaypointFlags() { return features.contains(Feature.WAYPOINT_FLAGS); }
 
-        public boolean supportsGroupMeta()   { return supportsGroupMeta; }
+        public boolean supportsGroupMeta() { return features.contains(Feature.GROUP_META); }
 
-        public boolean supportsLabel()       { return supportsLabel; }
+        public boolean supportsLabel() { return features.contains(Feature.LABEL); }
 
-        public boolean supportsIslandChoice() { return supportsIslandChoice; }
+        public boolean supportsIslandChoice() { return features.contains(Feature.ISLAND_CHOICE); }
 
         public boolean supportsDungeonRooms() {
             return this == WAYPOINTER || this == ODIN;
@@ -80,14 +65,13 @@ public final class WaypointExportCodec {
 
         public WaypointCodec.Options coerce(WaypointCodec.Options opts) {
             return opts.toBuilder()
-                    .includeNames(supportsNames && opts.includeNames)
-                    .includeColors(supportsColors && opts.includeColors)
-                    .includeRadii(supportsRadii && opts.includeRadii)
-                    .includeWaypointFlags(supportsWaypointFlags && opts.includeWaypointFlags)
-                    .includeGroupMeta(supportsGroupMeta && opts.includeGroupMeta)
-
-                    .includeZone(!supportsIslandChoice || opts.includeZone)
-                    .label(supportsLabel ? opts.label : "")
+                    .includeNames(supportsNames() && opts.includeNames)
+                    .includeColors(supportsColors() && opts.includeColors)
+                    .includeRadii(supportsRadii() && opts.includeRadii)
+                    .includeWaypointFlags(supportsWaypointFlags() && opts.includeWaypointFlags)
+                    .includeGroupMeta(supportsGroupMeta() && opts.includeGroupMeta)
+                    .includeZone(!supportsIslandChoice() || opts.includeZone)
+                    .label(supportsLabel() ? opts.label : "")
                     .build();
         }
     }
@@ -150,6 +134,7 @@ public final class WaypointExportCodec {
 
     public static String encode(List<WaypointGroup> groups, WaypointCodec.Options opts,
                                 Target target, RouteLibraryMetadata metadata, WaypointerConfig config) {
+        EmptyShareException.requireWaypoints(groups);
         WaypointCodec.Options safeOpts = target.coerce(opts);
         if (groups.stream().anyMatch(group -> CrystalHollowsStructureZones.isStructureZone(group.zoneId()))) {
             if (target != Target.WAYPOINTER) {
@@ -163,9 +148,9 @@ public final class WaypointExportCodec {
             case WAYPOINTER -> UniversalShareCodec.shared(
                     V11Codec.encodeBest(groups, safeOpts, metadata));
             case SKYBLOCKER -> WaypointImporter.SKYBLOCKER_V1_PREFIX
-                    + Base64.getEncoder().encodeToString(gzip(skyblockerJson(groups, safeOpts)));
+                    + Base64.getEncoder().encodeToString(Compression.gzip(skyblockerJson(groups, safeOpts)));
             case SKYTILS -> WaypointImporter.SKYTILS_V1_PREFIX
-                    + Base64.getEncoder().encodeToString(gzip(skytilsJson(groups, safeOpts)));
+                    + Base64.getEncoder().encodeToString(Compression.gzip(skytilsJson(groups, safeOpts)));
             case SKYHANNI -> skyhanniJson(groups);
             case SKYSOFT -> SkysoftWaypointExporter.encode(groups, config, safeOpts);
             case ODIN -> OdinWaypointExporter.encode(groups, safeOpts);
@@ -298,12 +283,7 @@ public final class WaypointExportCodec {
     }
 
     private static boolean isCatacombsFloor(String zoneId) {
-        if (zoneId.length() != "dungeon_f1".length() || !zoneId.startsWith("dungeon_")) {
-            return false;
-        }
-        char mode = zoneId.charAt("dungeon_".length());
-        char floor = zoneId.charAt(zoneId.length() - 1);
-        return (mode == 'f' || mode == 'm') && floor >= '1' && floor <= '7';
+        return Zone.catacombsFloorNumber(zoneId) > 0;
     }
 
     private static JsonArray position(Waypoint waypoint) {
@@ -330,15 +310,5 @@ public final class WaypointExportCodec {
 
     private static int channel(int rgb, int shift) {
         return (rgb >> shift) & 0xFF;
-    }
-
-    private static byte[] gzip(String text) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
-            gz.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new IllegalStateException("external waypoint export failed", e);
-        }
-        return out.toByteArray();
     }
 }

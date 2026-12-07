@@ -236,6 +236,40 @@ class GroundPathfinderTest {
     }
 
     @Test
+    void memoizedGridAsksTheWrappedGridOncePerCell() {
+        int[] asked = {0};
+        GroundPathfinder.Grid grid = GroundPathfinder.memoized((x, y, z) -> {
+            asked[0]++;
+            return x == 1;
+        });
+
+        assertTrue(grid.walkable(1, 0, 0));
+        assertTrue(grid.walkable(1, 0, 0));
+        assertFalse(grid.walkable(2, -3, 5));
+        assertFalse(grid.walkable(2, -3, 5));
+        assertEquals(2, asked[0]);
+    }
+
+    @Test
+    void searchThroughAMemoizedGridFindsTheSamePath() {
+        Set<String> blocked = Set.of("1,0,0", "2,0,0", "3,0,0", "2,0,1", "2,1,1");
+        GroundPathfinder.Grid grid = (x, y, z) ->
+                y >= 0 && y <= 1
+                        && x >= 0 && x <= 4
+                        && z >= -2 && z <= 2
+                        && !blocked.contains(key(x, y, z));
+        BlockPos start = new BlockPos(0, 0, 0);
+        BlockPos goal = new BlockPos(4, 0, 0);
+
+        List<BlockPos> direct = GroundPathfinder.findPath(grid, start, goal, 16, 256);
+        List<BlockPos> memoized = GroundPathfinder.findPath(
+                GroundPathfinder.memoized(grid), start, goal, 16, 256);
+
+        assertFalse(direct.isEmpty());
+        assertEquals(direct, memoized);
+    }
+
+    @Test
     void cachedLineStartCanFollowPlayerWithoutRepathing() {
         List<Vec3> points = new ArrayList<>(List.of(
                 new Vec3(0.0, 64.12, 0.0),

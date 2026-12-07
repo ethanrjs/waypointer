@@ -1,7 +1,9 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointStyles;
+import com.babbur.waypointer.core.GroupAttachment;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 
@@ -12,6 +14,9 @@ import java.util.Set;
 import java.util.function.IntFunction;
 
 public final class WaypointSkipFade {
+    /** The fade each route is running, kept on the route. */
+    private static final GroupAttachment<WaypointSkipFade> FADES = new GroupAttachment<>(WaypointSkipFade.class);
+
     private int current;
     private int currentParent;
     private int outgoing = -1;
@@ -39,23 +44,18 @@ public final class WaypointSkipFade {
         return observe(group, config, System.nanoTime());
     }
 
-    public static WaypointSkipFade observe(WaypointGroup group, WaypointerConfig config,
-                                           IntFunction<WaypointerConfig> styleAt) {
-        return observe(group, config, System.nanoTime(), styleAt);
-    }
-
     static WaypointSkipFade observe(WaypointGroup group, WaypointerConfig config, long now) {
         return observe(group, config, now, index -> WaypointStyles.resolve(config, group,
                 index >= 0 && index < group.size() ? group.get(index) : null));
     }
 
     private static WaypointSkipFade observe(WaypointGroup group, WaypointerConfig config, long now,
-                                            IntFunction<WaypointerConfig> styleAt) {
-        WaypointerConfig currentStyle = styleAt.apply(group.currentIndex());
+                                            IntFunction<ResolvedStyle> styleAt) {
+        ResolvedStyle currentStyle = styleAt.apply(group.currentIndex());
         int durationMs = currentStyle.waypointSkipFadeMs();
         if (durationMs <= 0 || group.loadMode() != WaypointGroup.LoadMode.SEQUENCE
                 || group.focusedVisibleIndex() >= 0) {
-            group.setFadeState(null);
+            FADES.set(group, null);
             return null;
         }
         WaypointSkipFade fade = get(group);
@@ -63,7 +63,7 @@ public final class WaypointSkipFade {
         Waypoint waypoint = group.current();
         if (fade == null) {
             fade = new WaypointSkipFade();
-            group.setFadeState(fade);
+            FADES.set(group, fade);
             fade.current = next;
         } else {
             fade.advance(now);
@@ -86,8 +86,8 @@ public final class WaypointSkipFade {
                 int oldBeam = fade.current >= group.size() ? group.lastMainIndex()
                         : group.isSubwaypoint(fade.current)
                         ? group.parentMainIndex(fade.current) : fade.current;
-                float incomingBeam = fade.previousBeamFactor(group, next, oldBeam, incomingMarker, styleAt);
-                float outgoingBeam = fade.previousBeamFactor(group, leaving, oldBeam, outgoingMarker, styleAt);
+                float incomingBeam = fade.previousBeamFactor(group, config, next, oldBeam, incomingMarker, styleAt);
+                float outgoingBeam = fade.previousBeamFactor(group, config, leaving, oldBeam, outgoingMarker, styleAt);
                 fade.captureSideTransitions(group, config, next, leaving, styleAt);
                 fade.incomingMarkerStart = incomingMarker;
                 fade.outgoingMarkerStart = outgoingMarker;
@@ -117,11 +117,10 @@ public final class WaypointSkipFade {
     }
 
     private float[] previousMarkerFactors(WaypointGroup group, WaypointerConfig config,
-                                          int incoming, int leaving, IntFunction<WaypointerConfig> styleAt) {
+                                          int incoming, int leaving, IntFunction<ResolvedStyle> styleAt) {
         float[] factors = new float[2];
-        WaypointerConfig groupStyle = WaypointStyles.resolve(config, group, null);
-        group.forEachVisibleIndexAt(groupStyle.sequenceVisibility(),
-                groupStyle.keepSubwaypointsVisibleUntilNextWaypoint(), current, currentParent, index -> {
+        group.forEachVisibleIndexAt(config.sequenceVisibility(),
+                config.keepSubwaypointsVisibleUntilNextWaypoint(), current, currentParent, index -> {
                     if (index != incoming && index != leaving) return;
                     if (WaypointWorldRenderer.shouldForceHideReachedWaypoint(index, current, group.get(index))) return;
                     float alpha = WaypointWorldRenderer.styleStateAlpha(
@@ -134,14 +133,13 @@ public final class WaypointSkipFade {
     }
 
     private void captureSideTransitions(WaypointGroup group, WaypointerConfig config, int next,
-                                        int leaving, IntFunction<WaypointerConfig> styleAt) {
-        WaypointerConfig groupStyle = WaypointStyles.resolve(config, group, null);
+                                        int leaving, IntFunction<ResolvedStyle> styleAt) {
         Set<Integer> before = new LinkedHashSet<>();
-        group.forEachVisibleIndexAt(groupStyle.sequenceVisibility(),
-                groupStyle.keepSubwaypointsVisibleUntilNextWaypoint(), current, currentParent, before::add);
+        group.forEachVisibleIndexAt(config.sequenceVisibility(),
+                config.keepSubwaypointsVisibleUntilNextWaypoint(), current, currentParent, before::add);
         Set<Integer> after = new LinkedHashSet<>();
-        group.forEachVisibleIndexAt(groupStyle.sequenceVisibility(),
-                groupStyle.keepSubwaypointsVisibleUntilNextWaypoint(), next,
+        group.forEachVisibleIndexAt(config.sequenceVisibility(),
+                config.keepSubwaypointsVisibleUntilNextWaypoint(), next,
                 group.activeSubwaypointParentIndex(), after::add);
         Map<Integer, Float> shown = new HashMap<>();
         for (int index : after) {
@@ -174,13 +172,13 @@ public final class WaypointSkipFade {
         return active() ? disappearing.keySet() : Set.of();
     }
 
-    private float previousBeamFactor(WaypointGroup group,
-                                     int index, int oldBeam, float markerFactor, IntFunction<WaypointerConfig> styleAt) {
+    private float previousBeamFactor(WaypointGroup group, WaypointerConfig config, int index, int oldBeam,
+                                     float markerFactor, IntFunction<ResolvedStyle> styleAt) {
         if (beamMode == WaypointerConfig.BeaconBeamMode.ALL_VISIBLE) return markerFactor;
-        WaypointerConfig style = styleAt.apply(index);
+        ResolvedStyle style = styleAt.apply(index);
         boolean visible = beamMode != WaypointerConfig.BeaconBeamMode.OFF && index == oldBeam
                 && index >= 0 && index < group.size()
-                && (current < group.size() || style.showCompleted())
+                && (current < group.size() || config.showCompleted())
                 && !WaypointWorldRenderer.shouldForceHideReachedWaypoint(index, current, group.get(index));
         float normal = visible ? WaypointWorldRenderer.styleStateAlpha(
                 style, group,
@@ -189,7 +187,7 @@ public final class WaypointSkipFade {
     }
 
     public static WaypointSkipFade get(WaypointGroup group) {
-        return group.fadeState() instanceof WaypointSkipFade fade ? fade : null;
+        return FADES.get(group);
     }
 
     public boolean active() { return outgoing >= 0 && outgoing < size && progress < 1; }

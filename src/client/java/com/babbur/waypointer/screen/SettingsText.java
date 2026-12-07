@@ -15,10 +15,9 @@ final class SettingsText {
     private SettingsText() {}
 
     static Component tooltip(Setting setting) {
-        Component description = setting.tooltip().isBlank()
-                ? Component.empty()
-                : Component.translatableWithFallback(
-                        setting.tooltipTranslationKey(), normalizeTooltip(setting.tooltip()));
+        Component description = setting.hasTooltip()
+                ? Component.translatable(setting.tooltipTranslationKey())
+                : Component.empty();
         return tooltipComponent(setting, description);
     }
 
@@ -32,12 +31,17 @@ final class SettingsText {
     }
 
     static Component label(Setting setting) {
-        return Component.translatableWithFallback(setting.labelTranslationKey(), setting.label());
+        return Component.translatable(setting.labelTranslationKey());
     }
 
+    /** A category's name; pages the settings screen builds at runtime carry theirs already translated. */
     static Component category(SettingsCatalog.Category category) {
-        return Component.translatableWithFallback(
-                SettingsCatalog.categoryTranslationKey(category), category.label());
+        return category.label() != null ? Component.literal(category.label())
+                : Component.translatable(SettingsCatalog.categoryTranslationKey(category));
+    }
+
+    static String groupCaption(SettingsCatalog.Category category, SettingsCatalog.Group group) {
+        return Component.translatable(SettingsCatalog.groupTranslationKey(category, group)).getString();
     }
 
     static String categoryLabel(SettingsCatalog.Category category) {
@@ -56,48 +60,22 @@ final class SettingsText {
                 }
             }
             if (value instanceof String text && text.startsWith(WaypointerConfig.CUSTOM_ICON_PREFIX)) {
-                return Component.translatableWithFallback("waypointer.settings.value.custom", "Custom");
+                return Component.translatable("waypointer.settings.value.custom");
             }
         }
         if (setting.hasNumberDisplay(value)) {
-            return Component.translatableWithFallback(
-                    setting.numberDisplayTranslationKey(),
-                    setting.numberDisplayFallback());
+            return Component.translatable(setting.numberDisplayTranslationKey());
         }
         return Component.literal(setting.formatValue(value));
     }
 
     static Component enumOption(Setting setting, int index) {
-        String fallback = Component.translatableWithFallback(
-                setting.legacyEnumOptionTranslationKey(index),
-                setting.enumOptions().get(index).label()).getString();
-        return Component.translatableWithFallback(setting.enumOptionTranslationKey(index), fallback);
+        return Component.translatable(setting.enumOptionTranslationKey(index));
     }
 
-    static String normalizeTooltip(String raw) {
-        if (raw == null) return "";
-        String[] lines = raw.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
-        StringBuilder result = new StringBuilder(raw.length());
-        boolean hasText = false;
-        boolean paragraphBreak = false;
-
-        for (String line : lines) {
-            String trimmed = line.trim();
-            if (trimmed.isEmpty()) {
-                if (hasText) paragraphBreak = true;
-                continue;
-            }
-            if (!hasText) {
-                result.append(trimmed);
-                hasText = true;
-            } else if (paragraphBreak) {
-                result.append("\n\n").append(trimmed);
-                paragraphBreak = false;
-            } else {
-                result.append(' ').append(trimmed);
-            }
-        }
-        return result.toString();
+    /** The text of a single-button action: its only entry in {@link Setting#buttonKeys()}. */
+    static Component buttonLabel(Setting setting) {
+        return Component.translatable(setting.buttonKeys().getFirst());
     }
 
     private static Component tooltipComponent(Setting setting, Component text) {

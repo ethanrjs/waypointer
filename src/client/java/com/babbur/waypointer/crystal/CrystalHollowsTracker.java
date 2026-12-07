@@ -4,6 +4,7 @@ import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.chat.WaypointerChatFeedback;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
@@ -40,10 +41,6 @@ public final class CrystalHollowsTracker {
 
     private static final String SESSION_SERVER_ID = "session-only";
     private static final int TELEPORT_DELAY_TICKS = 50;
-    /** Same reach as a local sighting needs to name an ambiguous compass target. */
-    private static final double AMBIGUOUS_TARGET_ARRIVAL_DISTANCE_SQUARED = 80.0 * 80.0;
-    /** Same reach the lobby uses to tell two instances of one structure apart. */
-    private static final double AREA_INSTANCE_DISTANCE = 60.0;
     private static final CrystalHollowsStructure[] STRUCTURES = CrystalHollowsStructure.values();
 
     private final ActiveGroupManager manager;
@@ -54,17 +51,20 @@ public final class CrystalHollowsTracker {
     private final Set<Integer> processedEntityIds = new HashSet<>();
     private final Map<Integer, Component> rejectedEntityNames = new HashMap<>();
     private final EnumMap<Crystal, CrystalState> tabCrystalStates = new EnumMap<>(Crystal.class);
-    private CrystalHollowsLobbyState lobby;
+    CrystalHollowsLobbyState lobby;
     private String serverId;
-    private boolean active;
+    boolean active;
     private int ticks;
     private int delayTicks;
     private boolean hasKingsScent;
     private int currentDay = -1;
     private CrystalHollowsStructure sidebarStructure;
     private CrystalHollowsAreaSession areaSession;
-    private final EnumMap<CrystalHollowsStructure, CrystalHollowsAreaSession> areaSessions =
+    // Every visit's session, so a second instance of a structure gets bounds of its own.
+    private final EnumMap<CrystalHollowsStructure, List<CrystalHollowsAreaSession>> areaSessions =
             new EnumMap<>(CrystalHollowsStructure.class);
+    private String lastSidebarArea;
+    private CrystalHollowsStructure lastSidebarAreaStructure;
     private CrystalHollowsPosition lastRoughPosition;
     private boolean lastStructureWaypoints;
     private boolean lastHideStructuresFolder;
@@ -117,7 +117,7 @@ public final class CrystalHollowsTracker {
     public DebugSnapshot debugSnapshot() { return lastDebugSnapshot; }
 
     public boolean detectionEnabled(StructureSighting sighting) {
-        return CrystalHollowsDetectionPolicy.allows(config, sighting);
+        return CrystalHollowsDetectionPolicy.allows(config::crystalHollowsDetectionEnabled, sighting);
     }
 
     int closingInSeconds(String sidebar, long now) {
@@ -168,8 +168,8 @@ public final class CrystalHollowsTracker {
             detectionsChanged |= projection.markArrived(lobby, sighting);
             refineCompassTarget(sighting);
             if (compassTargetSighting != null && compassTargetSighting.structure() == sighting.structure()
-                    && (!sighting.structure().multiInstance()
-                        || compassTargetSighting.position().distanceSquared(sighting.position()) <= 60.0 * 60.0)) {
+                    && CrystalHollowsDetectionPolicy.sameInstance(sighting.structure(),
+                            compassTargetSighting.position(), sighting.position())) {
                 finishCompassNavigation();
             }
         }
@@ -227,8 +227,8 @@ public final class CrystalHollowsTracker {
         finishCompassNavigation();
         compassTargetGroup = manager.addTempWaypoint(sighting.x(), sighting.y(), sighting.z(),
                 Component.translatable("waypointer.crystal.structure." + sighting.structure().id())
-                        .getString(),
-                Waypoint.TEMP_UNTIL_LEAVE, 0L, sighting.structure().rgb());
+                        .getString(), "",
+                TempMode.UNTIL_LEAVE, 0L, sighting.structure().rgb());
         int index = compassTargetGroup.size() - 1;
         compassTarget = compassTargetGroup.get(index)
                 .withFlags(Waypoint.FLAG_THROUGH_WALL | Waypoint.FLAG_LOCKED_COLOR);
@@ -300,6 +300,11 @@ public final class CrystalHollowsTracker {
                 ? compassTargetSighting : null;
     }
     public String compassShareReference() { return compassShareReference; }
+
+    /** The sighting a generated structure group (by its reference, e.g. "fairy_grotto:2") shows. */
+    public StructureSighting sightingForGroupReference(String reference) {
+        return active ? projection.sightingForReference(reference) : null;
+    }
     public StructureSighting compassShare(String reference) { return compassShares.get(reference); }
 
     private StructureSighting resolveCompassTarget(StructureSighting target) {
@@ -320,16 +325,14 @@ public final class CrystalHollowsTracker {
         boolean ambiguous = target.structure() == CrystalHollowsStructure.WISHING_TARGET
                 && (target.candidates().isEmpty() || target.candidates().contains(sighting.structure()))
                 && sighting.structure() != CrystalHollowsStructure.WISHING_TARGET
-                && distance <= 80 * 80;
+                && distance <= CrystalHollowsDetectionPolicy.TARGET_CONFIRM_DISTANCE_SQUARED;
         if (!ambiguous && (target.structure() != sighting.structure()
-                || sighting.structure().multiInstance() && distance > 60 * 60)) return false;
-        int incomingStrength = (sighting.remoteEvidence() == null ? sighting.confidence()
-                : sighting.remoteEvidence()).ordinal();
-        int currentStrength = (target.remoteEvidence() == null ? target.confidence()
-                : target.remoteEvidence()).ordinal();
+                || sighting.structure().multiInstance()
+                        && distance > CrystalHollowsDetectionPolicy.INSTANCE_DISTANCE_SQUARED)) return false;
+        int strength = sighting.evidence().compareTo(target.evidence());
         return ambiguous && sighting.confidence() != SightingConfidence.SHARED_REMOTE
-                || incomingStrength > currentStrength
-                || incomingStrength == currentStrength && (ambiguous
+                || strength > 0
+                || strength == 0 && (ambiguous
                     || target.confidence() == SightingConfidence.SHARED_REMOTE
                         && sighting.confidence() != SightingConfidence.SHARED_REMOTE);
     }
@@ -344,18 +347,14 @@ public final class CrystalHollowsTracker {
     private void updateCompassMarker(StructureSighting sighting) {
         for (int index = 0; index < compassTargetGroup.size(); index++) {
             if (compassTargetGroup.get(index) != compassTarget) continue;
-            boolean defocused = CompassMarkerState.defocused(compassTarget);
-            boolean arrived = CompassMarkerState.arrived(compassTarget);
-            boolean regionExited = CompassMarkerState.regionExited(compassTarget);
+            Waypoint previous = compassTarget;
             compassTargetGroup.set(index, compassTarget.withPos(sighting.x(), sighting.y(), sighting.z())
                     .withName(Component.translatable("waypointer.crystal.structure."
                             + sighting.structure().id()).getString())
                     .withColor(sighting.structure().rgb()));
             compassTarget = compassTargetGroup.get(index);
+            CompassMarkerState.transfer(previous, compassTarget);
             CompassMarkerState.markTarget(compassTarget);
-            if (defocused) CompassMarkerState.markDefocused(compassTarget);
-            if (arrived) CompassMarkerState.markArrived(compassTarget);
-            if (regionExited) CompassMarkerState.markRegionExited(compassTarget);
             compassTargetSighting = sighting;
             if (sighting.confidence() != SightingConfidence.SHARED_REMOTE) compassLocalTargetSighting = sighting;
             compassShares.put(compassShareReference, sighting);
@@ -373,7 +372,7 @@ public final class CrystalHollowsTracker {
         // reached it: an area crossed on the way says nothing about what the compass points at.
         boolean zoneArrival = area != null && (area == target
                 || target == CrystalHollowsStructure.WISHING_TARGET
-                    && distanceSquared <= AMBIGUOUS_TARGET_ARRIVAL_DISTANCE_SQUARED
+                    && distanceSquared <= CrystalHollowsDetectionPolicy.TARGET_CONFIRM_DISTANCE_SQUARED
                     && (compassTargetSighting.candidates().isEmpty()
                         || compassTargetSighting.candidates().contains(area)));
         if (zoneArrival && target == CrystalHollowsStructure.WISHING_TARGET) {
@@ -438,6 +437,7 @@ public final class CrystalHollowsTracker {
                 }
             }
         }
+        CompassMarkerState.forget(compassTarget);
         compassTargetGroup = null;
         compassTarget = null;
         compassTargetSighting = null;
@@ -519,6 +519,8 @@ public final class CrystalHollowsTracker {
         sidebarStructure = null;
         areaSession = null;
         areaSessions.clear();
+        lastSidebarArea = null;
+        lastSidebarAreaStructure = null;
         lastRoughPosition = null;
         processedEntityIds.clear();
         rejectedEntityNames.clear();
@@ -546,14 +548,16 @@ public final class CrystalHollowsTracker {
         ticks++;
         if (delayTicks > 0) delayTicks--;
         batchDetections(() -> {
+            // The lobby is identified before anything is read from the world, so a change of lobby
+            // is noticed before this tick's sightings are merged.
+            if (ticks % 20 == 0) {
+                updateTabList(client.getConnection());
+                resolveIdentity(client);
+            }
             if (ticks % 2 == 0) updateSidebar(client);
             if (ticks % 10 == 0) {
                 sampleRoughArea(client);
                 scanEntities(client);
-            }
-            if (ticks % 20 == 0) {
-                updateTabList(client.getConnection());
-                resolveIdentity(client);
             }
             if (delayTicks == 0) checkCompassArrival(sidebarStructure, client.player.getX(),
                     client.player.getY(), client.player.getZ());
@@ -565,7 +569,7 @@ public final class CrystalHollowsTracker {
                 tabCrystalStates.size());
     }
 
-    private void refreshProjectionSettings() {
+    void refreshProjectionSettings() {
         refreshCompassFocusSetting();
         boolean structureWaypoints = config.crystalHollowsStructureWaypoints();
         boolean hideStructuresFolder = config.crystalHollowsHideStructuresFolder();
@@ -606,30 +610,45 @@ public final class CrystalHollowsTracker {
                 && client.level.hasChunk((position.getX() + radius) >> 4, (position.getZ() + radius) >> 4);
         for (CrystalHollowsStructure structure : checkIncorrectStructures(area, client.player.getX(),
                 client.player.getY(), client.player.getZ(), loaded && delayTicks == 0)) {
-            send(Component.translatableWithFallback("waypointer.crystal.message.incorrect_skyblocker",
-                    "Skyblocker websocket provided incorrect %s coordinates.",
+            send(Component.translatable("waypointer.crystal.message.incorrect_skyblocker",
                     Component.translatable("waypointer.crystal.structure." + structure.id()))
                     .withStyle(ChatFormatting.GRAY));
         }
-        CrystalHollowsStructure next = CrystalHollowsSidebar.structureForArea(area);
+        CrystalHollowsStructure next = structureForArea(area);
         sidebarStructure = next;
         if (delayTicks > 0 || next == null || !CrystalHollowsGeometry.insideHollows(
                 client.player.getX(), client.player.getY(), client.player.getZ())) {
-            areaSession = null;
-            lastRoughPosition = null;
+            leaveArea();
             return;
         }
         enterArea(next, client.player.getX(), client.player.getY(), client.player.getZ());
     }
 
+    /** The sidebar area rarely changes, so its name is only normalised when it does. */
+    private CrystalHollowsStructure structureForArea(String area) {
+        if (!Objects.equals(area, lastSidebarArea)) {
+            lastSidebarArea = area;
+            lastSidebarAreaStructure = CrystalHollowsSidebar.structureForArea(area);
+        }
+        return lastSidebarAreaStructure;
+    }
+
     void enterArea(CrystalHollowsStructure structure, double x, double y, double z) {
         if (areaSession != null && areaSession.structure() == structure) return;
-        CrystalHollowsAreaSession session = areaSessions.get(structure);
+        List<CrystalHollowsAreaSession> visits =
+                areaSessions.computeIfAbsent(structure, ignored -> new ArrayList<>());
         // A structure that exists more than once shares one sidebar name: only the place tells them apart.
-        if (session == null || structure.multiInstance()
-                && !session.stoodWithin(x, y, z, AREA_INSTANCE_DISTANCE)) {
+        CrystalHollowsAreaSession session = null;
+        for (CrystalHollowsAreaSession visit : visits) {
+            if (!structure.multiInstance()
+                    || visit.stoodWithin(x, y, z, CrystalHollowsDetectionPolicy.INSTANCE_DISTANCE)) {
+                session = visit;
+                break;
+            }
+        }
+        if (session == null) {
             session = new CrystalHollowsAreaSession(structure, x, y, z);
-            areaSessions.put(structure, session);
+            visits.add(session);
         }
         areaSession = session;
         lastRoughPosition = null;
@@ -644,8 +663,7 @@ public final class CrystalHollowsTracker {
         List<CrystalHollowsStructure> rejected = new ArrayList<>();
         for (StructureSighting sighting : List.copyOf(lobby.sightings())) {
             if (!CrystalHollowsDetectionPolicy.contradictsSkyblocker(sighting, area, x, y, z)) continue;
-            CrystalHollowsAreaSession visited = areaSessions.get(sighting.structure());
-            if (visited != null && visited.stoodNear(sighting.position())) continue;
+            if (stoodNear(sighting)) continue;
             if (incorrectStructureTicks.merge(sighting, 2, Integer::sum) < 60) continue;
             if (lobby.rejectSkyblocker(sighting)) {
                 rejected.add(sighting.structure());
@@ -664,6 +682,13 @@ public final class CrystalHollowsTracker {
             if (!batchingDetections) flushDetections();
         }
         return rejected;
+    }
+
+    private boolean stoodNear(StructureSighting sighting) {
+        for (CrystalHollowsAreaSession visit : areaSessions.getOrDefault(sighting.structure(), List.of())) {
+            if (visit.stoodNear(sighting.position())) return true;
+        }
+        return false;
     }
 
     private void sampleRoughArea(Minecraft client) {
@@ -724,8 +749,7 @@ public final class CrystalHollowsTracker {
                 if (result == null) result = message.copy();
                 Component name = Component.translatable("waypointer.crystal.structure." + structure.id())
                         .append(known.size() > 1 ? " " + (index + 1) : "");
-                result.append(" ").append(Component.translatableWithFallback(
-                        "waypointer.crystal.action.share_location", "[Share %s]", name)
+                result.append(" ").append(Component.translatable("waypointer.crystal.action.share_location", name)
                         .withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
                                 .withClickEvent(CrystalHollowsShare.share(known.get(index)))));
             }
@@ -735,7 +759,7 @@ public final class CrystalHollowsTracker {
 
     private void onGameMessage(Component message, boolean overlay) {
         if (overlay || message == null || !active || lobby == null) return;
-        if (WaypointerChatFeedback.consumeIfSuppressed(message)) return;
+        if (WaypointerChatFeedback.isSuppressed(message)) return;
         String text = message.getString();
         observeCaveInWarning(text, System.currentTimeMillis());
         Optional<PlayerChat> playerChat = CrystalHollowsChatParser.playerChat(text);
@@ -847,7 +871,7 @@ public final class CrystalHollowsTracker {
         }
     }
 
-    private void resetLobbyTransients() {
+    void resetLobbyTransients() {
         incorrectStructureTicks.clear();
         verificationArea = null;
         caveInDeadline = 0;
@@ -858,10 +882,30 @@ public final class CrystalHollowsTracker {
         sidebarStructure = null;
         areaSession = null;
         areaSessions.clear();
+        lastSidebarArea = null;
+        lastSidebarAreaStructure = null;
         lastRoughPosition = null;
         delayTicks = TELEPORT_DELAY_TICKS;
         if (compassController != null) compassController.reset();
+        CompassMarkerState.clear();
     }
+
+    /** Starts tracking {@code lobby} as the current one, as joining the Hollows does. */
+    void beginSession(String resolvedServerId, CrystalHollowsLobbyState lobby) {
+        active = true;
+        serverId = resolvedServerId;
+        this.lobby = lobby;
+    }
+
+    /** Forgets the area the player stands in, as walking out of every named area does. */
+    void leaveArea() {
+        areaSession = null;
+        lastRoughPosition = null;
+    }
+
+    CrystalHollowsPosition lastRoughPosition() { return lastRoughPosition; }
+
+    Set<Integer> processedEntityIds() { return processedEntityIds; }
 
     private void createSessionLobby() {
         serverId = null;

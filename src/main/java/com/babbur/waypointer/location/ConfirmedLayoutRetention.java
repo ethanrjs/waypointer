@@ -14,7 +14,7 @@ public final class ConfirmedLayoutRetention {
                 && Zone.tryResolveMineshaftTypeFromSidebarBlob(sidebarText) == null) {
             return previous;
         }
-        if (isCatacombsFloor(previousId) && isBroadCatacombs(nextId)
+        if (Zone.isSpecificCatacombsFloor(previousId) && isBroadCatacombs(nextId)
                 && CatacombsFloorRefiner.tryResolveFromSidebarBlob(sidebarText) == null) {
             return previous;
         }
@@ -23,9 +23,5 @@ public final class ConfirmedLayoutRetention {
 
     private static boolean isBroadCatacombs(String id) {
         return "dungeon".equals(id) || "the_catacombs".equals(id);
-    }
-
-    static boolean isCatacombsFloor(String id) {
-        return id != null && (id.startsWith("dungeon_f") || id.startsWith("dungeon_m"));
     }
 }

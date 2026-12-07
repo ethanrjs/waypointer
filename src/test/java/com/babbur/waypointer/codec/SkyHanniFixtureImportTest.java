@@ -13,7 +13,7 @@ class SkyHanniFixtureImportTest {
 
     @Test
     void importsCommittedCurrentSkyHanniRouteFixture() throws Exception {
-        String json = Files.readString(Path.of("src/test/resources/fixtures/skyhanni-current-route.json"));
+        String json = Files.readString(Path.of(System.getProperty("waypointer.projectDir", "."), "src/test/resources/fixtures/skyhanni-current-route.json"));
 
         WaypointImporter.ImportResult result = WaypointImporter.importAny(json);
 

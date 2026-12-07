@@ -1,6 +1,6 @@
 package com.babbur.waypointer.commands;
 
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
@@ -18,13 +18,17 @@ import com.babbur.waypointer.screen.RoutePublishScreen;
 import com.babbur.waypointer.screen.SettingsScreen;
 import com.babbur.waypointer.screen.WaypointerScreen;
 import com.babbur.waypointer.screen.WaypointerZoneCatalog;
+import com.babbur.waypointer.util.HexColor;
+import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
+import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
-import com.mojang.brigadier.tree.CommandNode;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -40,8 +44,9 @@ import net.minecraft.world.item.Items;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
-import java.util.function.IntSupplier;
+import java.util.function.ToIntFunction;
 
 import static com.babbur.waypointer.commands.CommandHelpers.*;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
@@ -49,175 +54,197 @@ import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
 final class WaypointerRouteCommands {
 
+    /**
+     * A command that acts on one route: the route a {@code /wp route <id> ...} command names, or
+     * null for the target route.
+     */
+    @FunctionalInterface
+    interface RouteAction {
+        int run(CommandContext<FabricClientCommandSource> ctx, WaypointGroup explicit)
+                throws CommandSyntaxException;
+    }
+
+    private final ClientServices services;
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final WaypointerCommandSuggestions suggestions;
     private final RouteTargets targets;
-    private WaypointGroup explicitRoute;
 
-    WaypointerRouteCommands(ActiveGroupManager manager, WaypointerConfig config,
-                            WaypointerCommandSuggestions suggestions) {
-        this.manager = manager;
-        this.config = config;
+    WaypointerRouteCommands(ClientServices services, WaypointerCommandSuggestions suggestions) {
+        this.services = services;
+        this.manager = services.manager();
+        this.config = services.config();
         this.suggestions = suggestions;
         this.targets = new RouteTargets(manager);
     }
 
-
     LiteralArgumentBuilder<FabricClientCommandSource> listCommand() {
         return literal("list").executes(ctx -> runList(ctx.getSource()));
+    }
+
+    /**
+     * A route named by the rest of the command. Route arguments that end a command take the rest
+     * of the line, so names with spaces need no quotes; where more arguments follow,
+     * {@link TokenArgument#routeReference} is used instead.
+     */
+    RequiredArgumentBuilder<FabricClientCommandSource, String> routeArgument() {
+        return argument("route", StringArgumentType.greedyString()).suggests(suggestions.suggestRoutes());
+    }
+
+    static String routeArg(CommandContext<FabricClientCommandSource> ctx) {
+        return StringArgumentType.getString(ctx, "route");
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> targetCommand() {
         return literal("target")
                 .executes(ctx -> runShowTarget(ctx.getSource()))
                 .then(literal("auto").executes(ctx -> runTargetAuto(ctx.getSource())))
-                .then(argument("route", StringArgumentType.greedyString())
-                        .suggests(suggestions.suggestRoutes())
-                        .executes(ctx -> runTarget(ctx.getSource(),
-                                StringArgumentType.getString(ctx, "route"))));
+                .then(routeArgument().executes(ctx -> runTarget(ctx.getSource(), routeArg(ctx))));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> visibilityCommand(String name, boolean shown) {
         LiteralArgumentBuilder<FabricClientCommandSource> command = literal(name)
                 .then(literal("all").executes(ctx -> runSetAllShown(ctx.getSource(), shown)))
-                .then(argument("route", StringArgumentType.greedyString())
-                        .suggests(suggestions.suggestRoutes())
-                        .executes(ctx -> runSetShown(ctx.getSource(),
-                                StringArgumentType.getString(ctx, "route"), shown)));
+                .then(routeArgument().executes(ctx -> runSetShown(ctx.getSource(), routeArg(ctx), shown)));
         return shown ? command : command.executes(ctx -> runSetShown(ctx.getSource(), null, false));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> routeCommand(WaypointerWaypointCommands waypoints) {
         LiteralArgumentBuilder<FabricClientCommandSource> command = literal("route")
                 .executes(ctx -> runShowTarget(ctx.getSource()))
-                .then(waypoints.addCommand())
-                .then(waypoints.skipCommand())
-                .then(waypoints.unskipCommand())
-                .then(waypoints.resetCommand())
                 .then(literal("new")
                         .then(argument("name", StringArgumentType.greedyString())
                                 .suggests(suggestions.suggestNewRouteNames())
                                 .executes(ctx -> runCreate(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "name")))))
-                .then(literal("rename")
-                        .then(argument("name", StringArgumentType.greedyString())
-                                .executes(ctx -> runRename(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "name")))))
-                .then(literal("delete")
-                        .executes(ctx -> runDelete(ctx.getSource(), false))
-                        .then(literal("confirm").executes(ctx -> runDelete(ctx.getSource(), true))))
-                .then(literal("mode")
-                        .then(argument("mode", StringArgumentType.word())
-                                .suggests(suggestions.suggestLoadModes())
-                                .executes(ctx -> runSetMode(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "mode")))))
-                .then(literal("radius")
-                        .then(argument("blocks", DoubleArgumentType.doubleArg(
-                                Waypoint.MIN_REACH_RADIUS, Waypoint.MAX_REACH_RADIUS))
-                                .executes(ctx -> runSetRadius(ctx.getSource(),
-                                        DoubleArgumentType.getDouble(ctx, "blocks")))))
-                .then(literal("icon")
-                        .then(literal("none").executes(ctx -> runSetIcon(ctx.getSource(), "", false)))
-                        .then(argument("item", StringArgumentType.word())
-                                .suggests(WaypointerRouteCommands::suggestItems)
-                                .executes(ctx -> runSetIcon(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "item"), false))
-                                .then(literal("glint").executes(ctx -> runSetIcon(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "item"), true)))))
-                .then(literal("skipahead")
-                        .executes(ctx -> runSetSkipAhead(ctx.getSource(), "toggle"))
-                        .then(argument("state", StringArgumentType.word())
-                                .suggests(suggestions.suggestToggleStates())
-                                .executes(ctx -> runSetSkipAhead(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "state")))))
-                .then(literal("colormode")
-                        .then(argument("mode", StringArgumentType.word())
-                                .suggests(suggestions.suggestColorModes())
-                                .executes(ctx -> runSetColorMode(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "mode")))))
-                .then(literal("color")
-                        .then(argument("hex", RouteTokenArgument.token())
-                                .suggests(suggestions.suggestHexColors())
-                                .executes(ctx -> runSetColor(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "hex")))))
-                .then(literal("gradient")
-                        .then(argument("start", RouteTokenArgument.token())
-                                .suggests(suggestions.suggestHexColors())
-                                .then(argument("end", RouteTokenArgument.token())
-                                        .suggests(suggestions.suggestHexColors())
-                                        .executes(ctx -> runSetGradient(ctx.getSource(),
-                                                StringArgumentType.getString(ctx, "start"),
-                                                StringArgumentType.getString(ctx, "end"))))))
-                .then(literal("zone")
-                        .then(argument("zone", StringArgumentType.greedyString())
-                                .suggests(suggestions.suggestZoneTargets())
-                                .executes(ctx -> runSetZone(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "zone")))))
-                .then(literal("move")
-                        .then(literal("up").executes(ctx -> runMove(ctx.getSource(), -1)))
-                        .then(literal("down").executes(ctx -> runMove(ctx.getSource(), 1))))
-                .then(literal("folder")
-                        .then(literal("none").executes(ctx -> runSetFolder(ctx.getSource(), null)))
-                        .then(argument("folder", StringArgumentType.greedyString())
-                                .suggests(suggestions.suggestFolders(false))
-                                .executes(ctx -> runSetFolder(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "folder")))));
-        var addressed = argument("routeId", RouteTokenArgument.token())
-                .suggests(suggestions.suggestRouteIds())
-                .executes(ctx -> forRoute(ctx.getSource(), StringArgumentType.getString(ctx, "routeId"), () -> {
-                    info(ctx.getSource(), routeName(explicitRoute));
-                    return 1;
-                }));
-        for (var child : command.build().getChildren()) {
-            if (!child.getName().equals("new")) addressed.then(addressedNode(child, child.getName().equals("delete")));
-        }
+                                        StringArgumentType.getString(ctx, "name")))));
+        addRouteSubcommands(command, waypoints, false);
+        // A bare word that is not the name of a listed route is a mistyped subcommand, so
+        // "/wp route renam" reports the typo instead of an unknown route.
+        RequiredArgumentBuilder<FabricClientCommandSource, String> addressed =
+                argument("routeId", TokenArgument.routeReference(word -> targets.listed().stream()
+                        .anyMatch(route -> route.name().equalsIgnoreCase(word))))
+                        .suggests(suggestions.suggestRouteIds())
+                        .executes(on(true, (ctx, route) -> {
+                            info(ctx.getSource(), routeName(route));
+                            return 1;
+                        }));
+        addRouteSubcommands(addressed, waypoints, true);
         return command.then(addressed);
     }
 
-    /** {@code wholeRoute} refuses a waypoint ID: elsewhere it names its route, too much for deleting one. */
-    private CommandNode<FabricClientCommandSource> addressedNode(
-            CommandNode<FabricClientCommandSource> node, boolean wholeRoute) {
-        var builder = node.createBuilder();
-        var action = node.getCommand();
-        if (action != null) builder.executes(ctx -> {
-            String routeId = RouteTargets.unquote(StringArgumentType.getString(ctx, "routeId"));
-            RouteIds.Reference reference = RouteIds.parse(routeId);
-            if (wholeRoute && reference != null && reference.hasWaypoint()) {
-                error(ctx.getSource(), Component.translatable("waypointer.command.error.delete_waypoint_id",
-                        routeId, routeId.substring(0, routeId.indexOf('#'))));
-                return 0;
-            }
-            RouteTargets.Lookup<WaypointGroup> found = targets.route(routeId);
-            if (!found.ok()) {
-                error(ctx.getSource(), found.error());
-                return 0;
-            }
-            WaypointGroup previous = explicitRoute;
-            explicitRoute = found.value();
-            try {
-                return action.run(ctx);
-            } finally {
-                explicitRoute = previous;
-            }
-        });
-        for (var child : node.getChildren()) builder.then(addressedNode(child, wholeRoute));
-        return builder.build();
+    /** The subcommands of {@code /wp route} (the target) and of {@code /wp route <id>}. */
+    private void addRouteSubcommands(ArgumentBuilder<FabricClientCommandSource, ?> command,
+                                     WaypointerWaypointCommands waypoints, boolean addressed) {
+        command.then(waypoints.addCommand(addressed))
+                .then(waypoints.skipCommand(addressed))
+                .then(waypoints.unskipCommand(addressed))
+                .then(waypoints.resetCommand(addressed))
+                .then(literal("rename")
+                        .then(argument("name", StringArgumentType.greedyString())
+                                .executes(on(addressed, (ctx, route) -> runRename(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "name"))))))
+                .then(literal("delete")
+                        .executes(onWholeRoute(addressed, (ctx, route) -> runDelete(ctx.getSource(), route, false)))
+                        .then(literal("confirm").executes(onWholeRoute(addressed,
+                                (ctx, route) -> runDelete(ctx.getSource(), route, true)))))
+                .then(literal("mode")
+                        .then(argument("mode", StringArgumentType.word())
+                                .suggests(suggestions.suggestLoadModes())
+                                .executes(on(addressed, (ctx, route) -> runSetMode(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "mode"))))))
+                .then(literal("radius")
+                        .then(argument("blocks", DoubleArgumentType.doubleArg(
+                                Waypoint.MIN_REACH_RADIUS, Waypoint.MAX_REACH_RADIUS))
+                                .executes(on(addressed, (ctx, route) -> runSetRadius(ctx.getSource(), route,
+                                        DoubleArgumentType.getDouble(ctx, "blocks"))))))
+                .then(literal("icon")
+                        .then(literal("none").executes(on(addressed,
+                                (ctx, route) -> runSetIcon(ctx.getSource(), route, "", false))))
+                        .then(argument("item", StringArgumentType.word())
+                                .suggests(WaypointerRouteCommands::suggestItems)
+                                .executes(on(addressed, (ctx, route) -> runSetIcon(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "item"), false)))
+                                .then(literal("glint").executes(on(addressed, (ctx, route) -> runSetIcon(
+                                        ctx.getSource(), route, StringArgumentType.getString(ctx, "item"), true))))))
+                .then(literal("skipahead")
+                        .executes(on(addressed, (ctx, route) -> runSetSkipAhead(ctx.getSource(), route, "toggle")))
+                        .then(argument("state", StringArgumentType.word())
+                                .suggests(suggestions.suggestToggleStates())
+                                .executes(on(addressed, (ctx, route) -> runSetSkipAhead(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "state"))))))
+                .then(literal("colormode")
+                        .then(argument("mode", StringArgumentType.word())
+                                .suggests(suggestions.suggestColorModes())
+                                .executes(on(addressed, (ctx, route) -> runSetColorMode(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "mode"))))))
+                .then(literal("color")
+                        .then(argument("hex", TokenArgument.token())
+                                .suggests(suggestions.suggestHexColors())
+                                .executes(on(addressed, (ctx, route) -> runSetColor(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "hex"))))))
+                .then(literal("gradient")
+                        .then(argument("start", TokenArgument.token())
+                                .suggests(suggestions.suggestHexColors())
+                                .then(argument("end", TokenArgument.token())
+                                        .suggests(suggestions.suggestHexColors())
+                                        .executes(on(addressed, (ctx, route) -> runSetGradient(ctx.getSource(), route,
+                                                StringArgumentType.getString(ctx, "start"),
+                                                StringArgumentType.getString(ctx, "end")))))))
+                .then(literal("zone")
+                        .then(argument("zone", StringArgumentType.greedyString())
+                                .suggests(suggestions.suggestZoneTargets())
+                                .executes(on(addressed, (ctx, route) -> runSetZone(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "zone"))))))
+                .then(literal("move")
+                        .then(literal("up").executes(on(addressed, (ctx, route) -> runMove(ctx.getSource(), route, -1))))
+                        .then(literal("down").executes(on(addressed, (ctx, route) -> runMove(ctx.getSource(), route, 1)))))
+                .then(literal("folder")
+                        .then(literal("none").executes(on(addressed,
+                                (ctx, route) -> runSetFolder(ctx.getSource(), route, null))))
+                        .then(argument("folder", StringArgumentType.greedyString())
+                                .suggests(suggestions.suggestFolders(false))
+                                .executes(on(addressed, (ctx, route) -> runSetFolder(ctx.getSource(), route,
+                                        StringArgumentType.getString(ctx, "folder"))))));
     }
 
-    int forRoute(FabricClientCommandSource src, String reference, IntSupplier action) {
+    /**
+     * Runs {@code action} with the route the {@code routeId} argument names when {@code addressed},
+     * after reporting a lookup failure; otherwise with null, which means the target route.
+     */
+    Command<FabricClientCommandSource> on(boolean addressed, RouteAction action) {
+        return addressed ? ctx -> withAddressedRoute(ctx, false, action) : ctx -> action.run(ctx, null);
+    }
+
+    /** Like {@link #on}, but refuses a waypoint ID: elsewhere it names its route, too much for deleting one. */
+    private Command<FabricClientCommandSource> onWholeRoute(boolean addressed, RouteAction action) {
+        return addressed ? ctx -> withAddressedRoute(ctx, true, action) : ctx -> action.run(ctx, null);
+    }
+
+    private int withAddressedRoute(CommandContext<FabricClientCommandSource> ctx, boolean wholeRoute,
+                                   RouteAction action) throws CommandSyntaxException {
+        String routeId = RouteTargets.unquote(StringArgumentType.getString(ctx, "routeId"));
+        RouteIds.Reference reference = RouteIds.parse(routeId);
+        if (wholeRoute && reference != null && reference.hasWaypoint()) {
+            error(ctx.getSource(), Component.translatable("waypointer.command.error.delete_waypoint_id",
+                    routeId, routeId.substring(0, routeId.indexOf('#'))));
+            return 0;
+        }
+        RouteTargets.Lookup<WaypointGroup> found = targets.route(routeId);
+        if (!found.ok()) {
+            error(ctx.getSource(), found.error());
+            return 0;
+        }
+        return action.run(ctx, found.value());
+    }
+
+    /** Runs {@code action} on the route {@code reference} names, after reporting a lookup failure. */
+    int withRoute(FabricClientCommandSource src, String reference, ToIntFunction<WaypointGroup> action) {
         RouteTargets.Lookup<WaypointGroup> found = targets.route(reference);
         if (!found.ok()) {
             error(src, found.error());
             return 0;
         }
-        WaypointGroup previous = explicitRoute;
-        explicitRoute = found.value();
-        try {
-            return action.getAsInt();
-        } finally {
-            explicitRoute = previous;
-        }
+        return action.applyAsInt(found.value());
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> folderCommand() {
@@ -236,35 +263,34 @@ final class WaypointerRouteCommands {
                 .then(literal("color")
                         .then(argument("folder", StringArgumentType.string())
                                 .suggests(suggestions.suggestFolders(true))
-                                .then(argument("hex", RouteTokenArgument.token())
+                                .then(argument("hex", TokenArgument.token())
                                         .suggests(suggestions.suggestHexColors())
                                         .executes(ctx -> runFolderColor(ctx.getSource(),
                                                 StringArgumentType.getString(ctx, "folder"),
                                                 StringArgumentType.getString(ctx, "hex"))))))
                 .then(literal("delete")
-                        .then(argument("folder", StringArgumentType.greedyString())
-                                .suggests(suggestions.suggestFolders(false))
+                        .then(argument("folder", StringArgumentType.string())
+                                .suggests(suggestions.suggestFolders(true))
                                 .executes(ctx -> runDeleteFolder(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "folder")))));
+                                        StringArgumentType.getString(ctx, "folder"), false))
+                                .then(literal("confirm").executes(ctx -> runDeleteFolder(ctx.getSource(),
+                                        StringArgumentType.getString(ctx, "folder"), true)))));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> editCommand() {
-        return literal("edit").executes(ctx -> runOpenEditor(ctx.getSource()))
-                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes(true))
-                        .executes(ctx -> forRoute(ctx.getSource(), StringArgumentType.getString(ctx, "route"),
-                                () -> runOpenEditor(ctx.getSource()))));
+        return literal("edit").executes(ctx -> runOpenEditor(ctx.getSource(), null))
+                .then(routeArgument().executes(ctx -> withRoute(ctx.getSource(), routeArg(ctx),
+                        route -> runOpenEditor(ctx.getSource(), route))));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> appearanceCommand(WaypointerWaypointCommands waypoints) {
         return literal("appearance")
-                .executes(ctx -> runOpenAppearance(ctx.getSource()))
+                .executes(ctx -> runOpenAppearance(ctx.getSource(), null))
                 .then(literal("route")
-                        .then(argument("route", StringArgumentType.greedyString())
-                                .suggests(suggestions.suggestRoutes())
-                                .executes(ctx -> runOpenRouteAppearance(ctx.getSource(),
-                                        StringArgumentType.getString(ctx, "route")))))
+                        .then(routeArgument().executes(ctx -> withRoute(ctx.getSource(), routeArg(ctx),
+                                route -> runOpenAppearance(ctx.getSource(), route)))))
                 .then(literal("waypoint")
-                        .then(argument("waypoint", RouteTokenArgument.token())
+                        .then(argument("waypoint", TokenArgument.token())
                                 .suggests(suggestions.suggestWaypointLabels())
                                 .executes(ctx -> waypoints.runOpenAppearance(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "waypoint")))))
@@ -275,7 +301,7 @@ final class WaypointerRouteCommands {
                                 .executes(ctx -> runOpenZoneAppearance(ctx.getSource(),
                                         StringArgumentType.getString(ctx, "zone")))))
                 .then(literal("everywhere").executes(ctx -> {
-                    SettingsScreen.openGlobalAppearance(config);
+                    SettingsScreen.openGlobalAppearance(services);
                     return 1;
                 }));
     }
@@ -293,12 +319,16 @@ final class WaypointerRouteCommands {
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> publishCommand() {
-        return literal("publish").executes(ctx -> runOpenPublish(ctx.getSource()))
-                .then(argument("route", RouteTokenArgument.token()).suggests(suggestions.suggestRoutes(true))
-                        .executes(ctx -> forRoute(ctx.getSource(), StringArgumentType.getString(ctx, "route"),
-                                () -> runOpenPublish(ctx.getSource()))));
+        return literal("publish").executes(ctx -> runOpenPublish(ctx.getSource(), null))
+                .then(routeArgument().executes(ctx -> withRoute(ctx.getSource(), routeArg(ctx),
+                        route -> runOpenPublish(ctx.getSource(), route))));
     }
 
+    LiteralArgumentBuilder<FabricClientCommandSource> clearCommand() {
+        return literal("clear")
+                .executes(ctx -> runClearZone(ctx.getSource(), false))
+                .then(literal("confirm").executes(ctx -> runClearZone(ctx.getSource(), true)));
+    }
 
     int runList(FabricClientCommandSource src) {
         List<WaypointGroup> routes = targets.listed();
@@ -307,8 +337,7 @@ final class WaypointerRouteCommands {
             return 0;
         }
         WaypointGroup target = manager.targetRoute();
-        info(src, Component.translatable("waypointer.command.list.header", targets.zoneName())
-                .withStyle(ChatFormatting.GRAY));
+        info(src, Component.translatable("waypointer.command.list.header", targets.zoneName()));
         for (int i = 0; i < routes.size(); i++) {
             info(src, listRow(i + 1, routes.get(i), routes.get(i) == target));
         }
@@ -319,15 +348,15 @@ final class WaypointerRouteCommands {
         MutableComponent row = Component.literal(target ? " ▶ " : "   ")
                 .withStyle(ChatFormatting.YELLOW);
         row.append(Component.literal(number + ". ").withStyle(ChatFormatting.DARK_GRAY));
+        String id = RouteIds.routeId(route);
         Style nameStyle = Style.EMPTY
                 .withColor(route.enabled() ? ChatFormatting.WHITE : ChatFormatting.GRAY)
-                .withClickEvent(new ClickEvent.RunCommand("/wp target "
-                        + (RouteIds.routeId(route) == null ? number : RouteIds.routeId(route))))
+                .withClickEvent(new ClickEvent.RunCommand(COMMAND_PREFIX + "target "
+                        + (id == null ? number : id)))
                 .withHoverEvent(new HoverEvent.ShowText(Component.translatable(target
                         ? "waypointer.command.list.target_hover"
                         : "waypointer.command.list.pick_hover")));
         row.append(Component.literal(route.name()).withStyle(nameStyle));
-        String id = RouteIds.routeId(route);
         if (id != null) row.append(Component.literal("  " + id).withStyle(ChatFormatting.DARK_GRAY));
         row.append(Component.literal("  ").append(Counts.of(
                 "waypoint", route.size())).withStyle(ChatFormatting.DARK_GRAY));
@@ -355,23 +384,19 @@ final class WaypointerRouteCommands {
     }
 
     int runTarget(FabricClientCommandSource src, String reference) {
-        RouteTargets.Lookup<WaypointGroup> found = targets.route(reference);
-        if (!found.ok()) {
-            error(src, found.error());
-            return 0;
-        }
-        WaypointGroup route = found.value();
-        if (!route.enabled()) {
-            error(src, Component.translatable("waypointer.command.target.hidden", route.name()));
-            return 0;
-        }
-        manager.setRecordingTarget(route);
-        if (manager.recordingTarget() != route) {
-            error(src, Component.translatable("waypointer.command.target.unavailable", route.name()));
-            return 0;
-        }
-        routeSuccess(src, route, Component.translatable("waypointer.command.target.set"));
-        return 1;
+        return withRoute(src, reference, route -> {
+            if (!route.enabled()) {
+                error(src, Component.translatable("waypointer.command.target.hidden", route.name()));
+                return 0;
+            }
+            manager.setRecordingTarget(route);
+            if (manager.recordingTarget() != route) {
+                error(src, Component.translatable("waypointer.command.target.unavailable", route.name()));
+                return 0;
+            }
+            routeSuccess(src, route, Component.translatable("waypointer.command.target.set"));
+            return 1;
+        });
     }
 
     int runTargetAuto(FabricClientCommandSource src) {
@@ -384,7 +409,6 @@ final class WaypointerRouteCommands {
         }
         return 1;
     }
-
 
     int runCreate(FabricClientCommandSource src, String rawName) {
         String name = rawName == null ? "" : rawName.trim();
@@ -403,8 +427,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runRename(FabricClientCommandSource src, String rawName) {
-        WaypointGroup route = targetOrError(src);
+    int runRename(FabricClientCommandSource src, WaypointGroup explicit, String rawName) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         String name = rawName == null ? "" : rawName.trim();
         if (name.isEmpty()) {
@@ -419,32 +443,30 @@ final class WaypointerRouteCommands {
     }
 
     /** {@code /wp remove @mod1}: what {@code /wp route @mod1 delete} does. */
-    int runRemoveRoute(FabricClientCommandSource src, boolean confirmed) {
-        return runDelete(src, confirmed, "/wp remove ", " confirm");
+    int runRemoveRoute(FabricClientCommandSource src, WaypointGroup route, boolean confirmed) {
+        return runDelete(src, route, confirmed, COMMAND_PREFIX + "remove ", " confirm");
     }
 
-    int runDelete(FabricClientCommandSource src, boolean confirmed) {
-        return runDelete(src, confirmed, "/wp route ", " delete confirm");
+    int runDelete(FabricClientCommandSource src, WaypointGroup explicit, boolean confirmed) {
+        return runDelete(src, explicit, confirmed, COMMAND_PREFIX + "route ", " delete confirm");
     }
 
-    private int runDelete(FabricClientCommandSource src, boolean confirmed, String before, String after) {
-        WaypointGroup route = targetOrError(src);
+    private int runDelete(FabricClientCommandSource src, WaypointGroup explicit, boolean confirmed,
+                          String before, String after) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         if (!confirmed) {
             // Name the route in the confirm command: without it the confirm would delete the
             // recording target, which is another route when this one was addressed by ID.
             String id = RouteIds.routeId(route);
-            String confirm = id != null && (explicitRoute != null || route != manager.targetRoute())
-                    ? before + id + after : "/wp route delete confirm";
-            if (explicitRoute != null && id == null) {
+            if (explicit != null && id == null) {
                 error(src, Component.translatable("waypointer.command.error.delete_needs_id", route.name()));
                 return 0;
             }
+            String confirm = id != null && (explicit != null || route != manager.targetRoute())
+                    ? before + id + after : COMMAND_PREFIX + "route delete confirm";
             warn(src, Component.translatable("waypointer.command.route.delete_ask_run",
-                    routeName(route), Counts.of("waypoint", route.size()),
-                    Component.literal(confirm).withStyle(style -> style
-                            .withUnderlined(true)
-                            .withClickEvent(new ClickEvent.SuggestCommand(confirm)))));
+                    routeName(route), Counts.of("waypoint", route.size()), suggestCommand(confirm)));
             return 0;
         }
         manager.remove(route.id());
@@ -453,15 +475,12 @@ final class WaypointerRouteCommands {
     }
 
     int runSetShown(FabricClientCommandSource src, String reference, boolean shown) {
-        WaypointGroup route;
-        if (reference == null) {
-            route = targetOrError(src);
-        } else {
-            RouteTargets.Lookup<WaypointGroup> found = targets.route(reference);
-            if (!found.ok()) error(src, found.error());
-            route = found.value();
-        }
-        if (route == null) return 0;
+        if (reference != null) return withRoute(src, reference, route -> setShown(src, route, shown));
+        WaypointGroup route = routeOrTarget(src, null);
+        return route == null ? 0 : setShown(src, route, shown);
+    }
+
+    private int setShown(FabricClientCommandSource src, WaypointGroup route, boolean shown) {
         setShown(route, shown);
         manager.fireDataChanged();
         routeSuccess(src, route, Component.translatable(shown
@@ -487,14 +506,14 @@ final class WaypointerRouteCommands {
 
     private void setShown(WaypointGroup route, boolean shown) {
         if (route.routeKind() == WaypointGroup.RouteKind.DUNGEON) {
-            DungeonRoomRouteLibrary.setRouteEnabled(manager, WaypointerClient.dungeonConfig(), route, shown);
+            DungeonRoomRouteLibrary.setRouteEnabled(manager, services.dungeonConfig(), route, shown);
         } else {
             route.setEnabled(shown);
         }
     }
 
-    int runSetMode(FabricClientCommandSource src, String rawMode) {
-        WaypointGroup route = targetOrError(src);
+    int runSetMode(FabricClientCommandSource src, WaypointGroup explicit, String rawMode) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         WaypointGroup.LoadMode mode = parseLoadMode(rawMode);
         if (mode == null) {
@@ -510,8 +529,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetRadius(FabricClientCommandSource src, double radius) {
-        WaypointGroup route = targetOrError(src);
+    int runSetRadius(FabricClientCommandSource src, WaypointGroup explicit, double radius) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         route.setCustomRadius(radius);
         changed(route);
@@ -533,8 +552,8 @@ final class WaypointerRouteCommands {
         return builder.buildFuture();
     }
 
-    int runSetIcon(FabricClientCommandSource src, String rawItem, boolean glint) {
-        WaypointGroup route = targetOrError(src);
+    int runSetIcon(FabricClientCommandSource src, WaypointGroup explicit, String rawItem, boolean glint) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         if (rawItem.isEmpty()) {
             route.setIcon(RouteIcon.NONE);
@@ -557,8 +576,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetSkipAhead(FabricClientCommandSource src, String rawState) {
-        WaypointGroup route = targetOrError(src);
+    int runSetSkipAhead(FabricClientCommandSource src, WaypointGroup explicit, String rawState) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Boolean state = parseToggleState(rawState, route.skipAheadEnabled());
         if (state == null) {
@@ -572,8 +591,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetColorMode(FabricClientCommandSource src, String rawMode) {
-        WaypointGroup route = targetOrError(src);
+    int runSetColorMode(FabricClientCommandSource src, WaypointGroup explicit, String rawMode) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         String mode = rawMode == null ? "" : rawMode.trim().toLowerCase(Locale.ROOT);
         String labelKey;
@@ -608,8 +627,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetColor(FabricClientCommandSource src, String rawColor) {
-        WaypointGroup route = targetOrError(src);
+    int runSetColor(FabricClientCommandSource src, WaypointGroup explicit, String rawColor) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Integer color = parseRgb(rawColor);
         if (color == null) {
@@ -625,8 +644,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetGradient(FabricClientCommandSource src, String rawStart, String rawEnd) {
-        WaypointGroup route = targetOrError(src);
+    int runSetGradient(FabricClientCommandSource src, WaypointGroup explicit, String rawStart, String rawEnd) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Integer start = parseRgb(rawStart);
         Integer end = parseRgb(rawEnd);
@@ -645,8 +664,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetZone(FabricClientCommandSource src, String rawZone) {
-        WaypointGroup route = targetOrError(src);
+    int runSetZone(FabricClientCommandSource src, WaypointGroup explicit, String rawZone) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Zone zone = resolveZone(src, rawZone);
         if (zone == null) return 0;
@@ -661,8 +680,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runMove(FabricClientCommandSource src, int delta) {
-        WaypointGroup route = targetOrError(src);
+    int runMove(FabricClientCommandSource src, WaypointGroup explicit, int delta) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         if (!manager.moveGroupBy(route.id(), delta)) {
             error(src, Component.translatable("waypointer.command.route.move_blocked"));
@@ -677,8 +696,8 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runSetFolder(FabricClientCommandSource src, String reference) {
-        WaypointGroup route = targetOrError(src);
+    int runSetFolder(FabricClientCommandSource src, WaypointGroup explicit, String reference) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         if (reference == null) {
             if (!manager.removeGroupFromFolder(route.id())) {
@@ -704,19 +723,13 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> clearCommand() {
-        return literal("clear")
-                .executes(ctx -> runClearZone(ctx.getSource(), false))
-                .then(literal("confirm").executes(ctx -> runClearZone(ctx.getSource(), true)));
-    }
-
     int runClearZone(FabricClientCommandSource src, boolean confirmed) {
         Zone zone = manager.currentZone();
         if (zone == null) {
             error(src, Component.translatable("waypointer.command.error.no_zone"));
             return 0;
         }
-        List<WaypointGroup> here = targets.listed();
+        List<WaypointGroup> here = targets.zoneRoutes();
         if (here.isEmpty()) {
             info(src, Component.translatable("waypointer.command.clear.empty", zone.displayName()));
             return 0;
@@ -732,14 +745,17 @@ final class WaypointerRouteCommands {
         return cleared;
     }
 
+    /**
+     * Deletes the saved routes {@code /wp list} shows for this zone and its shared zone, in one
+     * change. Temporary and runtime-only routes stay, and so does a pinned target from elsewhere.
+     */
     static int clearCurrentZoneGroups(ActiveGroupManager manager, boolean confirmed) {
         Zone zone = manager.currentZone();
         if (!confirmed || zone == null) return 0;
-        List<WaypointGroup> here = new RouteTargets(manager).listed();
+        List<WaypointGroup> here = new RouteTargets(manager).zoneRoutes();
         manager.removeAll(here.stream().map(WaypointGroup::id).toList());
         return here.size();
     }
-
 
     int runCreateFolder(FabricClientCommandSource src, String rawName) {
         String name = RouteTargets.unquote(rawName);
@@ -796,49 +812,43 @@ final class WaypointerRouteCommands {
         return 1;
     }
 
-    int runDeleteFolder(FabricClientCommandSource src, String reference) {
-        RouteTargets.Lookup<RouteFolder> folder = targets.folder(reference);
+    /** Deleting needs the folder's whole name, not a prefix, and a confirm like every other delete. */
+    int runDeleteFolder(FabricClientCommandSource src, String reference, boolean confirmed) {
+        RouteTargets.Lookup<RouteFolder> folder = targets.folderByExactName(reference);
         if (!folder.ok()) {
             error(src, folder.error());
             return 0;
         }
+        String name = folder.value().name();
+        if (!confirmed) {
+            String confirm = COMMAND_PREFIX + "folder delete "
+                    + StringArgumentType.escapeIfRequired(name) + " confirm";
+            warn(src, Component.translatable("waypointer.command.folder.delete_ask", name,
+                    suggestCommand(confirm)));
+            return 0;
+        }
         if (!manager.deleteFolder(folder.value().id())) {
-            error(src, Component.translatable("waypointer.command.error.folder_delete",
-                    folder.value().name()));
+            error(src, Component.translatable("waypointer.command.error.folder_delete", name));
             return 0;
         }
         manager.fireDataChanged();
-        success(src, Component.translatable("waypointer.command.folder.deleted", folder.value().name()));
+        success(src, Component.translatable("waypointer.command.folder.deleted", name));
         return 1;
     }
 
-
-    int runOpenEditor(FabricClientCommandSource src) {
-        WaypointGroup route = targetOrError(src);
+    int runOpenEditor(FabricClientCommandSource src, WaypointGroup explicit) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Minecraft client = Minecraft.getInstance();
         client.execute(() -> MinecraftCompat.setScreen(client, new GroupEditScreen(
-                new WaypointerScreen(manager, config), manager, config, route)));
+                new WaypointerScreen(services), services, route)));
         return 1;
     }
 
-    int runOpenAppearance(FabricClientCommandSource src) {
-        WaypointGroup route = targetOrError(src);
+    int runOpenAppearance(FabricClientCommandSource src, WaypointGroup explicit) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
-        if (!SettingsScreen.openRouteAppearance(manager, config, route)) {
-            error(src, Component.translatable("waypointer.screen.group_edit.menu.appearance.room_copy"));
-            return 0;
-        }
-        return 1;
-    }
-
-    int runOpenRouteAppearance(FabricClientCommandSource src, String reference) {
-        RouteTargets.Lookup<WaypointGroup> found = targets.route(reference);
-        if (!found.ok()) {
-            error(src, found.error());
-            return 0;
-        }
-        if (!SettingsScreen.openRouteAppearance(manager, config, found.value())) {
+        if (!SettingsScreen.openRouteAppearance(services, route)) {
             error(src, Component.translatable("waypointer.screen.group_edit.menu.appearance.room_copy"));
             return 0;
         }
@@ -869,26 +879,21 @@ final class WaypointerRouteCommands {
                     reference == null || reference.isBlank() ? targets.zoneName() : Component.literal(reference)));
             return 0;
         }
-        SettingsScreen.openZoneAppearance(config, key);
+        SettingsScreen.openZoneAppearance(services, key);
         return 1;
     }
 
-    int runOpenPublish(FabricClientCommandSource src) {
-        WaypointGroup route = targetOrError(src);
+    int runOpenPublish(FabricClientCommandSource src, WaypointGroup explicit) {
+        WaypointGroup route = routeOrTarget(src, explicit);
         if (route == null) return 0;
         Minecraft client = Minecraft.getInstance();
-        client.execute(() -> RoutePublishScreen.open(null, config, route));
+        client.execute(() -> RoutePublishScreen.open(null, services, route));
         return 1;
     }
 
-
-    /** The route this command names by ID, or null when it means the target. */
-    WaypointGroup explicitRoute() {
-        return explicitRoute;
-    }
-
-    WaypointGroup targetOrError(FabricClientCommandSource src) {
-        if (explicitRoute != null) return explicitRoute;
+    /** {@code explicit} when a command named a route, otherwise the target route or an error. */
+    WaypointGroup routeOrTarget(FabricClientCommandSource src, WaypointGroup explicit) {
+        if (explicit != null) return explicit;
         RouteTargets.Lookup<WaypointGroup> target = targets.targetOrError();
         if (!target.ok()) error(src, target.error());
         return target.value();
@@ -950,19 +955,11 @@ final class WaypointerRouteCommands {
     }
 
     static Integer parseRgb(String rawColor) {
-        if (rawColor == null) return null;
-        String cleaned = rawColor.trim();
-        if (cleaned.startsWith("#")) cleaned = cleaned.substring(1);
-        if (cleaned.startsWith("0x") || cleaned.startsWith("0X")) cleaned = cleaned.substring(2);
-        if (cleaned.length() != 6 || cleaned.charAt(0) == '+' || cleaned.charAt(0) == '-') return null;
-        try {
-            return Integer.parseInt(cleaned, 16) & 0xFFFFFF;
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        OptionalInt rgb = HexColor.parseRgb(rawColor);
+        return rgb.isPresent() ? rgb.getAsInt() : null;
     }
 
     static String formatRgb(int color) {
-        return String.format(Locale.ROOT, "#%06X", color & 0xFFFFFF);
+        return HexColor.format(color);
     }
 }

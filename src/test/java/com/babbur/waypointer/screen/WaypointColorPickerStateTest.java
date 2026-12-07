@@ -21,7 +21,7 @@ class WaypointColorPickerStateTest {
     }
 
     @Test
-    void uncheckedOptionChangesOnlyTheSelectedMainWaypoint() {
+    void uncheckedOptionLocksOnlyTheMainAndGradientSubwaypointsFollowIt() {
         WaypointGroup group = routeWithSubwaypoints();
         int[] before = colours(group);
         WaypointColorPickerState state = WaypointColorPickerState.forTarget(group, 0);
@@ -30,8 +30,8 @@ class WaypointColorPickerStateTest {
 
         assertEquals(WaypointGroup.GradientMode.AUTO, group.gradientMode(), "a gradient route stays a gradient");
         assertEquals(0x8844CC, group.get(0).color());
-        assertEquals(before[1], group.get(1).color());
-        assertEquals(before[2], group.get(2).color());
+        assertEquals(0x8844CC, group.get(1).color());
+        assertEquals(0x8844CC, group.get(2).color());
         assertEquals(before[3], group.get(3).color());
         assertTrue(group.get(0).hasFlag(Waypoint.FLAG_LOCKED_COLOR));
         assertFalse(group.get(1).hasFlag(Waypoint.FLAG_LOCKED_COLOR));

@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "สืบทอด",
   "waypointer.screen.appearance.inherit.tooltip": "ตั้งที่นี่ คลิกเพื่อใช้ %1$s จาก %2$s",
   "waypointer.screen.appearance.reset": "รีเซตรูปลักษณ์",
-  "waypointer.screen.appearance.reset.confirm": "คลิกอีกครั้งเพื่อรีเซต",
   "waypointer.screen.appearance.editing": "กำลังแก้ไข: %s",
   "waypointer.screen.appearance.everywhere": "ทุกที่",
   "waypointer.screen.appearance.set_count": "ตั้งแล้ว %s",

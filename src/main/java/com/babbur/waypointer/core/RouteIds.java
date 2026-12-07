@@ -1,10 +1,14 @@
 package com.babbur.waypointer.core;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -17,6 +21,11 @@ import java.util.regex.Pattern;
  * suffixes follow the editor's current numbering. {@code @1} and {@code @1#15} leave the zone
  * out and mean the zone the player is in. {@code @mod} and {@code @mod#5} leave the number out and
  * mean the zone's only route, or its only shown one.
+ *
+ * <p>An unlisted zone whose own ID is already a short name (a crafted import's zone {@code mod})
+ * gets a number added ({@code @mod-2:1}), so its routes never share an ID with the listed zone's.
+ * An unlisted zone that would run into a listed name ({@code f} route 7 as {@code @f7}) takes the
+ * colon form ({@code @f:7}).
  */
 public final class RouteIds {
 
@@ -263,6 +272,12 @@ public final class RouteIds {
     private static final Map<String, String> SHORT_NAMES = merged(ZONES, ROOMS);
     private static final Map<String, String> ZONE_BY_SHORT_NAME = reversed(SHORT_NAMES);
 
+    /** Added to an unlisted zone's ID when that ID is already taken as a name. */
+    private static final String TAKEN_SUFFIX = "-2";
+
+    /** Names that a route number turns into a listed name: {@code f} (f7), {@code mstop} (mstop1). */
+    private static final Set<String> NUMBERED_STEMS = numberedStems();
+
     private RouteIds() {}
 
     /**
@@ -300,14 +315,31 @@ public final class RouteIds {
     /** The short name for a zone or dungeon room, or the zone ID itself when it has none. */
     public static String shortName(String zoneId) {
         String canonical = Zone.canonicalId(zoneId);
-        return SHORT_NAMES.getOrDefault(canonical, canonical);
+        String listed = SHORT_NAMES.get(canonical);
+        if (listed != null) return listed;
+        return isTaken(canonical) ? canonical + TAKEN_SUFFIX : canonical;
     }
 
     /** The zone ID a short name stands for; a full zone ID also works. */
     public static String zoneId(String shortName) {
         String key = shortName == null ? "" : shortName.trim().toLowerCase(Locale.ROOT);
         String zone = ZONE_BY_SHORT_NAME.get(key);
-        return zone != null ? zone : Zone.canonicalId(key);
+        if (zone != null) return zone;
+        if (key.endsWith(TAKEN_SUFFIX)) {
+            String stem = key.substring(0, key.length() - TAKEN_SUFFIX.length());
+            if (isTaken(stem)) return stem;
+        }
+        return Zone.canonicalId(key);
+    }
+
+    /**
+     * Whether an unlisted zone's ID cannot be its own name: it is a listed short name, or one
+     * with the suffix already added ({@code mod-2} is the crafted zone {@code mod}'s name).
+     */
+    private static boolean isTaken(String name) {
+        if (ZONE_BY_SHORT_NAME.containsKey(name)) return true;
+        return name.endsWith(TAKEN_SUFFIX)
+                && isTaken(name.substring(0, name.length() - TAKEN_SUFFIX.length()));
     }
 
     public static String routeId(WaypointGroup group) {
@@ -325,7 +357,9 @@ public final class RouteIds {
     public static String routePrefix(String zoneShortName) {
         String zone = zoneShortName == null ? "" : zoneShortName;
         if (zone.isEmpty()) return "@";
-        return Character.isDigit(zone.charAt(zone.length() - 1)) ? "@" + zone + ":" : "@" + zone;
+        boolean colon = Character.isDigit(zone.charAt(zone.length() - 1))
+                || NUMBERED_STEMS.contains(zone);
+        return colon ? "@" + zone + ":" : "@" + zone;
     }
 
     /** The route ID prefix for a zone ID, as {@link #routePrefix(String)} gives for its short name. */
@@ -443,6 +477,18 @@ public final class RouteIds {
 
     static Map<String, String> roomShortNames() {
         return ROOMS;
+    }
+
+    private static Set<String> numberedStems() {
+        Set<String> stems = new HashSet<>();
+        List<String> names = new ArrayList<>(SHORT_NAMES.keySet());
+        names.addAll(SHORT_NAMES.values());
+        for (String name : names) {
+            int end = name.length();
+            while (end > 0 && Character.isDigit(name.charAt(end - 1))) end--;
+            if (end > 0 && end < name.length()) stems.add(name.substring(0, end));
+        }
+        return Collections.unmodifiableSet(stems);
     }
 
     private static Map<String, String> linked(String... pairs) {

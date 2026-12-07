@@ -76,14 +76,23 @@ public final class HappySnowmanSession {
 
     private static void ensureLoaded() {
         if (textureRegistered) return;
+        NativeImage image;
         try {
-            NativeImage image = NativeImage.read(Base64.getDecoder().decode(SKIN_PNG));
-            facePaint = facePaint(image);
-            Minecraft.getInstance().getTextureManager().register(
-                    SKIN_ID, new DynamicTexture(() -> "happy_snowman", image));
-            textureRegistered = true;
+            image = NativeImage.read(Base64.getDecoder().decode(SKIN_PNG));
         } catch (IOException e) {
             throw new IllegalStateException("Unable to load the happy snowman skin", e);
+        }
+        DynamicTexture texture = null;
+        try {
+            facePaint = facePaint(image);
+            texture = new DynamicTexture(() -> "happy_snowman", image);
+            Minecraft.getInstance().getTextureManager().register(SKIN_ID, texture);
+            textureRegistered = true;
+        } catch (RuntimeException failure) {
+            // Nothing owns the image (or the texture around it) until it is registered.
+            if (texture != null) texture.close();
+            image.close();
+            throw failure;
         }
     }
 

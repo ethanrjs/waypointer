@@ -1,6 +1,5 @@
 package com.babbur.waypointer;
 
-import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -8,7 +7,6 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.screens.ChatScreen;
 
 @SuppressWarnings("UnstableApiUsage")
 final class CommandSmokeTest {
@@ -16,7 +14,7 @@ final class CommandSmokeTest {
     private CommandSmokeTest() {}
 
     static void run(ClientGameTestContext context) {
-        ActiveGroupManager manager = WaypointerClient.manager();
+        ActiveGroupManager manager = GameTestServices.live().manager();
         context.runOnClient(client -> {
             wp(client, "route new Command smoke");
             WaypointGroup route = target(manager, "Command smoke");
@@ -67,12 +65,8 @@ final class CommandSmokeTest {
 
             wp(client, "list");
             wp(client, "waypoints");
-            MinecraftCompat.setScreen(client, new ChatScreen("", false));
         });
-        context.waitTicks(5);
-        context.takeScreenshot("commands-chat");
         context.runOnClient(client -> {
-            MinecraftCompat.setScreen(client, null);
             WaypointGroup route = target(manager, "Command smoke");
             manager.setRecordingTarget(route);
             wp(client, "route delete confirm");

@@ -51,6 +51,17 @@ class DungeonStateTrackerTest {
         assertEquals(2, seen.size());
     }
 
+    @Test
+    void disconnectingEndsTheRun() {
+        DungeonStateTracker tracker = tracker();
+        AtomicInteger resets = new AtomicInteger();
+        tracker.addRunResetListener(resets::incrementAndGet);
+
+        tracker.onDisconnect();
+
+        assertEquals(1, resets.get());
+    }
+
     private static DungeonStateTracker tracker() {
         return new DungeonStateTracker(new ActiveGroupManager(), new DungeonConfig());
     }

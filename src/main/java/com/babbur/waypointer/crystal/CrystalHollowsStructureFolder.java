@@ -1,19 +1,22 @@
 package com.babbur.waypointer.crystal;
 
 import java.util.ArrayList;
-import java.util.EnumMap;
 import java.util.List;
-import java.util.Map;
 
+/**
+ * Plans the generated "Structures" folder: one group per sighting plus the optional nucleus
+ * group. Plans carry ids and positions only; the client names them in the player's language.
+ */
 public final class CrystalHollowsStructureFolder {
 
     public static final String FOLDER_ID = "crystal_hollows:structures";
     public static final String GROUP_PREFIX = "crystal_hollows:structure:";
     public static final String ZONE_ID = "crystal_hollows";
     public static final int FOLDER_COLOR = 0x55FFFF;
+    private static final String NUCLEUS_GROUP_SUFFIX = "nucleus";
 
-    public record PlannedWaypoint(String name, CrystalHollowsPosition position, int color) {}
-    public record PlannedGroup(String id, String structureId, String name,
+    public record PlannedWaypoint(CrystalHollowsPosition position, int color) {}
+    public record PlannedGroup(String id, String structureId,
                                List<PlannedWaypoint> waypoints, int instance,
                                boolean approximate,
                                List<CrystalHollowsStructure> candidates,
@@ -26,50 +29,51 @@ public final class CrystalHollowsStructureFolder {
 
     private CrystalHollowsStructureFolder() {}
 
+    /** Plans with instances numbered by their order in {@code sightings}. */
     public static List<PlannedGroup> plan(List<StructureSighting> sightings,
                                           boolean showRough, boolean includeNucleus) {
-        Map<CrystalHollowsStructure, Integer> instances =
-                new EnumMap<>(CrystalHollowsStructure.class);
+        return plan(sightings, showRough, includeNucleus, new CrystalHollowsInstanceNumbers());
+    }
+
+    /** Plans with instance numbers that stay with their instance across calls. */
+    public static List<PlannedGroup> plan(List<StructureSighting> sightings,
+                                          boolean showRough, boolean includeNucleus,
+                                          CrystalHollowsInstanceNumbers numbering) {
+        int[] instances = numbering.assign(sightings);
         List<PlannedGroup> groups = new ArrayList<>();
-        for (StructureSighting sighting : sightings) {
-            CrystalHollowsStructure structure = sighting.structure();
-            int instance = instances.merge(structure, 1, Integer::sum);
+        for (int index = 0; index < sightings.size(); index++) {
+            StructureSighting sighting = sightings.get(index);
             if (!showRough && sighting.approximate()) continue;
-            String suffix = structure.multiInstance() && instance > 1 ? ":" + instance : "";
-            String number = structure.multiInstance() && instance > 1 ? " #" + instance : "";
-            String label = label(sighting) + number;
-            groups.add(new PlannedGroup(GROUP_PREFIX + structure.id() + suffix,
-                    structure.id(), label,
-                    List.of(new PlannedWaypoint(label, sighting.position(), structure.rgb())),
-                    instance, sighting.approximate(),
-                    sighting.candidates(), false));
+            CrystalHollowsStructure structure = sighting.structure();
+            int instance = instances[index];
+            groups.add(new PlannedGroup(groupId(structure, instance), structure.id(),
+                    List.of(new PlannedWaypoint(sighting.position(), structure.rgb())),
+                    instance, sighting.approximate(), sighting.candidates(), false));
         }
         if (includeNucleus) groups.add(nucleusGroup());
         return List.copyOf(groups);
     }
 
-    private static PlannedGroup nucleusGroup() {
-        List<PlannedWaypoint> waypoints = new ArrayList<>();
-        waypoints.add(new PlannedWaypoint("Crystal Nucleus",
-                new CrystalHollowsPosition(513, 107, 513),
-                CrystalHollowsStructure.CRYSTAL_NUCLEUS.rgb()));
-        for (CrystalHollowsGeometry.Entrance entrance : CrystalHollowsGeometry.NUCLEUS_ENTRANCES) {
-            waypoints.add(new PlannedWaypoint(entrance.displayName(), entrance.position(),
-                    CrystalHollowsStructure.CRYSTAL_NUCLEUS.rgb()));
-        }
-        return new PlannedGroup(GROUP_PREFIX + "nucleus", CrystalHollowsStructure.CRYSTAL_NUCLEUS.id(),
-                "Crystal Nucleus", waypoints, 1, false, List.of(), true);
+    /** The group id of one instance; {@link #referenceForGroup} reads it back. */
+    public static String groupId(CrystalHollowsStructure structure, int instance) {
+        return GROUP_PREFIX + new CrystalHollowsSightingSelector.Selection(structure, instance).reference();
     }
 
-    private static String label(StructureSighting sighting) {
-        if (sighting.structure() == CrystalHollowsStructure.WISHING_TARGET) {
-            if (sighting.candidates().isEmpty()) return "Compass target: Unknown";
-            return "Compass target: " + String.join(" / ", sighting.candidates().stream()
-                    .map(CrystalHollowsStructure::displayName).toList());
+    /** The structure reference ("fairy_grotto:2") a generated group stands for, or null. */
+    public static String referenceForGroup(String groupId) {
+        if (groupId == null || !groupId.startsWith(GROUP_PREFIX)) return null;
+        String suffix = groupId.substring(GROUP_PREFIX.length());
+        return NUCLEUS_GROUP_SUFFIX.equals(suffix) ? CrystalHollowsStructure.CRYSTAL_NUCLEUS.id() : suffix;
+    }
+
+    private static PlannedGroup nucleusGroup() {
+        int color = CrystalHollowsStructure.CRYSTAL_NUCLEUS.rgb();
+        List<PlannedWaypoint> waypoints = new ArrayList<>();
+        waypoints.add(new PlannedWaypoint(CrystalHollowsGeometry.NUCLEUS_CENTRE_BLOCK, color));
+        for (CrystalHollowsGeometry.Entrance entrance : CrystalHollowsGeometry.NUCLEUS_ENTRANCES) {
+            waypoints.add(new PlannedWaypoint(entrance.position(), color));
         }
-        String suffix = sighting.approximate()
-                ? " (approx.)"
-                : "";
-        return sighting.structure().displayName() + suffix;
+        return new PlannedGroup(GROUP_PREFIX + NUCLEUS_GROUP_SUFFIX,
+                CrystalHollowsStructure.CRYSTAL_NUCLEUS.id(), waypoints, 1, false, List.of(), true);
     }
 }

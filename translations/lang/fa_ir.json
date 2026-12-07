@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "ارث‌بری",
   "waypointer.screen.appearance.inherit.tooltip": "اینجا تنظیم شده. برای استفاده از %1$s از %2$s کلیک کنید.",
   "waypointer.screen.appearance.reset": "بازنشانی ظاهر",
-  "waypointer.screen.appearance.reset.confirm": "برای بازنشانی دوباره کلیک کنید",
   "waypointer.screen.appearance.editing": "ویرایش: %s",
   "waypointer.screen.appearance.everywhere": "همه‌جا",
   "waypointer.screen.appearance.set_count": "%s تنظیم",

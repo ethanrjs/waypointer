@@ -19,7 +19,7 @@ class IconsTest {
 
     @Test
     void enumOrderMatchesTheDrawnIconSheet() throws Exception {
-        List<String> drawn = Files.readAllLines(Path.of("tools/icons/icon-names.txt")).stream()
+        List<String> drawn = Files.readAllLines(Path.of(System.getProperty("waypointer.projectDir", "."), "tools/icons/icon-names.txt")).stream()
                 .filter(line -> !line.isBlank()).toList();
         List<String> code = Arrays.stream(Icons.Icon.values())
                 .map(icon -> icon.name().toLowerCase(Locale.ROOT)).toList();
@@ -28,7 +28,7 @@ class IconsTest {
 
     @Test
     void atlasHoldsEveryIconInSixteenPixelCells() throws Exception {
-        var image = ImageIO.read(Path.of("src/main/resources/assets/waypointer/textures/gui/icons.png").toFile());
+        var image = ImageIO.read(Path.of(System.getProperty("waypointer.projectDir", "."), "src/main/resources/assets/waypointer/textures/gui/icons.png").toFile());
         int rows = (Icons.Icon.values().length + 15) / 16;
         assertEquals(16 * Icons.SIZE, image.getWidth());
         assertEquals(rows * Icons.SIZE, image.getHeight());

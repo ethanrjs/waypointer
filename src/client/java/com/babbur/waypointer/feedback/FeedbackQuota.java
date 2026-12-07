@@ -5,17 +5,19 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import net.fabricmc.loader.api.FabricLoader;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.function.Supplier;
 
 public final class FeedbackQuota {
     public static final int DAILY_LIMIT = 20;
-
-    private static volatile FeedbackQuota shared;
+    /** The file holds a date and a number; anything larger is not ours to read on the client thread. */
+    private static final long MAX_FILE_BYTES = 4 * 1024;
 
     private final Path file;
     private final Supplier<LocalDate> today;
@@ -29,14 +31,14 @@ public final class FeedbackQuota {
     }
 
     public static FeedbackQuota shared() {
-        FeedbackQuota quota = shared;
-        if (quota == null) {
-            quota = new FeedbackQuota(FabricLoader.getInstance().getConfigDir()
-                    .resolve(Waypointer.MOD_ID).resolve("feedback-quota.json"),
-                    () -> LocalDate.now(ZoneOffset.UTC));
-            shared = quota;
-        }
-        return quota;
+        return Shared.QUOTA;
+    }
+
+    /** Created on first use, once: class initialisation is the lock. */
+    private static final class Shared {
+        private static final FeedbackQuota QUOTA = new FeedbackQuota(FabricLoader.getInstance().getConfigDir()
+                .resolve(Waypointer.MOD_ID).resolve("feedback-quota.json"),
+                () -> LocalDate.now(ZoneOffset.UTC));
     }
 
     public synchronized int sentToday() {
@@ -73,6 +75,7 @@ public final class FeedbackQuota {
     private void load() {
         if (file == null || !Files.isRegularFile(file)) return;
         try {
+            if (Files.size(file) > MAX_FILE_BYTES) return;
             JsonObject root = JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
                     .getAsJsonObject();
             day = root.has("day") ? root.get("day").getAsString() : "";
@@ -92,7 +95,14 @@ public final class FeedbackQuota {
         try {
             Path parent = file.getParent();
             if (parent != null) Files.createDirectories(parent);
-            Files.writeString(file, root + System.lineSeparator(), StandardCharsets.UTF_8);
+            // Written beside the file and moved over it: a crash mid-write must not reset the count.
+            Path temporary = file.resolveSibling(file.getFileName() + ".tmp");
+            Files.writeString(temporary, root + System.lineSeparator(), StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (IOException plainMoveOnly) {
+                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
+            }
         } catch (Exception failure) {
             Waypointer.LOGGER.warn("Could not save the feedback quota", failure);
         }

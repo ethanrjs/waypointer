@@ -198,6 +198,25 @@ public final class ReachableConfigs {
         return out;
     }
 
+    /** Every style property a renderer can read: the result of each {@link ResolvedStyle} getter. */
+    public static Map<String, Object> observeStyle(ResolvedStyle style) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        Method[] methods = ResolvedStyle.class.getMethods();
+        Arrays.sort(methods, Comparator.comparing(Method::getName));
+        for (Method method : methods) {
+            if (Modifier.isStatic(method.getModifiers()) || method.getParameterCount() != 0) continue;
+            if (NOT_OBSERVED.contains(method.getName())) continue;
+            try {
+                Object value = method.invoke(style);
+                if (value instanceof Double d && d == 0.0) value = 0.0;
+                out.put(method.getName(), value);
+            } catch (ReflectiveOperationException failure) {
+                throw new AssertionError(method.getName(), failure);
+            }
+        }
+        return out;
+    }
+
     public static JsonElement without(JsonObject json, String... keys) {
         JsonObject copy = json.deepCopy();
         for (String key : keys) copy.remove(key);

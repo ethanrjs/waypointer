@@ -19,7 +19,7 @@ Fabric mod for Hypixel Skyblock that aims to be the best possible waypoint manag
 - Works with shaders
 - ...and so much more!
 
-Supports ALL waypoint mods! (i think)
+Imports waypoints from basically every other waypoint mod (Skytils, Skyblocker, SkyHanni, Odin, ColeWeight, Soopy, Firmament, SkySoft) and exports to most of them too.
 
 ## Community routes
 
@@ -34,19 +34,46 @@ This mod interoperates with the Skyblocker API and has safeguards to prevent abu
 
 ## Requirements
 
-- Minecraft 26.1.x -> 26.3
+- Minecraft 26.2 -> 26.3
 - Java 25+
-- Fabric Loader 0.19.3+
+- Fabric Loader 0.18.4+
 - [Fabric API](https://modrinth.com/mod/fabric-api):
-  - Minecraft 26.1.x: a compatible 26.1.x release (the build target uses 0.154.2+26.1.2)
-  - Minecraft 26.2: 0.154.2+26.2 or newer compatible 26.2 release
-  - Minecraft 26.3: 0.162.0+26.3 or newer compatible 26.3 release
+  - Minecraft 26.2: 0.152.1+26.2 or newer
+  - Minecraft 26.3: 0.162.0+26.3 or newer
 - [Hypixel Mod API](https://modrinth.com/mod/hypixel-mod-api) 1.0.2+
 
-Building
-```powersh
-./gradlew buildAllTargets
+## Building
+
+Supported Minecraft versions live in `gradle/minecraft-targets.json`. The first entry is the default target.
+
+```sh
+./gradlew build                            # default target
+./gradlew build -Pminecraft_version=26.3   # one other target
+./gradlew buildAllTargets                  # every target, one after another
 ```
+
+Each non-default target builds into `build/mc<version>/` so targets do not overwrite each other's jars or reports.
+`buildAllTargets` runs the full test suite on the default target and only the tests that touch client or
+version-specific code on the others (`-PtestScope=target`).
+
+For targets that use the renderpearl render API (26.3), the client, test and gametest sources are compiled from a
+copy under `build/mc<version>/generated/relocated-sources/` with the moved `com.mojang.blaze3d` packages rewritten.
+The copy keeps every line in place, so a compiler error at `build/mc26.3/generated/relocated-sources/client/X.java:120`
+is line 120 of `src/client/java/X.java`. Its shaders and access widener are generated the same way from the
+`src/main/resources` copies. Code only one version needs lives in `src/client-<version>`, `src/test-<version>` and
+`src/gametest-<version>`.
+
+Dependencies are checked against the SHA-256 sums in `gradle/verification-metadata.xml`. After changing a
+dependency or a target, refresh it on both targets (the `-PshaderPack` zip only pulls in the shader-test mods):
+
+```sh
+./gradlew --write-verification-metadata sha256 build compileGametestJava resolveAllDependencies -PshaderPack=<any.zip>
+./gradlew --write-verification-metadata sha256 build compileGametestJava resolveAllDependencies -PshaderPack=<any.zip> \
+  -Pminecraft_version=26.3 -PtestScope=target
+```
+
+The Minecraft jars Loom builds locally (`net.minecraft:minecraft-*`) and IDE sources and javadoc jars are trusted
+without sums.
 
 ## License
 

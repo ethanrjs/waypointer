@@ -1,11 +1,11 @@
 package com.babbur.waypointer.dungeon;
 
+import java.util.function.BooleanSupplier;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
-import com.babbur.waypointer.input.WaypointRepositionMode;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.phys.Vec3;
 
@@ -19,12 +19,21 @@ public final class DungeonRoomRouteSync {
     private final ActiveGroupManager manager;
     private final DungeonStateTracker tracker;
     private final DungeonConfig config;
+    private final BooleanSupplier editModeOn;
     private final Consumer<DungeonRoom> roomListener = this::onRoomChanged;
     private final Consumer<Zone> zoneListener = this::onZoneChanged;
     private final Runnable syncListener = this::syncCurrentRoom;
+    /** A new dungeon world starts every room afresh, even a room at the same place as before. */
+    private final Runnable runResetListener = this::removeGeneratedGroups;
     private boolean syncing;
     private String selectedPhysicalRoomKey;
     private String selectedSourceGroupId;
+    private Projected projected;
+
+    /** What the generated group was last built from; an unchanged input needs no rebuild. */
+    private record Projected(DungeonRoom room, DungeonRoomRouteProjection.SourceState source,
+                             Object paint, int visibleSecretStages, boolean editMode,
+                             WaypointGroup group) {}
 
     private static final List<DungeonRoomRouteSync> INSTALLED = new ArrayList<>();
     private static int batchDepth;
@@ -47,18 +56,21 @@ public final class DungeonRoomRouteSync {
     }
 
     public DungeonRoomRouteSync(ActiveGroupManager manager, DungeonStateTracker tracker) {
-        this(manager, tracker, null);
+        this(manager, tracker, null, () -> false);
     }
 
+    /** {@code editModeOn} tells whether edit mode is on, which shows every secret stage. */
     public DungeonRoomRouteSync(ActiveGroupManager manager, DungeonStateTracker tracker,
-                                DungeonConfig config) {
+                                DungeonConfig config, BooleanSupplier editModeOn) {
         this.manager = manager;
         this.tracker = tracker;
         this.config = config;
+        this.editModeOn = editModeOn;
     }
 
     public void install() {
         tracker.addRoomListener(roomListener);
+        tracker.addRunResetListener(runResetListener);
         manager.addZoneListener(zoneListener);
         manager.addDataListener(syncListener);
         if (config != null) config.addChangeListener(syncListener);
@@ -69,14 +81,14 @@ public final class DungeonRoomRouteSync {
     public void uninstall() {
         INSTALLED.remove(this);
         tracker.removeRoomListener(roomListener);
+        tracker.removeRunResetListener(runResetListener);
         manager.removeZoneListener(zoneListener);
         manager.removeDataListener(syncListener);
         if (config != null) config.removeChangeListener(syncListener);
     }
 
     private void onZoneChanged(Zone zone) {
-        if (!DungeonRoomZoneBridge.isBroadDungeonZone(zone)
-                && !DungeonRoomZoneBridge.isRoomZone(zone)) {
+        if (!DungeonRoomZoneBridge.isDungeonContextZone(zone)) {
             removeGeneratedGroups();
             return;
         }
@@ -118,12 +130,21 @@ public final class DungeonRoomRouteSync {
 
         WaypointGroup userRoute = firstUserRouteGroup(room);
         if (userRoute != null) {
-            WaypointGroup existing = manager.get(generatedId);
+            DungeonRoomRouteProjection.SourceState source =
+                    DungeonRoomRouteProjection.SourceState.of(userRoute);
+            int stages = visibleSecretStages();
+            boolean editMode = editModeOn.getAsBoolean();
+            if (projected != null && projected.room().equals(room) && projected.source().equals(source)
+                    && projected.paint() == userRoute.paint()
+                    && projected.visibleSecretStages() == stages && projected.editMode() == editMode
+                    && manager.get(generatedId) == projected.group()) {
+                return;
+            }
             WaypointGroup next = DungeonRoomRouteProjection.transformedRouteGroupForRoom(
-                    room, userRoute, visibleSecretStages());
-            next.setShowAllWaypoints(
-                    WaypointRepositionMode.isEditModeEnabled());
+                    room, userRoute, stages);
+            next.setShowAllWaypoints(editMode);
             replaceGeneratedGroup(generatedId, next);
+            projected = new Projected(room, source, userRoute.paint(), stages, editMode, next);
             return;
         }
 
@@ -257,6 +278,7 @@ public final class DungeonRoomRouteSync {
     }
 
     private void removeGeneratedGroups() {
+        projected = null;
         List<String> ids = new ArrayList<>();
         for (WaypointGroup group : manager.allGroups()) {
             if (DungeonRoomRouteProjection.isGeneratedGroup(group)) ids.add(group.id());
@@ -265,6 +287,7 @@ public final class DungeonRoomRouteSync {
     }
 
     private void removeGeneratedGroup(String id) {
+        projected = null;
         WaypointGroup existing = manager.get(id);
         if (DungeonRoomRouteProjection.isGeneratedGroup(existing)) {
             manager.remove(id);

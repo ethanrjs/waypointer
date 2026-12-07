@@ -109,12 +109,12 @@ class StructurePlacementInvariantTest {
         for (StructurePlacement placement : placements) {
             for (int x = -R; x <= R; x++) for (int y = -R; y <= R; y++) for (int z = -R; z <= R; z++) {
                 Waypoint local = Waypoint.at(x, y, z);
-                Waypoint world = placement.toWorld(local);
+                Waypoint world = local.withPreciseTransform(placement::toWorldPrecise);
                 assertFalse(world.hasCustomPrecisePosition());
                 CrystalHollowsPosition block = placement.blockToWorld(x, y, z);
                 assertEquals(block, new CrystalHollowsPosition(world.x(), world.y(), world.z()));
-                assertEquals(local, placement.toLocal(world));
-                assertFalse(placement.toLocal(Waypoint.at(x, y, z)).hasCustomPrecisePosition());
+                assertEquals(local, world.withPreciseTransform(placement::toLocalPrecise));
+                assertFalse(Waypoint.at(x, y, z).withPreciseTransform(placement::toLocalPrecise).hasCustomPrecisePosition());
             }
         }
     }

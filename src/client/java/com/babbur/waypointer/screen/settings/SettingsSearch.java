@@ -11,124 +11,131 @@ public final class SettingsSearch {
     static final int MIN_SUBSEQUENCE_TOKEN_LENGTH = 4;
     private static final Pattern WORD_BOUNDARIES = Pattern.compile("[^\\p{L}\\p{N}]+");
 
-    public record Match(Setting setting, String categoryId, String categoryLabel,
-                        String groupLabel, int tier) {}
+    /** How a query matched a setting, best first. Results sort by this order. */
+    public enum Tier {
+        /** The setting's own label. */
+        LABEL,
+        /** A search alias or the text of one of the setting's buttons. */
+        ALIAS,
+        /** The category or group the setting sits in. */
+        CATEGORY,
+        /** The tooltip text. */
+        TOOLTIP,
+        /** A typo-tolerant or subsequence match. */
+        FUZZY;
 
+        Tier worse(Tier other) {
+            return other.ordinal() > ordinal() ? other : this;
+        }
+    }
+
+    public record Match(Setting setting, String categoryId, String categoryLabel,
+                        String groupLabel, Tier tier) {}
+
+    /** The text a translation key shows in the player's language. */
     @FunctionalInterface
     public interface TranslationResolver {
-        String resolve(String key, String fallback);
+        String resolve(String key);
     }
 
     private SettingsSearch() {}
 
-    public static List<Match> search(String rawQuery, List<SettingsCatalog.Category> categories) {
-        return search(rawQuery, categories, (key, fallback) -> fallback);
-    }
-
     public static List<Match> search(String rawQuery, List<SettingsCatalog.Category> categories,
-                                     TranslationResolver translations) {
+                                     TranslationResolver resolver) {
         String query = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
         if (query.isEmpty()) return List.of();
         String[] tokens = query.split("\\s+");
-        TranslationResolver resolver = translations == null
-                ? (key, fallback) -> fallback
-                : translations;
 
         List<Match> out = new ArrayList<>();
         for (SettingsCatalog.Category category : categories) {
-            String categoryLabel = resolve(resolver,
-                    SettingsCatalog.categoryTranslationKey(category), category.label());
+            String categoryLabel = category.label() != null ? category.label()
+                    : resolve(resolver, SettingsCatalog.categoryTranslationKey(category));
             for (SettingsCatalog.Group group : category.groups()) {
-                String groupLabel = group.label() == null ? "" : resolve(resolver,
-                        SettingsCatalog.groupTranslationKey(category, group), group.label());
+                String groupLabel = group.captioned()
+                        ? resolve(resolver, SettingsCatalog.groupTranslationKey(category, group)) : "";
                 for (Setting setting : group.settings()) {
                     if (setting.kind() == Setting.Kind.HIDDEN) continue;
-                    String label = resolve(resolver, setting.labelTranslationKey(), setting.label());
-                    String tooltip = setting.tooltip().isEmpty() ? "" : resolve(resolver,
-                            setting.tooltipTranslationKey(), setting.tooltip());
-                    int tier = entryTier(tokens, label, setting.aliases(), tooltip,
+                    String label = resolve(resolver, setting.labelTranslationKey());
+                    String tooltip = setting.hasTooltip() ? resolve(resolver, setting.tooltipTranslationKey()) : "";
+                    Tier tier = entryTier(tokens, label, setting.aliases(), tooltip,
                             categoryLabel, groupLabel, buttonLabels(setting, resolver));
-                    if (tier == 0 && setting.kind() == Setting.Kind.ACTION) tier = 1;
-                    if (tier >= 0) {
-                        out.add(new Match(setting, category.id(), categoryLabel, groupLabel, tier));
-                    }
+                    if (tier == null) continue;
+                    // Actions rank after settings whose own name matched.
+                    if (tier == Tier.LABEL && setting.kind() == Setting.Kind.ACTION) tier = Tier.ALIAS;
+                    out.add(new Match(setting, category.id(), categoryLabel, groupLabel, tier));
                 }
             }
         }
-        out.sort(Comparator.comparingInt(Match::tier));
+        out.sort(Comparator.comparing(Match::tier));
         return out;
     }
 
-    public static int matchTier(String rawQuery, Setting setting, String categoryLabel,
-                                String groupLabel, TranslationResolver translations) {
+    /** The match tier, or null when the query does not match. A blank query matches everything. */
+    public static Tier matchTier(String rawQuery, Setting setting, String categoryLabel,
+                                 String groupLabel, TranslationResolver resolver) {
         String query = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
-        if (query.isEmpty()) return 0;
-        TranslationResolver resolver = translations == null ? (key, fallback) -> fallback : translations;
-        String label = resolve(resolver, setting.labelTranslationKey(), setting.label());
-        String tooltip = resolve(resolver, setting.tooltipTranslationKey(), setting.tooltip());
+        if (query.isEmpty()) return Tier.LABEL;
+        String label = resolve(resolver, setting.labelTranslationKey());
+        String tooltip = setting.hasTooltip() ? resolve(resolver, setting.tooltipTranslationKey()) : "";
         return entryTier(query.split("\\s+"), label, setting.aliases(), tooltip,
                 categoryLabel, groupLabel, buttonLabels(setting, resolver));
     }
 
-    static int entryTier(String[] tokens, Setting setting, String categoryLabel, String groupLabel) {
-        return entryTier(tokens, setting.label(), setting.aliases(), setting.tooltip(),
-                categoryLabel, groupLabel, List.of());
-    }
-
-    private static int entryTier(String[] tokens, String settingLabel, List<String> aliases,
-                                 String settingTooltip, String categoryLabel, String groupLabel,
-                                 List<String> buttons) {
+    private static Tier entryTier(String[] tokens, String settingLabel, List<String> aliases,
+                                  String settingTooltip, String categoryLabel, String groupLabel,
+                                  List<String> buttons) {
         String label = settingLabel.toLowerCase(Locale.ROOT);
         String tooltip = settingTooltip.toLowerCase(Locale.ROOT);
         String category = categoryLabel == null ? "" : categoryLabel.toLowerCase(Locale.ROOT);
         String group = groupLabel == null ? "" : groupLabel.toLowerCase(Locale.ROOT);
 
-        int worst = 0;
+        Tier worst = Tier.LABEL;
         for (String token : tokens) {
             if (token.isEmpty()) continue;
-            int tier = tierFor(token, label, aliases, tooltip, category, group);
-            if (tier != 0 && buttons.stream().anyMatch(button -> button.contains(token))) tier = 1;
-            if (tier < 0) return -1;
-            worst = Math.max(worst, tier);
+            Tier tier = tierFor(token, label, aliases, tooltip, category, group);
+            if (tier != Tier.LABEL && buttons.stream().anyMatch(button -> button.contains(token))) {
+                tier = Tier.ALIAS;
+            }
+            if (tier == null) return null;
+            worst = worst.worse(tier);
         }
         return worst;
     }
 
     private static List<String> buttonLabels(Setting setting, TranslationResolver resolver) {
         List<String> labels = new ArrayList<>();
-        setting.buttonLabels().forEach((key, fallback) -> labels.add(resolve(resolver, key, fallback)));
+        for (String key : setting.buttonKeys()) labels.add(resolve(resolver, key));
         for (int i = 0; i < setting.enumOptions().size(); i++) {
-            String fallback = resolve(resolver, setting.legacyEnumOptionTranslationKey(i),
-                    setting.enumOptions().get(i).label());
-            labels.add(resolve(resolver, setting.enumOptionTranslationKey(i), fallback));
+            labels.add(resolve(resolver, setting.enumOptionTranslationKey(i)));
         }
         if (setting.kind() == Setting.Kind.COLOR) {
-            labels.add(resolve(resolver, "waypointer.screen.settings.color.pick", "Pick color"));
+            labels.add(resolve(resolver, "waypointer.screen.settings.color.pick"));
         }
         return labels.stream().map(label -> label.toLowerCase(Locale.ROOT)).toList();
     }
 
-    private static String resolve(TranslationResolver resolver, String key, String fallback) {
-        String resolved = resolver.resolve(key, fallback);
-        return resolved == null ? fallback : resolved;
+    private static String resolve(TranslationResolver resolver, String key) {
+        String resolved = resolver.resolve(key);
+        return resolved == null ? "" : resolved;
     }
 
-    static int tierFor(String token, String label, List<String> aliases, String tooltip,
-                       String categoryLabel, String groupLabel) {
-        if (label.contains(token)) return 0;
+    /** The tier one token matches at, or null when it does not match. */
+    static Tier tierFor(String token, String label, List<String> aliases, String tooltip,
+                        String categoryLabel, String groupLabel) {
+        if (label.contains(token)) return Tier.LABEL;
         for (String alias : aliases) {
-            if (alias.contains(token)) return 1;
+            if (alias.contains(token)) return Tier.ALIAS;
         }
-        if (categoryLabel.contains(token) || groupLabel.contains(token)) return 2;
-        if (tooltip.contains(token)) return 3;
+        if (categoryLabel.contains(token) || groupLabel.contains(token)) return Tier.CATEGORY;
+        if (tooltip.contains(token)) return Tier.TOOLTIP;
         if (token.length() >= MIN_SUBSEQUENCE_TOKEN_LENGTH) {
-            if (isSubsequence(token, label) || fuzzyWord(token, label)) return 4;
+            if (isSubsequence(token, label) || fuzzyWord(token, label)) return Tier.FUZZY;
             for (String alias : aliases) {
-                if (isSubsequence(token, alias) || fuzzyWord(token, alias)) return 4;
+                if (isSubsequence(token, alias) || fuzzyWord(token, alias)) return Tier.FUZZY;
             }
-            if (fuzzyWord(token, categoryLabel) || fuzzyWord(token, groupLabel)) return 4;
+            if (fuzzyWord(token, categoryLabel) || fuzzyWord(token, groupLabel)) return Tier.FUZZY;
         }
-        return -1;
+        return null;
     }
 
     private static boolean fuzzyWord(String token, String text) {

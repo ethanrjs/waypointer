@@ -23,9 +23,7 @@ class OverlayPipelinesTest {
         MeshBucket bucket = MeshBucket.textured(MeshBucket.Kind.BEAM, false,
                 BeaconRenderer.BEAM_LOCATION);
         var original = pipelines.slot(bucket);
-        var field = OverlayPipelines.class.getDeclaredField("slots");
-        field.setAccessible(true);
-        var slots = (Map<Object, OverlayPipelines.Slot>) field.get(pipelines);
+        Map<?, OverlayPipelines.Slot> slots = pipelines.slots;
         var entry = slots.entrySet().iterator().next();
         var expanded = new MeshLayout(original.layout().stride() + 16, original.layout().attributes());
         entry.setValue(new OverlayPipelines.Slot(original.inWorld(), original.postWorld(), expanded, new Object()));
@@ -53,7 +51,7 @@ class OverlayPipelinesTest {
                             depth ? DepthStencilState.DEFAULT.depthTest() : CompareOp.ALWAYS_PASS, false);
                     for (var pipeline : new RenderPipeline[]{
                             legacy, retained.inWorld(), retained.postWorld()}) {
-                        assertEquals("waypointer:core/screen_line", PipelineShaders.fragment(pipeline).toString());
+                        assertEquals("waypointer:core/lines", PipelineShaders.fragment(pipeline).toString());
                         assertEquals(expectedDepth, pipeline.getDepthStencilState());
                         assertEquals(smooth, pipeline.getShaderDefines().flags().contains("ANTIALIASING"));
                         assertEquals(PipelineShaders.vertex(legacy), PipelineShaders.vertex(pipeline));
@@ -86,7 +84,7 @@ class OverlayPipelinesTest {
                 assertEquals(sharp.layout(), smooth.layout());
                 assertNotEquals(PipelineShaders.vertex(sharp.inWorld()), PipelineShaders.vertex(smooth.inWorld()));
                 assertEquals(PipelineShaders.vertex(smooth.inWorld()), PipelineShaders.vertex(smooth.postWorld()));
-                assertEquals("waypointer:core/screen_line", PipelineShaders.fragment(sharp.inWorld()).toString());
+                assertEquals("waypointer:core/lines", PipelineShaders.fragment(sharp.inWorld()).toString());
                 assertEquals(PipelineShaders.fragment(sharp.inWorld()), PipelineShaders.fragment(sharp.postWorld()));
                 assertEquals(PipelineShaders.fragment(sharp.inWorld()), PipelineShaders.fragment(smooth.inWorld()));
                 assertEquals(PipelineShaders.fragment(sharp.inWorld()), PipelineShaders.fragment(smooth.postWorld()));

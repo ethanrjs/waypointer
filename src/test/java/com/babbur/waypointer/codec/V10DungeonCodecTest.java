@@ -1,11 +1,9 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
-import com.babbur.waypointer.dungeon.data.V10DungeonBodyCodec;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
@@ -129,7 +127,7 @@ class V10DungeonCodecTest {
 
         assertEquals(10, debug.version());
         assertEquals(V10DungeonBodyCodec.CONTENT_KIND,
-                WaypointCodec.v9ContentKind(debug.headerByte()));
+                V9Wire.contentKind(debug.headerByte()));
         assertTrue(debug.groups().stream()
                 .allMatch(group -> group.coordMode().startsWith("V10_DUNGEON_")));
         assertEquals(11, WaypointCodec.debugDecode(UniversalShareCodec.encodeDungeon(source)).version());
@@ -186,7 +184,7 @@ class V10DungeonCodecTest {
         String trailingCode = WaypointCodec.MAGIC
                 + V10Transport.encode(V10Transport.MODE_DEFLATE, trailing);
         assertTrue(assertThrows(IOException.class, () -> V10DungeonCodec.decode(trailingCode))
-                .getMessage().contains("trailing v10 compressed bytes"));
+                .getMessage().contains("trailing compressed bytes"));
 
         byte[] truncated = new byte[compressed.length - 1];
         System.arraycopy(compressed, 0, truncated, 0, compressedLength);
@@ -196,8 +194,8 @@ class V10DungeonCodecTest {
                 + V10Transport.encode(V10Transport.MODE_DEFLATE, truncated);
         IOException truncatedFailure = assertThrows(IOException.class,
                 () -> V10DungeonCodec.decode(truncatedCode));
-        assertTrue(truncatedFailure.getMessage().contains("truncated v10 deflate")
-                || truncatedFailure.getMessage().contains("malformed v10 deflate"));
+        assertTrue(truncatedFailure.getMessage().contains("truncated deflate")
+                || truncatedFailure.getMessage().contains("malformed deflate"));
     }
 
     @Test
@@ -413,7 +411,7 @@ class V10DungeonCodecTest {
         first.setDefaultRadius(Waypoint.MIN_REACH_RADIUS);
         first.setSkipAheadEnabled(false);
         first.add(new Waypoint(-20, 0, 30, "Chest", Waypoint.DEFAULT_COLOR,
-                0, 0.0, Waypoint.TEMP_TIME, 123L,
+                0, 0.0, TempMode.TIME, 123L,
                 -20 * 16, 0 * 16 + 15, 30 * 16 + 8));
         first.add(new Waypoint(-19, 1, 29, "Lever", 0x123456,
                 Waypoint.FLAG_SKIP_ON_INTERACT | Waypoint.FLAG_DUNGEON_SECRET

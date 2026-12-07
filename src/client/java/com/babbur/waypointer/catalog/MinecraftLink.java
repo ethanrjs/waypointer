@@ -30,19 +30,18 @@ public record MinecraftLink(
         Instant linkedAt,
         String deviceRoutesOwner) {
 
-    static final Pattern PUBLISHER_ID = Pattern.compile("wp_[A-Za-z0-9_-]{43}");
     static final Pattern UUID_HEX = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern MINECRAFT_NAME = Pattern.compile("[!-~]{1,32}");
 
     public MinecraftLink {
-        requireMatch(accountPublisherId, PUBLISHER_ID, "account publisher ID");
+        requireMatch(accountPublisherId, CatalogIds.PUBLISHER_ID, "account publisher ID");
         requireMatch(minecraftUuid, UUID_HEX, "Minecraft UUID");
         requireMatch(minecraftName, MINECRAFT_NAME, "Minecraft name");
         PublisherNamePolicy.requireValid(publisherName);
         if (linkExpiresAt <= 0L) throw new IllegalArgumentException("Invalid link expiry");
         Objects.requireNonNull(linkedAt, "linkedAt");
         if (deviceRoutesOwner == null) deviceRoutesOwner = accountPublisherId;
-        requireMatch(deviceRoutesOwner, PUBLISHER_ID, "device routes owner");
+        requireMatch(deviceRoutesOwner, CatalogIds.PUBLISHER_ID, "device routes owner");
     }
 
     public static String uuidHex(UUID uuid) {

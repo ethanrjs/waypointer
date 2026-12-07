@@ -1,6 +1,7 @@
 package com.babbur.waypointer.debug;
 
 import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.debug.DebugReportIds.Keys;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -20,14 +21,26 @@ public final class DebugReportAnonymizer {
     private static final Pattern IPV4 = Pattern.compile("(?<![\\w.])(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d+)?(?![\\w.])");
     private static final Pattern IPV6 = Pattern.compile("(?i)(?<![\\w:])(?=[\\da-f:]*::|(?:[\\da-f]{1,4}:){7})(?:[\\da-f]{0,4}:){2,}[\\da-f:.]*(?:%[\\w]+)?(?![\\w:])");
     private static final Pattern PATH = Pattern.compile("(?i)(?:[a-z]:[\\\\/]|\\\\\\\\|/(?:home|Users|tmp|var|opt|mnt)/)[^\\r\\n\"<>|]*");
-    private static final Pattern SECRET = Pattern.compile("(?i)(\\b(?:access[_-]?token|refresh[_-]?token|session[_-]?token|token|api[_-]?key|password|passwd|secret|session[_-]?id|authorization|cookie)\\b[\"']?[ \\t]*[:=][ \\t]*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|(?:Bearer[ \\t]+|Basic[ \\t]+)?[^\\s,;&]+)");
-    private static final Pattern BEARER = Pattern.compile("(?i)\\bBearer\\s+[a-z0-9._~+/=-]+");
+    private static final Pattern SECRET = Pattern.compile("(?i)(\\b(?:access[_-]?token|refresh[_-]?token|session[_-]?token|token|api[_-]?key|password|passwd|secret|session[_-]?id|authorization|cookie|private[_-]?key[a-z0-9]*|x-[a-z-]*signature)\\b[\"']?[ \\t]*[:=][ \\t]*)(?:\"[^\"\\r\\n]*\"|'[^'\\r\\n]*'|(?:Bearer[ \\t]+|Basic[ \\t]+)?[^\\s,;&]+)");
+    /** Launch arguments as launchers log them: the value follows a space, not a colon or equals sign. */
+    private static final Pattern ARGUMENT = Pattern.compile("(?i)(--(?:access[_-]?token|session[_-]?(?:token|id)|token|password|api[_-]?key|secret)[ \\t]+)[^\\s,;&]+");
+    /** A signed web token wherever it turns up: three base64url parts, the first a JSON header. */
+    private static final Pattern WEB_TOKEN = Pattern.compile("\\beyJ[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]{4,}\\.[A-Za-z0-9_-]*");
+    private static final Pattern PUBLISHER_ID = Pattern.compile("(?<![A-Za-z0-9_-])wp_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])");
+    private static final Pattern BEARER =Pattern.compile("(?i)\\bBearer\\s+[a-z0-9._~+/=-]+");
     private static final Pattern URL_CREDENTIALS = Pattern.compile("(?i)(https?://)[^\\s/@]+@(?=[^\\s/]+)");
     private static final Pattern SERVER = Pattern.compile("(?i)(\\b(?:serverName|serverId|serverAddress|hostname)\\s*=\\s*)([^,; ]+)");
     private static final Pattern ZONE_FIELD = Pattern.compile("(\\b(?:zone|raw|refined|map|mode)=)(.*?)(?=, [a-zA-Z]+=|$)");
     private static final Pattern WAYPOINT_NAME = Pattern.compile("( name=\")(.*)(\" color=#[0-9A-Fa-f]{6} flags=)");
     private static final Pattern SUMMARY = Pattern.compile("^(.*)(: \\d+ pts, .*)$");
     private static final Pattern ACTIVE_GROUP = Pattern.compile("^\\s*(.*):\\s+(\\d+ pts, .*)$");
+    /** Sections whose lines are free text that can mention any player or route. */
+    private static final Set<String> FREE_TEXT_SECTIONS = Set.of(DebugReportIds.LOG_LINES,
+            DebugReportIds.UI_ACTIVITY, DebugReportIds.ZONE_BRIDGE, DebugReportIds.CATALOG_FAILURES);
+    private static final Set<String> ZONE_KEYS = Set.of(Keys.ZONE, Keys.WAYPOINTER_ZONE, Keys.CURRENT_ZONE,
+            Keys.DUNGEON_ROOM);
+    private static final Set<String> ROUTE_IDENTITY_KEYS = Set.of(Keys.NAME, Keys.ID, Keys.ROUTE_ID,
+            Keys.INTERNAL_ID);
     private static final Set<String> EMPTY = Set.of("", "(none)", "(unnamed)", "(unmatched)", "unknown", "Unavailable", "Not connected", "Local or address unavailable");
 
     private DebugReportAnonymizer() { }
@@ -35,7 +48,9 @@ public final class DebugReportAnonymizer {
     public static String removeSecrets(String report) {
         if (report == null) return "";
         String result = SECRET.matcher(report).replaceAll("$1[Secret omitted]");
+        result = ARGUMENT.matcher(result).replaceAll("$1[Secret omitted]");
         result = BEARER.matcher(result).replaceAll("Bearer [Secret omitted]");
+        result = WEB_TOKEN.matcher(result).replaceAll("[Secret omitted]");
         return URL_CREDENTIALS.matcher(result).replaceAll("$1[Credentials omitted]@");
     }
 
@@ -48,25 +63,29 @@ public final class DebugReportAnonymizer {
                         + "You SHOULD review before sending.")));
         if (sections == null) return DebugReportExport.format(result, null);
         for (var section : sections) {
-            if (section == null || section.heading().equals("Codec Clipboard")) continue;
-            for (String line : section.lines()) filter.sectionLine(section.heading(), flat(line));
+            if (excluded(section)) continue;
+            for (String line : section.lines()) filter.sectionLine(section.id(), flat(line));
         }
         filter.freeze();
         for (var section : sections) {
-            if (section == null || section.heading().equals("Codec Clipboard")) continue;
+            if (excluded(section)) continue;
             List<String> lines = new ArrayList<>();
             boolean technical = section.category() == DebugReportExport.Category.PC_SPECS
                     || section.category() == DebugReportExport.Category.ACTIVE_MODS;
-            boolean freeText = Set.of("Recent Relevant Log Lines", "Recent UI and Input Activity", "Zone Bridge",
-                            "Community Route Failures")
-                    .contains(section.heading());
+            boolean freeText = FREE_TEXT_SECTIONS.contains(section.id());
             for (String line : section.lines()) {
-                String filtered = filter.sectionLine(section.heading(), flat(line));
+                String filtered = filter.sectionLine(section.id(), flat(line));
                 lines.add(filter.scrub(filtered, technical, freeText));
             }
-            result.add(new DebugReportExport.Section(filter.scrub(section.heading(), true, false), section.category(), lines));
+            result.add(new DebugReportExport.Section(section.id(), filter.scrub(section.heading(), true, false),
+                    section.category(), lines));
         }
         return DebugReportExport.format(result, null);
+    }
+
+    /** The clipboard payload never goes into an anonymized report. */
+    private static boolean excluded(DebugReportExport.Section section) {
+        return section == null || section.id().startsWith(DebugReportIds.CODEC_PREFIX);
     }
 
     private static String flat(String value) {
@@ -124,59 +143,60 @@ public final class DebugReportAnonymizer {
             return remember(value);
         }
 
-        private String sectionLine(String heading, String line) {
+        private String sectionLine(String section, String line) {
             int colon = line.indexOf(':');
             String key = colon < 0 ? "" : line.substring(0, colon).trim();
             String value = colon < 0 ? line : line.substring(colon + 1).stripLeading();
             String prefix = colon < 0 ? "" : line.substring(0, colon + 1) + " ";
-            if (key.equals("Scoreboard text") || key.equals("Tab text")) return prefix + OMITTED;
-            if (heading.equals("Publishing Identity") && (key.equals("Minecraft account")
-                    || key.endsWith("Minecraft account") || key.endsWith("Minecraft UUID")
-                    || key.endsWith("publisher ID") || key.endsWith("publisher name"))) return prefix + remember(value);
-            if (heading.equals("Recent Relevant Log Lines") && (value.contains("[CHAT]")
+            if (key.equals(Keys.SCOREBOARD_TEXT) || key.equals(Keys.TAB_TEXT)) return prefix + OMITTED;
+            if (section.equals(DebugReportIds.PUBLISHING_IDENTITY) && (key.endsWith(Keys.MINECRAFT_ACCOUNT)
+                    || key.endsWith(Keys.MINECRAFT_UUID) || key.endsWith(Keys.PUBLISHER_ID)
+                    || key.endsWith(Keys.PUBLISHER_NAME))) return prefix + remember(value);
+            if (section.equals(DebugReportIds.LOG_LINES) && (value.contains("[CHAT]")
                     || value.matches(".*(?:^|\\s)<[^>]+>\\s+.*"))) return prefix + "[Chat payload omitted: may contain unknown player names and private messages.]";
-            if (key.equals("Privacy") && heading.equals("Troubleshooting Report")) return prefix + "See privacy notice above.";
-            if (key.equals("Connection")) {
+            if (key.equals(Keys.PRIVACY) && section.equals(DebugReportIds.SUMMARY)) return prefix + "See privacy notice above.";
+            if (key.equals(Keys.CONNECTION)) {
                 if (value.matches("(?i)(?:[a-z0-9-]+\\.)*hypixel\\.net(?::25565)?")) return prefix + value;
                 return prefix + remember(value);
             }
-            if (heading.equals("Active Routes and Waypoints") && key.equals("Route code")) {
+            if (section.equals(DebugReportIds.ACTIVE_ROUTES) && key.equals(Keys.ROUTE_CODE)) {
                 return prefix + "[Route code omitted: contains waypoint names.]";
             }
-            if (heading.equals("Active Routes and Waypoints") && (key.equals("Name") || key.equals("ID"))
-                    || heading.equals("Dungeon Entry Path Outcomes") && Set.of("Group", "Target name").contains(key)) {
+            if (section.equals(DebugReportIds.ACTIVE_ROUTES) && ROUTE_IDENTITY_KEYS.contains(key)
+                    || section.equals(DebugReportIds.DUNGEON_PATHS)
+                    && (key.equals(Keys.GROUP) || key.equals(Keys.TARGET_NAME))) {
                 return prefix + remember(value);
             }
-            if (key.equals("Group ID / zone")) {
+            if (key.equals(Keys.GROUP_ID_ZONE)) {
                 int split = value.indexOf(" / ");
                 return prefix + (split < 0 ? remember(value)
                         : remember(value.substring(0, split)) + " / " + zone(value.substring(split + 3)));
             }
-            if (Set.of("Zone", "Waypointer zone", "Current zone", "Last broad").contains(key)) return prefix + zone(value);
-            if (key.equals("Largest group") || key.equals("Largest active")) {
+            if (ZONE_KEYS.contains(key)) return prefix + zone(value);
+            if (key.equals(Keys.LARGEST_GROUP) || key.equals(Keys.LARGEST_ACTIVE)) {
                 Matcher m = SUMMARY.matcher(value);
                 if (m.matches()) return prefix + remember(m.group(1)) + m.group(2);
             }
-            if (heading.equals("Active Groups")) {
+            if (section.equals(DebugReportIds.ACTIVE_GROUPS)) {
                 Matcher m = ACTIVE_GROUP.matcher(line);
                 if (m.matches()) return "  " + remember(m.group(1)) + ": " + m.group(2);
             }
-            if (heading.equals("Active Routes and Waypoints")) {
+            if (section.equals(DebugReportIds.ACTIVE_ROUTES)) {
                 Matcher m = WAYPOINT_NAME.matcher(line);
                 if (m.find()) return line.substring(0, m.start(2)) + remember(m.group(2)) + line.substring(m.end(2));
                 int name = line.indexOf(" name=\"");
                 if (name >= 0) return line.substring(0, name) + " name=" + remember(line.substring(name + 7));
             }
-            if (key.equals("chatCoordSenderBlacklist")) return prefix + "[Player list omitted]";
-            if (heading.equals("Recent Settings Changes") && value.contains("chatCoordSenderBlacklist:")) {
-                return prefix + "chatCoordSenderBlacklist: [Player list change omitted]";
+            if (key.equals(Keys.SENDER_BLACKLIST)) return prefix + "[Player list omitted]";
+            if (section.equals(DebugReportIds.SETTINGS_CHANGES) && value.contains(Keys.SENDER_BLACKLIST + ":")) {
+                return prefix + Keys.SENDER_BLACKLIST + ": [Player list change omitted]";
             }
-            if (heading.equals("Recent UI and Input Activity") && key.equals("Event")) {
+            if (section.equals(DebugReportIds.UI_ACTIVITY) && key.equals(Keys.EVENT)) {
                 value = replaceGroup(value, Pattern.compile("((?:route|room-header|waypoint)=)(.*?)(?= row=)"), 2, false);
                 value = replaceGroup(value, Pattern.compile("(selected=)(.*?)(?= dbl=)"), 2, false);
                 return prefix + value;
             }
-            if (heading.equals("Zone Bridge") || key.equals("Hypixel Mod API")) {
+            if (section.equals(DebugReportIds.ZONE_BRIDGE) || key.equals(Keys.HYPIXEL_MOD_API)) {
                 line = replaceGroup(line, ZONE_FIELD, 2, true);
             }
             return replaceGroup(line, SERVER, 2, false);
@@ -198,6 +218,8 @@ public final class DebugReportAnonymizer {
             boolean stackFrame = source.stripLeading().startsWith("Log: at ") || source.stripLeading().startsWith("at ");
             String result = (freeText && !stackFrame ? allReplacement : identityReplacement).apply(source);
             result = removeSecrets(result);
+            result = PUBLISHER_ID.matcher(result).replaceAll(m -> Matcher.quoteReplacement(
+                    alias(DebugReportIds.shortPublisherId(m.group()))));
             result = replaceMatches(result, EMAIL);
             result = replaceMatches(result, PATH);
             result = replaceMatches(result, UUID);

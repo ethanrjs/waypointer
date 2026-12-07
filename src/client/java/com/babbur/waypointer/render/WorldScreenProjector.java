@@ -14,6 +14,8 @@ import org.joml.Vector3f;
 public final class WorldScreenProjector {
 
     private final Matrix4f viewProjection = new Matrix4f();
+    /** Reused every frame; only ever holds the bob and hurt transforms of the frame being prepared. */
+    private final PoseStack cameraEffects = new PoseStack();
     private final Vector3f projected = new Vector3f();
     private boolean prepared;
     private double cameraX;
@@ -31,7 +33,7 @@ public final class WorldScreenProjector {
     public void prepare(GameRenderer renderer, Camera camera, boolean followCameraEffects) {
         GameRenderState gameState = MinecraftCompat.gameRenderState(renderer);
         CameraRenderState cameraState = gameState.levelRenderState.cameraRenderState;
-        PoseStack cameraEffects = new PoseStack();
+        cameraEffects.setIdentity();
         if (followCameraEffects) {
             renderer.bobHurt(cameraState, cameraEffects);
             if (gameState.optionsRenderState.bobView) {
@@ -90,6 +92,18 @@ public final class WorldScreenProjector {
         double ry = y - cameraY;
         double rz = z - cameraZ;
         return rx * forwardX + ry * forwardY + rz * forwardZ;
+    }
+
+    /**
+     * The point's depth as the prepared projection sees it (its clip-space w), which follows the
+     * camera effects where {@link #depth} follows the camera's own forward direction.
+     */
+    public double clipDepth(double x, double y, double z) {
+        double rx = x - cameraX;
+        double ry = y - cameraY;
+        double rz = z - cameraZ;
+        return viewProjection.m03() * rx + viewProjection.m13() * ry + viewProjection.m23() * rz
+                + viewProjection.m33();
     }
 
     public float fovDegrees() {

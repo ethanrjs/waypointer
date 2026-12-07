@@ -21,7 +21,7 @@ final class V10GeneralRouteCodec {
 
     static V10Transport.Outbound encodeCandidate(
             List<WaypointGroup> groups, WaypointCodec.Options options) throws IOException {
-        byte[] semantic = WaypointCodec.encodeV10GeneralSemantic(
+        byte[] semantic = GeneralBody.encodeV10GeneralSemantic(
                 groups, options, WaypointCodec.PackingMode.AUTO);
         return selectCandidate(semantic);
     }
@@ -51,6 +51,6 @@ final class V10GeneralRouteCodec {
         if (!isGeneralKind(frame.contentKind())) {
             throw new IOException("unsupported v10 content kind " + frame.contentKind());
         }
-        return WaypointCodec.decodeV10GeneralSemantic(frame.semantic());
+        return GeneralBody.decodeV10GeneralSemantic(frame.semantic());
     }
 }

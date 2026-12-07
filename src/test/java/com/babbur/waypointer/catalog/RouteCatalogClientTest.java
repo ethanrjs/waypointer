@@ -1,6 +1,5 @@
 package com.babbur.waypointer.catalog;
 
-import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.debug.DebugSignals;
@@ -33,7 +32,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RouteCatalogClientTest {
     private static final String ID = "Abcdefghijklmnopqrstuv";
-    private static final String PAYLOAD = catalogPayload();
+    private static final CatalogProtocol.PreparedCatalogPayload PREPARED =
+            CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
+    private static final String PAYLOAD = PREPARED.payload();
 
     @Test
     void malformedUpdateReceiptRecordsSuccessfulHttpWithInvalidResponse() {
@@ -43,8 +44,8 @@ class RouteCatalogClientTest {
                 CatalogRouteUpdate.metadata(null, null, CatalogPublishRequest.Visibility.UNLISTED),
                 PublisherIdentity.generate(Instant.EPOCH)).join());
         assertEquals("invalid_response", assertInstanceOf(CatalogApiException.class, failure.getCause()).code());
-        assertEquals("PATCH / HTTP 200 / invalid_response",
-                DebugSignals.catalogFailureLine());
+        assertEquals(new DebugSignals.CatalogFailure("PATCH", 200, "invalid_response"),
+                DebugSignals.catalogFailure());
     }
 
     @Test
@@ -55,11 +56,11 @@ class RouteCatalogClientTest {
         assertThrows(CompletionException.class, () -> client(transport).updateRoute(ID,
                 CatalogRouteUpdate.metadata(null, null, CatalogPublishRequest.Visibility.UNLISTED),
                 PublisherIdentity.generate(Instant.EPOCH)).join());
-        assertEquals("PATCH / HTTP 403 / route_not_found",
-                DebugSignals.catalogFailureLine());
+        assertEquals(new DebugSignals.CatalogFailure("PATCH", 403, "route_not_found"),
+                DebugSignals.catalogFailure());
         DebugSignals.recordCatalogFailure("private method", 500, "private token=secret");
-        assertEquals("REQUEST / HTTP 500 / unknown",
-                DebugSignals.catalogFailureLine());
+        assertEquals(new DebugSignals.CatalogFailure("REQUEST", 500, "unknown"),
+                DebugSignals.catalogFailure());
     }
 
     @Test
@@ -81,7 +82,7 @@ class RouteCatalogClientTest {
                 transport.request.uri().toString());
         assertEquals("application/json",
                 transport.request.headers().firstValue("Accept").orElseThrow());
-        assertEquals(RouteCatalogClient.MAX_LIST_BYTES, transport.maximumBytes);
+        assertEquals(RouteCatalogClient.MAX_PAGE_BYTES, transport.maximumBytes);
     }
 
     @Test
@@ -185,8 +186,8 @@ class RouteCatalogClientTest {
                 client.updateRoute(ID, update, null),
                 client.updateRoute(ID, null, identity),
                 client.listPublisherRoutes(null),
-                client.recordInstall("a"),
-                client.publishRoute(null, identity))) {
+                client.recordInstall("a", null),
+                client.publishPreparedRoute(null, identity, PREPARED, null))) {
             assertInvalidArgument(invalid);
         }
         assertNull(transport.request);
@@ -250,11 +251,11 @@ class RouteCatalogClientTest {
                 PAYLOAD, "Route", "Description",
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
-        CatalogPublishReceipt receipt = client.publishRoute(request, identity).join();
+        CatalogPublishReceipt receipt = client.publishPreparedRoute(request, identity, PREPARED, null).join();
         CatalogPublishResult result = receipt.result();
 
         assertEquals(ID, result.route().id());
-        assertEquals("token", result.manageToken());
+        assertEquals(List.of(), receipt.mismatches());
         assertEquals("POST", transport.request.method());
         assertEquals(identity.publisherId(), transport.request.headers()
                 .firstValue("X-Waypointer-Publisher").orElseThrow());
@@ -276,9 +277,10 @@ class RouteCatalogClientTest {
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, title, description, CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
-        CatalogPublishReceipt receipt = client(transport).publishRoute(request, identity).join();
+        CatalogPublishReceipt receipt = publish(transport, request, identity);
 
         assertEquals(ID, receipt.result().route().id());
+        assertEquals(List.of(), receipt.mismatches());
     }
 
     @Test
@@ -293,7 +295,7 @@ class RouteCatalogClientTest {
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
         CatalogPublishReceipt receipt = client.publishPreparedRoute(
-                request, identity, prepared).join();
+                request, identity, prepared, null).join();
 
         assertEquals(ID, receipt.result().route().id());
         assertEquals(CatalogProtocol.payloadHash(prepared.payload()),
@@ -312,7 +314,7 @@ class RouteCatalogClientTest {
                 prepared.payload(), "Route", "Description",
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
         RecordingTransport plain = publishTransport(identity, "Tester");
-        client(plain).publishPreparedRoute(request, identity, prepared).join();
+        client(plain).publishPreparedRoute(request, identity, prepared, null).join();
         RecordingTransport signalled = publishTransport(identity, "Tester");
         AtomicInteger sent = new AtomicInteger();
 
@@ -356,21 +358,15 @@ class RouteCatalogClientTest {
     }
 
     @Test
-    void preparedAndUntrustedPublishRejectChangedBytesBeforeNetworkAccess() {
+    void preparedPublishRejectsChangedBytesBeforeNetworkAccess() {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
-        CatalogProtocol.PreparedCatalogPayload prepared =
-                CatalogProtocol.prepareCatalogPayload(List.of(catalogRoute()));
         CatalogPublishRequest changed = new CatalogPublishRequest(
-                prepared.payload() + " ", "Route", "Description",
+                PAYLOAD + " ", "Route", "Description",
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
-        RecordingTransport preparedTransport = new RecordingTransport(null);
-        RecordingTransport untrustedTransport = new RecordingTransport(null);
+        RecordingTransport transport = new RecordingTransport(null);
 
-        assertInvalidArgument(client(preparedTransport).publishPreparedRoute(
-                changed, identity, prepared));
-        assertInvalidArgument(client(untrustedTransport).publishRoute(changed, identity));
-        assertNull(preparedTransport.request);
-        assertNull(untrustedTransport.request);
+        assertInvalidArgument(client(transport).publishPreparedRoute(changed, identity, PREPARED, null));
+        assertNull(transport.request);
     }
 
     @Test
@@ -467,34 +463,27 @@ class RouteCatalogClientTest {
     }
 
     @Test
-    void installCanBeAnonymousOrSigned() {
+    void installsAreNeverSigned() {
         RecordingTransport anonymous = emptyTransport();
-        RouteCatalogClient client = client(anonymous);
 
-        client.recordInstall(ID).join();
+        client(anonymous).recordInstall(ID, null).join();
 
         assertEquals("POST", anonymous.request.method());
         assertEquals("https://catalog.example/api/routes/" + ID + "/install",
                 anonymous.request.uri().toString());
         assertTrue(anonymous.request.headers()
                 .firstValue("X-Waypointer-Signature").isEmpty());
-
-        RecordingTransport signed = emptyTransport();
-        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
-        client(signed).recordInstall(ID, identity).join();
-        assertValidSignature(signed.request, identity, "POST",
-                "/api/routes/" + ID + "/install");
     }
 
     @Test
     void installSendsTheDedupeTokenOnlyWhenMinted() {
         RecordingTransport withToken = emptyTransport();
-        client(withToken).recordInstall(ID, null, "a".repeat(64)).join();
+        client(withToken).recordInstall(ID, "a".repeat(64)).join();
         assertEquals("a".repeat(64), withToken.request.headers()
                 .firstValue("x-waypointer-install-token").orElseThrow());
 
         RecordingTransport withoutToken = emptyTransport();
-        client(withoutToken).recordInstall(ID, null, null).join();
+        client(withoutToken).recordInstall(ID, null).join();
         assertTrue(withoutToken.request.headers()
                 .firstValue("x-waypointer-install-token").isEmpty());
     }
@@ -544,38 +533,46 @@ class RouteCatalogClientTest {
     }
 
     @Test
-    void publishRejectsAResponseForAnotherPublisher() {
+    void aResponseForAnotherPublisherIsAcceptedButFlagged() {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         PublisherIdentity other = PublisherIdentity.generate(Instant.EPOCH);
-        RecordingTransport transport = publishTransport(other, "Tester");
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
-        Exception joined = assertThrows(Exception.class,
-                () -> client(transport).publishRoute(request, identity).join());
+        CatalogPublishReceipt receipt = publish(publishTransport(other, "Tester"), request, identity);
 
-        CatalogApiException failure = (CatalogApiException) joined.getCause();
-        assertEquals("publish_response_mismatch", failure.code());
+        assertEquals(ID, receipt.result().route().id(), "the route is live, so it is kept");
+        assertEquals(List.of("publisher"), receipt.mismatches());
     }
 
     @Test
-    void publishRejectsAResponseWithAnotherPublisherName() {
+    void aResponseWithAnotherPublisherNameIsAcceptedButFlagged() {
         PublisherIdentity identity = TestMinecraftLinks.linkedIdentity(TestMinecraftLinks.ACCOUNT);
-        RecordingTransport transport = publishTransport(identity, "WrongName");
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
 
-        Exception joined = assertThrows(Exception.class,
-                () -> client(transport).publishRoute(request, identity).join());
+        CatalogPublishReceipt receipt = publish(publishTransport(identity, "WrongName"), request, identity);
 
-        CatalogApiException failure = (CatalogApiException) joined.getCause();
-        assertEquals("publish_response_mismatch", failure.code());
+        assertEquals(List.of("publisher"), receipt.mismatches());
     }
 
     @Test
-    void publishBindsEveryPayloadFieldBeforeSuccess() {
+    void anAcceptedPublishWithoutARouteFails() {
+        PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
+        CatalogPublishRequest request = new CatalogPublishRequest(
+                PAYLOAD, "Route", "Description",
+                CatalogPublishRequest.Visibility.UNLISTED, "hub");
+        RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(
+                201, "application/json", "{}".getBytes(StandardCharsets.UTF_8)));
+
+        assertThrows(CompletionException.class,
+                () -> client(transport).publishPreparedRoute(request, identity, PREPARED, null).join());
+    }
+
+    @Test
+    void everyChangedPayloadFieldIsReportedAsAMismatch() {
         PublisherIdentity identity = PublisherIdentity.generate(Instant.EPOCH);
         CatalogPublishRequest request = new CatalogPublishRequest(
                 PAYLOAD, "Route", "Description",
@@ -597,10 +594,8 @@ class RouteCatalogClientTest {
             RecordingTransport transport = new RecordingTransport(
                     new RouteCatalogClient.Response(201, "application/json",
                             changed.getBytes(StandardCharsets.UTF_8)));
-            CompletionException failure = assertThrows(CompletionException.class,
-                    () -> client(transport).publishRoute(request, identity).join());
-            assertEquals("publish_response_mismatch",
-                    ((CatalogApiException) failure.getCause()).code());
+            CatalogPublishReceipt receipt = publish(transport, request, identity);
+            assertFalse(receipt.mismatches().isEmpty(), changed);
         }
     }
 
@@ -612,10 +607,10 @@ class RouteCatalogClientTest {
                 CatalogPublishRequest.Visibility.UNLISTED, "hub");
         RecordingTransport accepted = publishTransport(identity, TestMinecraftLinks.NAME);
 
-        CatalogPublishReceipt receipt = client(accepted).publishRoute(request, identity).join();
+        CatalogPublishReceipt receipt = publish(accepted, request, identity);
 
         assertEquals(TestMinecraftLinks.ACCOUNT, receipt.result().route().publisherId());
-        assertEquals(TestMinecraftLinks.NAME, receipt.expectedPublisherName());
+        assertEquals(List.of(), receipt.mismatches());
         assertEquals(identity.publisherId(), accepted.request.headers()
                 .firstValue("X-Waypointer-Publisher").orElseThrow());
         assertValidSignature(accepted.request, identity, "POST", "/api/routes", bodyOf(accepted.request));
@@ -623,9 +618,7 @@ class RouteCatalogClientTest {
         RecordingTransport deviceRoute = new RecordingTransport(new RouteCatalogClient.Response(
                 201, "application/json", publishResponse(identity.publisherId(), TestMinecraftLinks.NAME)
                         .getBytes(StandardCharsets.UTF_8)));
-        CompletionException failure = assertThrows(CompletionException.class,
-                () -> client(deviceRoute).publishRoute(request, identity).join());
-        assertEquals("publish_response_mismatch", ((CatalogApiException) failure.getCause()).code(),
+        assertEquals(List.of("publisher"), publish(deviceRoute, request, identity).mismatches(),
                 "once linked, a route filed under the device is not this account's");
     }
 
@@ -763,6 +756,11 @@ class RouteCatalogClientTest {
                 session.signedProfile(TestMinecraftLinks.PROFILE));
     }
 
+    private static CatalogPublishReceipt publish(
+            RecordingTransport transport, CatalogPublishRequest request, PublisherIdentity identity) {
+        return client(transport).publishPreparedRoute(request, identity, PREPARED, null).join();
+    }
+
     private static RouteCatalogClient client(RecordingTransport transport) {
         return new RouteCatalogClient(
                 URI.create("https://catalog.example/api/"), transport, "Waypointer/Test");
@@ -787,12 +785,8 @@ class RouteCatalogClientTest {
                   "visibility":"unlisted","zoneId":"hub","zoneLabel":"Hub",
                   "waypointCount":1,"groupCount":1,"codecVersion":9,"version":1,
                   "sharePath":"/r/%s"
-                },"manageToken":"token"}
+                }}
                 """.formatted(ID, publisherName, publisherId, ID);
-    }
-
-    private static String catalogPayload() {
-        return WaypointCodec.encodeCatalog(List.of(catalogRoute()));
     }
 
     private static WaypointGroup catalogRoute() {

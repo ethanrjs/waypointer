@@ -1,5 +1,6 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
 import com.babbur.waypointer.core.Zone;
@@ -88,46 +89,47 @@ final class WaypointerWaypointCommands {
         }
     }
 
+    private final ClientServices services;
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final WaypointerCommandSuggestions suggestions;
     private final WaypointerRouteCommands routes;
-    private final WaypointAddFlow addFlow = new WaypointAddFlow();
+    private final WaypointAddFlow addFlow;
 
-    WaypointerWaypointCommands(ActiveGroupManager manager, WaypointerConfig config,
-                               WaypointerCommandSuggestions suggestions,
+    WaypointerWaypointCommands(ClientServices services, WaypointerCommandSuggestions suggestions,
                                WaypointerRouteCommands routes) {
-        this.manager = manager;
-        this.config = config;
+        this.services = services;
+        this.manager = services.manager();
+        this.config = services.config();
         this.suggestions = suggestions;
         this.routes = routes;
+        this.addFlow = new WaypointAddFlow(manager);
     }
 
 
     LiteralArgumentBuilder<FabricClientCommandSource> waypointsCommand() {
-        return literal("waypoints").executes(ctx -> runListWaypoints(ctx.getSource()))
-                .then(argument("route", RouteTokenArgument.token())
-                        .suggests(suggestions.suggestRoutes(true))
-                        .executes(ctx -> routes.forRoute(ctx.getSource(), labelArg(ctx, "route"),
-                                () -> runListWaypoints(ctx.getSource()))));
+        return literal("waypoints").executes(ctx -> runListWaypoints(ctx.getSource(), null))
+                .then(routes.routeArgument().executes(ctx -> routes.withRoute(ctx.getSource(),
+                        WaypointerRouteCommands.routeArg(ctx), route -> runListWaypoints(ctx.getSource(), route))));
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> addCommand() {
+    /** {@code add}; with {@code addressed}, the one under {@code /wp route <id>} that adds to that route. */
+    LiteralArgumentBuilder<FabricClientCommandSource> addCommand(boolean addressed) {
         return literal("add")
-                .executes(ctx -> runAdd(ctx.getSource(), ""))
-                .then(atCoordinates((ctx, pos, name) -> runAddAt(ctx.getSource(),
+                .executes(routes.on(addressed, (ctx, route) -> runAdd(ctx.getSource(), route, "")))
+                .then(atCoordinates(addressed, (ctx, route, pos, name) -> runAddAt(ctx.getSource(), route,
                         pos[0], pos[1], pos[2], name)))
                 .then(argument("name", StringArgumentType.greedyString())
                         .suggests(suggestions.suggestPosition())
-                        .executes(ctx -> runAdd(ctx.getSource(),
-                                StringArgumentType.getString(ctx, "name"))));
+                        .executes(routes.on(addressed, (ctx, route) -> runAdd(ctx.getSource(), route,
+                                StringArgumentType.getString(ctx, "name")))));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> insertCommand() {
         return literal("insert")
                 .then(label("before")
                         .executes(ctx -> runInsert(ctx.getSource(), labelArg(ctx, "before"), "", null))
-                        .then(atCoordinates((ctx, pos, name) -> runInsert(ctx.getSource(),
+                        .then(atCoordinates(false, (ctx, route, pos, name) -> runInsert(ctx.getSource(),
                                 labelArg(ctx, "before"), name, pos)))
                         .then(argument("name", StringArgumentType.greedyString())
                                 .suggests(suggestions.suggestPosition())
@@ -135,11 +137,15 @@ final class WaypointerWaypointCommands {
                                         StringArgumentType.getString(ctx, "name"), null))));
     }
 
+    /**
+     * {@code remove <waypoint>} or {@code remove <route ID> confirm}. Removing a waypoint asks
+     * nothing, so a {@code confirm} after one changes nothing either.
+     */
     LiteralArgumentBuilder<FabricClientCommandSource> removeCommand() {
         return literal("remove")
-                .then(argument("waypoint", RouteTokenArgument.token())
+                .then(argument("waypoint", TokenArgument.token())
                         .suggests(suggestions.suggestRemovable())
-                        .executes(ctx -> runRemove(ctx.getSource(), labelArg(ctx, "waypoint")))
+                        .executes(ctx -> runRemove(ctx.getSource(), labelArg(ctx, "waypoint"), false))
                         .then(literal("confirm").executes(ctx -> runRemove(ctx.getSource(),
                                 labelArg(ctx, "waypoint"), true))));
     }
@@ -147,18 +153,18 @@ final class WaypointerWaypointCommands {
     LiteralArgumentBuilder<FabricClientCommandSource> moveCommand() {
         return literal("move")
                 .then(label("waypoint")
-                        .then(argument("to", RouteTokenArgument.token())
+                        .then(argument("to", TokenArgument.token())
                                 .suggests(suggestions.suggestMoveDestination())
                                 .executes(ctx -> runMoveTo(ctx.getSource(),
                                 labelArg(ctx, "waypoint"), labelArg(ctx, "to")))));
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> skipCommand() {
-        return literal("skip").executes(ctx -> runSkip(ctx.getSource()));
+    LiteralArgumentBuilder<FabricClientCommandSource> skipCommand(boolean addressed) {
+        return literal("skip").executes(routes.on(addressed, (ctx, route) -> runSkip(ctx.getSource(), route)));
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> unskipCommand() {
-        return literal("unskip").executes(ctx -> runUnskip(ctx.getSource()));
+    LiteralArgumentBuilder<FabricClientCommandSource> unskipCommand(boolean addressed) {
+        return literal("unskip").executes(routes.on(addressed, (ctx, route) -> runUnskip(ctx.getSource(), route)));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> skipToCommand() {
@@ -167,8 +173,8 @@ final class WaypointerWaypointCommands {
                         labelArg(ctx, "waypoint"))));
     }
 
-    LiteralArgumentBuilder<FabricClientCommandSource> resetCommand() {
-        return literal("reset").executes(ctx -> runReset(ctx.getSource()));
+    LiteralArgumentBuilder<FabricClientCommandSource> resetCommand(boolean addressed) {
+        return literal("reset").executes(routes.on(addressed, (ctx, route) -> runReset(ctx.getSource(), route)));
     }
 
     LiteralArgumentBuilder<FabricClientCommandSource> waypointCommand() {
@@ -193,7 +199,7 @@ final class WaypointerWaypointCommands {
                 .then(literal("color")
                         .then(literal("reset").executes(ctx -> runResetColor(ctx.getSource(),
                                 labelArg(ctx, "waypoint"))))
-                        .then(argument("hex", RouteTokenArgument.token())
+                        .then(argument("hex", TokenArgument.token())
                                 .suggests(suggestions.suggestHexColors())
                                 .executes(ctx -> runSetColor(ctx.getSource(), labelArg(ctx, "waypoint"),
                                         StringArgumentType.getString(ctx, "hex")))))
@@ -237,7 +243,7 @@ final class WaypointerWaypointCommands {
     }
 
     private RequiredArgumentBuilder<FabricClientCommandSource, String> label(String name) {
-        return argument(name, RouteTokenArgument.token()).suggests(suggestions.suggestWaypointLabels());
+        return argument(name, TokenArgument.token()).suggests(suggestions.suggestWaypointLabels());
     }
 
     private static String labelArg(CommandContext<FabricClientCommandSource> ctx, String name) {
@@ -246,27 +252,29 @@ final class WaypointerWaypointCommands {
 
     @FunctionalInterface
     private interface PositionAction {
-        int run(CommandContext<FabricClientCommandSource> ctx, int[] pos, String name)
+        int run(CommandContext<FabricClientCommandSource> ctx, WaypointGroup route, int[] pos, String name)
                 throws CommandSyntaxException;
     }
 
     /** {@code at <x> <y> <z> [name]}, where each axis may be relative ({@code ~2}, or {@code rel 0 2 0}). */
-    private LiteralArgumentBuilder<FabricClientCommandSource> atCoordinates(PositionAction action) {
+    private LiteralArgumentBuilder<FabricClientCommandSource> atCoordinates(boolean addressed,
+                                                                           PositionAction action) {
         return literal("at").then(argument("position", StringArgumentType.greedyString())
                 .suggests(suggestions.suggestPosition())
-                .executes(ctx -> {
+                .executes(routes.on(addressed, (ctx, route) -> {
                     CoordinateInput.Parsed typed = CoordinateInput.parse(
                             StringArgumentType.getString(ctx, "position"));
-                    int[] pos = typedPosition(ctx.getSource(), typed);
-                    return pos == null ? 0 : action.run(ctx, pos, typed.rest());
-                }));
+                    int[] pos = typedPosition(ctx.getSource(), typed, config);
+                    return pos == null ? 0 : action.run(ctx, route, pos, typed.rest());
+                })));
     }
 
     /** The block typed coordinates name, or null after reporting why there is none. */
-    private int[] typedPosition(FabricClientCommandSource src, CoordinateInput.Parsed typed) {
+    static int[] typedPosition(FabricClientCommandSource src, CoordinateInput.Parsed typed,
+                               WaypointerConfig config) {
         switch (typed.kind()) {
             case COORDINATES -> {
-                int[] base = typed.relative() ? playerPosition(src) : null;
+                int[] base = typed.relative() ? playerPosition(src, config) : null;
                 if (typed.relative() && base == null) return null;
                 int[] block = typed.resolve(base);
                 if (CoordinateInput.inWorld(block)) return block;
@@ -280,9 +288,20 @@ final class WaypointerWaypointCommands {
         return null;
     }
 
+    /** The block a waypoint added where the player stands goes on, or null outside a world. */
+    static int[] playerPosition(FabricClientCommandSource src, WaypointerConfig config) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null) {
+            error(src, Component.translatable("waypointer.command.error.not_in_world"));
+            return null;
+        }
+        PlayerWaypointPlacement.BlockPosition pos = PlayerWaypointPlacement.fromPlayer(
+                player.getX(), player.getY(), player.getZ(), config);
+        return new int[]{pos.x(), pos.y(), pos.z()};
+    }
 
-    int runListWaypoints(FabricClientCommandSource src) {
-        WaypointGroup route = routes.targetOrError(src);
+    int runListWaypoints(FabricClientCommandSource src, WaypointGroup explicit) {
+        WaypointGroup route = routes.routeOrTarget(src, explicit);
         if (route == null) return 0;
         info(src, Component.empty().append(routeName(route))
                 .append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY))
@@ -309,10 +328,10 @@ final class WaypointerWaypointCommands {
         MutableComponent line = Component.literal((route.isSubwaypoint(index) ? "     " : "  ")
                 + (id == null ? route.displayIndexLabel(index) : id) + "  ").withStyle(ChatFormatting.DARK_GRAY);
         if (id != null) line.withStyle(style -> style
-                .withClickEvent(new ClickEvent.SuggestCommand("/wp waypoint " + id + " "))
+                .withClickEvent(new ClickEvent.SuggestCommand(COMMAND_PREFIX + "waypoint " + id + " "))
                 .withHoverEvent(new HoverEvent.ShowText(
                         Component.translatable("waypointer.command.id.waypoint_hover", id))));
-        line.append(Component.literal(coordinates(waypoint)).withStyle(tone));
+        line.append(Component.literal(waypoint.coordinatesText()).withStyle(tone));
         if (waypoint.hasName()) {
             line.append(Component.literal("  " + waypoint.name()).withStyle(ChatFormatting.GRAY));
         }
@@ -332,17 +351,15 @@ final class WaypointerWaypointCommands {
         return 1;
     }
 
-
-    int runAdd(FabricClientCommandSource src, String text) {
+    int runAdd(FabricClientCommandSource src, WaypointGroup explicit, String text) {
         // "/wp add 12 70 -4 Lever", "/wp add ~ ~3 ~" and "/wp add rel 0 3 0" are coordinates
         // (issue #203); anything else is a name for a waypoint where the player stands.
         CoordinateInput.Parsed typed = CoordinateInput.parse(text);
         if (typed.kind() != CoordinateInput.Kind.NONE && !typed.relative()) {
-            int[] pos = typedPosition(src, typed);
-            return pos == null ? 0 : runAddAt(src, pos[0], pos[1], pos[2], typed.rest());
+            int[] pos = typedPosition(src, typed, config);
+            return pos == null ? 0 : runAddAt(src, explicit, pos[0], pos[1], pos[2], typed.rest());
         }
         String name = typed.coordinates() ? typed.rest() : text;
-        WaypointGroup explicit = routes.explicitRoute();
         Zone here = manager.currentZone();
         // Where the player stands means nothing in another area's route. Dungeon rooms and Crystal
         // Hollows structures check the place themselves.
@@ -353,12 +370,11 @@ final class WaypointerWaypointCommands {
                     routeName(explicit), Zone.fromId(explicit.zoneId()).displayName()));
             return 0;
         }
-        int[] pos = typed.coordinates() ? typedPosition(src, typed) : playerPosition(src);
-        return pos == null ? 0 : runAddAt(src, pos[0], pos[1], pos[2], name);
+        int[] pos = typed.coordinates() ? typedPosition(src, typed, config) : playerPosition(src, config);
+        return pos == null ? 0 : runAddAt(src, explicit, pos[0], pos[1], pos[2], name);
     }
 
-    int runAddAt(FabricClientCommandSource src, int x, int y, int z, String name) {
-        WaypointGroup explicit = routes.explicitRoute();
+    int runAddAt(FabricClientCommandSource src, WaypointGroup explicit, int x, int y, int z, String name) {
         if (explicit != null) {
             if (insertPersistentWaypointAt(explicit, config, addFlow, explicit.size(), x, y, z, name) < 0) {
                 error(src, DungeonRoomWaypointPlacement.unavailableMessage(explicit));
@@ -394,9 +410,9 @@ final class WaypointerWaypointCommands {
         if (pos == null) {
             CoordinateInput.Parsed typed = CoordinateInput.parse(text);
             if (typed.kind() == CoordinateInput.Kind.NONE) {
-                pos = playerPosition(src);
+                pos = playerPosition(src, config);
             } else {
-                pos = typedPosition(src, typed);
+                pos = typedPosition(src, typed, config);
                 name = typed.rest();
             }
         }
@@ -436,7 +452,7 @@ final class WaypointerWaypointCommands {
         CoordinateInput.Parsed typed = CoordinateInput.parse(text);
         boolean hasCoordinates = typed.kind() != CoordinateInput.Kind.NONE;
         String name = hasCoordinates ? typed.rest() : text;
-        int[] pos = hasCoordinates ? typedPosition(src, typed) : playerPosition(src);
+        int[] pos = hasCoordinates ? typedPosition(src, typed, config) : playerPosition(src, config);
         if (pos == null) return 0;
         WaypointGroup route = found.route();
         int parent = route.isSubwaypoint(found.index()) ? route.parentMainIndex(found.index()) : found.index();
@@ -461,7 +477,7 @@ final class WaypointerWaypointCommands {
     int runRemove(FabricClientCommandSource src, String label, boolean confirmed) {
         RouteIds.Reference reference = RouteIds.parse(RouteTargets.unquote(label));
         if (reference != null && !reference.hasWaypoint()) {
-            return routes.forRoute(src, label, () -> routes.runRemoveRoute(src, confirmed));
+            return routes.withRoute(src, label, route -> routes.runRemoveRoute(src, route, confirmed));
         }
         Found found = find(src, label);
         if (found == null) return 0;
@@ -471,7 +487,7 @@ final class WaypointerWaypointCommands {
         route.remove(found.index());
         routes.changed(route);
         routeSuccess(src, route, Component.translatable("waypointer.command.waypoint.removed_at",
-                shownLabel, coordinates(removed)));
+                shownLabel, removed.coordinatesText()));
         return 1;
     }
 
@@ -528,7 +544,7 @@ final class WaypointerWaypointCommands {
     }
 
     int runMoveHere(FabricClientCommandSource src, String label) {
-        int[] pos = playerPosition(src);
+        int[] pos = playerPosition(src, config);
         return pos == null ? 0 : runMoveAt(src, label, pos[0], pos[1], pos[2]);
     }
 
@@ -539,7 +555,7 @@ final class WaypointerWaypointCommands {
                     typed.rest()));
             return 0;
         }
-        int[] pos = typedPosition(src, typed);
+        int[] pos = typedPosition(src, typed, config);
         return pos == null ? 0 : runMoveAt(src, label, pos[0], pos[1], pos[2]);
     }
 
@@ -552,7 +568,7 @@ final class WaypointerWaypointCommands {
         }
         routes.changed(found.route());
         routeSuccess(src, found.route(), Component.translatable("waypointer.command.waypoint.repositioned",
-                found.route().displayIndexLabel(found.index()), x + ", " + y + ", " + z));
+                found.route().displayIndexLabel(found.index()), Waypoint.coordinatesText(x, y, z)));
         return 1;
     }
 
@@ -603,14 +619,22 @@ final class WaypointerWaypointCommands {
     int runSetRadius(FabricClientCommandSource src, String label, double radius) {
         Found found = find(src, label);
         if (found == null) return 0;
+        // 0 means the route's radius; anything else must already be in the edited range.
+        double edited = Waypoint.normalizeEditedCustomRadius(radius);
+        if (edited != radius) {
+            error(src, Component.translatable("waypointer.command.error.waypoint_radius_range",
+                    WaypointerRouteCommands.formatBlocks(Waypoint.MIN_REACH_RADIUS),
+                    WaypointerRouteCommands.formatBlocks(Waypoint.MAX_REACH_RADIUS)));
+            return 0;
+        }
         WaypointGroup route = found.route();
-        route.set(found.index(), route.get(found.index()).withRadius(radius));
+        route.set(found.index(), route.get(found.index()).withRadius(edited));
         routes.changed(route);
         String shown = route.displayIndexLabel(found.index());
-        routeSuccess(src, route, radius <= 0
+        routeSuccess(src, route, edited <= 0
                 ? Component.translatable("waypointer.command.waypoint.radius_default", shown)
                 : Component.translatable("waypointer.command.waypoint.radius", shown,
-                        WaypointerRouteCommands.formatBlocks(radius)));
+                        WaypointerRouteCommands.formatBlocks(edited)));
         return 1;
     }
 
@@ -726,7 +750,7 @@ final class WaypointerWaypointCommands {
     int runOpenAppearance(FabricClientCommandSource src, String label) {
         Found found = find(src, label);
         if (found == null) return 0;
-        if (!SettingsScreen.openWaypointAppearance(manager, config, found.route(), found.index())) {
+        if (!SettingsScreen.openWaypointAppearance(services, found.route(), found.index())) {
             error(src, Component.translatable("waypointer.screen.group_edit.menu.appearance.room_copy"));
             return 0;
         }
@@ -749,8 +773,8 @@ final class WaypointerWaypointCommands {
         return 1;
     }
 
-    int runReset(FabricClientCommandSource src) {
-        WaypointGroup route = routes.targetOrError(src);
+    int runReset(FabricClientCommandSource src, WaypointGroup explicit) {
+        WaypointGroup route = routes.routeOrTarget(src, explicit);
         if (route == null) return 0;
         DungeonRoomRouteLibrary.applyProgress(manager, route, WaypointGroup::resetProgress);
         manager.fireDataChanged();
@@ -780,8 +804,8 @@ final class WaypointerWaypointCommands {
         return 1;
     }
 
-    int runSkip(FabricClientCommandSource src) {
-        if (routes.explicitRoute() != null) return stepExplicit(src, routes.explicitRoute(), true);
+    int runSkip(FabricClientCommandSource src, WaypointGroup explicit) {
+        if (explicit != null) return stepExplicit(src, explicit, true);
         List<WaypointGroup> moving = new ArrayList<>();
         for (WaypointGroup group : manager.activeGroups()) {
             if (!group.isComplete() && !group.isEmpty()) moving.add(group);
@@ -794,8 +818,8 @@ final class WaypointerWaypointCommands {
         return moving.size();
     }
 
-    int runUnskip(FabricClientCommandSource src) {
-        if (routes.explicitRoute() != null) return stepExplicit(src, routes.explicitRoute(), false);
+    int runUnskip(FabricClientCommandSource src, WaypointGroup explicit) {
+        if (explicit != null) return stepExplicit(src, explicit, false);
         List<WaypointGroup> before = new ArrayList<>();
         List<Integer> indices = new ArrayList<>();
         List<WaypointGroup> candidates = new ArrayList<>(manager.activeGroups());
@@ -837,7 +861,7 @@ final class WaypointerWaypointCommands {
             }
             return new Found(found.value().route(), found.value().index());
         }
-        WaypointGroup route = routes.targetOrError(src);
+        WaypointGroup route = routes.routeOrTarget(src, null);
         if (route == null) return null;
         RouteTargets.Lookup<Integer> index = RouteTargets.waypoint(route, label);
         if (!index.ok()) {
@@ -847,18 +871,4 @@ final class WaypointerWaypointCommands {
         return new Found(route, index.value());
     }
 
-    private int[] playerPosition(FabricClientCommandSource src) {
-        LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null) {
-            error(src, Component.translatable("waypointer.command.error.not_in_world"));
-            return null;
-        }
-        PlayerWaypointPlacement.BlockPosition pos = PlayerWaypointPlacement.fromPlayer(
-                player.getX(), player.getY(), player.getZ(), config);
-        return new int[]{pos.x(), pos.y(), pos.z()};
-    }
-
-    private static String coordinates(Waypoint waypoint) {
-        return waypoint.x() + ", " + waypoint.y() + ", " + waypoint.z();
-    }
 }

@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -263,7 +263,7 @@ class CatalogJsonTest {
         CatalogRouteSummary legacy = new CatalogRouteSummary(route.id(), route.title(), route.description(),
                 route.authorName(), route.publisherId(), false, route.visibility(), route.zoneId(),
                 route.zoneLabel(), route.waypointCount(), route.groupCount(), route.codecVersion(),
-                route.version(), route.downloads(), route.createdAt(), route.updatedAt(), route.sharePath());
+                route.version(), route.downloads(), route.createdAt(), route.updatedAt(), route.sharePath(), List.of(), "", "", false);
         assertFalse(legacy.publisherMigrated());
     }
 

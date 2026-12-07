@@ -5,14 +5,15 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ZlibDiagnosticsTest {
 
     @Test
     void bothCatalogChecksPassWhateverZlibRunsThem() {
         ZlibDiagnostics.Report report = ZlibDiagnostics.report();
-        assertEquals("accepted", report.classicRouteCheck());
-        assertEquals("accepted", report.ownRouteCheck());
+        assertTrue(report.classicRouteCheck().accepted(), report.classicRouteCheck().failure());
+        assertTrue(report.ownRouteCheck().accepted(), report.ownRouteCheck().failure());
         assertFalse(report.fingerprint().startsWith("failed"));
     }
 

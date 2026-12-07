@@ -1,6 +1,5 @@
 package com.babbur.waypointer.crystal;
 
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.core.WaypointGroup;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
@@ -9,8 +8,9 @@ import java.util.function.Function;
 
 public final class CrystalHollowsStructureRoutes {
 
-    private static volatile Function<CrystalHollowsStructure, CrystalHollowsPosition> pivotResolver =
-            CrystalHollowsStructureRoutes::livePivot;
+    private static final Function<CrystalHollowsStructure, CrystalHollowsPosition> NO_PIVOTS = structure -> null;
+    /** Where each structure is in this lobby; set once by the client from its tracker. */
+    private static volatile Function<CrystalHollowsStructure, CrystalHollowsPosition> pivotResolver = NO_PIVOTS;
 
     private CrystalHollowsStructureRoutes() {}
 
@@ -44,8 +44,12 @@ public final class CrystalHollowsStructureRoutes {
         return placementFor(group);
     }
 
-    static CrystalHollowsPosition livePivot(CrystalHollowsStructure structure) {
-        CrystalHollowsTracker tracker = WaypointerClient.crystalHollowsTracker();
+    /** Structure positions come from {@code tracker}'s lobby, near the player. */
+    public static void usePivotsFrom(CrystalHollowsTracker tracker) {
+        pivotResolver = structure -> livePivot(tracker, structure);
+    }
+
+    static CrystalHollowsPosition livePivot(CrystalHollowsTracker tracker, CrystalHollowsStructure structure) {
         if (tracker == null || !tracker.active() || tracker.lobby() == null) return null;
         return CrystalHollowsStructureZones.pivot(tracker.lobby().sightings(), structure, playerPosition());
     }
@@ -62,21 +66,18 @@ public final class CrystalHollowsStructureRoutes {
     }
 
     static void overridePivotResolver(Function<CrystalHollowsStructure, CrystalHollowsPosition> resolver) {
-        pivotResolver = resolver == null ? CrystalHollowsStructureRoutes::livePivot : resolver;
+        pivotResolver = resolver == null ? NO_PIVOTS : resolver;
     }
 
     public static Component unavailableMessage(WaypointGroup group) {
         if (structureFor(group) != CrystalHollowsStructure.FAIRY_GROTTO) return unavailableMessage();
         if (FairyGrottoRoutes.missingLayout(group)) {
-            return Component.translatableWithFallback("waypointer.crystal.edit.grotto_layout_missing",
-                    "This route has no grotto layout, so it can't be placed. A Fairy Grotto route records its grotto when its first waypoint is added inside one.");
+            return Component.translatable("waypointer.crystal.edit.grotto_layout_missing");
         }
-        return Component.translatableWithFallback("waypointer.crystal.edit.requires_grotto",
-                "Stand inside this route's Fairy Grotto to add or move waypoints.");
+        return Component.translatable("waypointer.crystal.edit.requires_grotto");
     }
 
     public static Component unavailableMessage() {
-        return Component.translatableWithFallback("waypointer.crystal.edit.requires_structure",
-                "Locate this Crystal Hollows structure to use world positions. You can still add and edit NPC-relative coordinates in the route editor.");
+        return Component.translatable("waypointer.crystal.edit.requires_structure");
     }
 }

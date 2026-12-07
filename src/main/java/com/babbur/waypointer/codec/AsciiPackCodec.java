@@ -2,6 +2,7 @@ package com.babbur.waypointer.codec;
 
 import java.util.Arrays;
 
+/** The wire v2 text form (base-85), read only: nothing writes v2 any more. */
 public final class AsciiPackCodec {
 
     private static final char[] ALPHABET = {
@@ -26,9 +27,6 @@ public final class AsciiPackCodec {
         }
     }
 
-    private static final long P4 = 85L * 85L * 85L * 85L;
-    private static final long P3 = 85L * 85L * 85L;
-    private static final long P2 = 85L * 85L;
     private static final long BASE = 85L;
 
     private static final int GROUP_BYTES = 4;
@@ -36,55 +34,6 @@ public final class AsciiPackCodec {
     private static final int MAX_PAD = GROUP_BYTES - 1;
 
     private AsciiPackCodec() {}
-
-    public static int encodedLength(int inputByteCount) {
-        if (inputByteCount < 0) {
-            throw new IllegalArgumentException("negative input byte count");
-        }
-        if (inputByteCount == 0) return 1;
-        long groups = ((long) inputByteCount + GROUP_BYTES - 1) / GROUP_BYTES;
-        long length = groups * GROUP_CHARS + 1;
-        if (length > Integer.MAX_VALUE) {
-            throw new IllegalArgumentException("encoded length exceeds integer range");
-        }
-        return (int) length;
-    }
-
-    public static String encode(byte[] input) {
-        if (input == null) throw new IllegalArgumentException("null input");
-        if (input.length == 0) {
-
-            return String.valueOf(ALPHABET[0]);
-        }
-
-        int pad = (GROUP_BYTES - (input.length % GROUP_BYTES)) % GROUP_BYTES;
-        int totalLen = input.length + pad;
-
-        StringBuilder out = new StringBuilder(totalLen / GROUP_BYTES * GROUP_CHARS + 1);
-        for (int off = 0; off < totalLen; off += GROUP_BYTES) {
-            long v = 0L;
-            for (int i = 0; i < GROUP_BYTES; i++) {
-                int idx = off + i;
-                int b = idx < input.length ? (input[idx] & 0xFF) : 0;
-                v = (v << 8) | b;
-            }
-            int d0 = (int) (v / P4);
-            long r  = v - d0 * P4;
-            int d1 = (int) (r / P3);
-            r -= d1 * P3;
-            int d2 = (int) (r / P2);
-            r -= d2 * P2;
-            int d3 = (int) (r / BASE);
-            int d4 = (int) (r - d3 * BASE);
-            out.append(ALPHABET[d0])
-               .append(ALPHABET[d1])
-               .append(ALPHABET[d2])
-               .append(ALPHABET[d3])
-               .append(ALPHABET[d4]);
-        }
-        out.append(ALPHABET[pad]);
-        return out.toString();
-    }
 
     public static byte[] decode(String input) {
         if (input == null) throw new IllegalArgumentException("null input");
@@ -135,14 +84,6 @@ public final class AsciiPackCodec {
         byte[] trimmed = new byte[out.length - pad];
         System.arraycopy(out, 0, trimmed, 0, trimmed.length);
         return trimmed;
-    }
-
-    public static boolean isValidBody(String s) {
-        if (s == null || s.isEmpty()) return false;
-        for (int i = 0; i < s.length(); i++) {
-            if (!isAlphabetChar(s.charAt(i))) return false;
-        }
-        return true;
     }
 
     public static boolean isAlphabetChar(char c) {

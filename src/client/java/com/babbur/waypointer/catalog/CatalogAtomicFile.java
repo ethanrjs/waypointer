@@ -4,14 +4,20 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.WritableByteChannel;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 
 final class CatalogAtomicFile {
+    /** Windows refuses to replace a file while a reader or a virus scanner has it open. */
+    private static final int REPLACE_ATTEMPTS = 6;
+    private static final long REPLACE_RETRY_MILLIS = 25;
+
     private CatalogAtomicFile() {
     }
 
@@ -56,25 +62,54 @@ final class CatalogAtomicFile {
 
     private static boolean move(
             Path temporary, Path target, boolean replace) throws IOException {
-        try {
-            if (replace) {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } else {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
-            }
-            return true;
-        } catch (AtomicMoveNotSupportedException ignored) {
+        if (!replace) return createOnly(temporary, target);
+        for (int attempt = 1; ; attempt++) {
             try {
-                if (replace) {
+                try {
+                    Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException ignored) {
                     Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-                } else {
-                    Files.move(temporary, target);
                 }
                 return true;
-            } catch (FileAlreadyExistsException race) {
-                return false;
+            } catch (AccessDeniedException busy) {
+                if (attempt == REPLACE_ATTEMPTS) throw busy;
+                try {
+                    Thread.sleep(REPLACE_RETRY_MILLIS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw busy;
+                }
             }
+        }
+    }
+
+    /**
+     * Gives {@code target} the temporary file's content only if nothing is there yet. A hard link
+     * fails on an existing name everywhere; an atomic move without {@code REPLACE_EXISTING} is a
+     * plain rename on POSIX systems and would overwrite it.
+     */
+    private static boolean createOnly(Path temporary, Path target) throws IOException {
+        try {
+            Files.createLink(target, temporary);
+            try {
+                Files.delete(temporary);
+            } catch (IOException leftover) {
+                // The target is complete; only a second name for the same protected file stays.
+            }
+            return true;
+        } catch (FileAlreadyExistsException race) {
+            return false;
+        } catch (UnsupportedOperationException | IOException noHardLinks) {
+            if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return false;
+        }
+        try {
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(temporary, target);
+            }
+            return true;
         } catch (FileAlreadyExistsException race) {
             return false;
         }

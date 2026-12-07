@@ -20,7 +20,7 @@ final class V10SparseRouteCodec {
     static final int SEMANTIC_HEADER = 0x5A;
 
     private static final int MAX_WAYPOINTS = V10BareRouteCodec.MAX_WAYPOINTS;
-    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+    private static final long MAX_UINT32 = WireIO.MAX_UINT32;
     private static final int STYLE_FLAGS = Waypoint.SUBWAYPOINT_STYLE_FLAGS;
 
     private static final int SIDE_NONE = 0;
@@ -56,15 +56,11 @@ final class V10SparseRouteCodec {
         if (group == null || options == null) return false;
         for (Waypoint waypoint : group.waypoints()) {
             if (projectedFlags(waypoint, options) != 0
-                    || WaypointCodec.shouldExportPrecisePosition(waypoint, options)) {
+                    || GeneralBody.shouldExportPrecisePosition(waypoint, options)) {
                 return true;
             }
         }
         return false;
-    }
-
-    static String encode(WaypointGroup group, WaypointCodec.Options options) throws IOException {
-        return encodeCandidate(group, options).transport();
     }
 
     static V10Transport.Outbound encodeCandidate(
@@ -85,8 +81,8 @@ final class V10SparseRouteCodec {
                     byte[] quotient = V10BareEntropyCodec.encodeQuotient(coordinates);
                     best = considerCoordinateBody(best, route,
                             Arrays.copyOfRange(quotient, 1, quotient.length), coordinateMode);
-                } catch (IOException ignored) {
-
+                } catch (IOException overBudget) {
+                    // The quotient form gave up on this route; the Rice form stands.
                 }
             }
         }
@@ -103,15 +99,10 @@ final class V10SparseRouteCodec {
         for (int subwayMode : sideChoices(subway)) {
             for (int precisionMode : sideChoices(precision)) {
                 for (int otherMode : sideChoices(other)) {
-                    best = choose(best, frame(
-                            encodeSplit(route, coordinateBody,
-                                    subwayMode, precisionMode, otherMode),
-                            coordinateMode, Deflater.DEFAULT_STRATEGY));
+                    byte[] split = encodeSplit(route, coordinateBody, subwayMode, precisionMode, otherMode);
+                    best = choose(best, frame(split, coordinateMode, Deflater.DEFAULT_STRATEGY));
                     if (coordinateMode == V10Transport.MODE_DEFLATE) {
-                        best = choose(best, frame(
-                                encodeSplit(route, coordinateBody,
-                                        subwayMode, precisionMode, otherMode),
-                                coordinateMode, Deflater.FILTERED));
+                        best = choose(best, frame(split, coordinateMode, Deflater.FILTERED));
                     }
                 }
             }
@@ -136,7 +127,7 @@ final class V10SparseRouteCodec {
             throw new IOException("unsupported v10 content kind " + frame.contentKind());
         }
         byte[] semantic = frame.semantic();
-        Reader reader = new Reader(semantic);
+        WireReader reader = new WireReader(semantic, "v10 kind-5", "v10 kind-5 body");
         if (reader.readUnsignedByte() != SEMANTIC_HEADER) {
             throw new IOException("v10 kind-5 semantic header mismatch");
         }
@@ -153,7 +144,7 @@ final class V10SparseRouteCodec {
             coordinates = V10BareRouteCodec.decodeCoordinateBody(coordinateBody, frame.mode());
             metadata.requireIndicesWithin(coordinates.length);
         } else {
-            byte[] coordinateBody = reader.read(selector);
+            byte[] coordinateBody = reader.read(selector, "v10 kind-5 body");
             coordinates = V10BareRouteCodec.decodeCoordinateBody(coordinateBody, frame.mode());
             int sideHeader = reader.readUnsignedByte();
             if ((sideHeader & 0xC0) != 0) {
@@ -189,7 +180,7 @@ final class V10SparseRouteCodec {
         List<ProjectedPoint> points = new ArrayList<>(group.size());
         for (Waypoint waypoint : group.waypoints()) {
             int flags = projectedFlags(waypoint, options);
-            boolean precise = WaypointCodec.shouldExportPrecisePosition(waypoint, options);
+            boolean precise = GeneralBody.shouldExportPrecisePosition(waypoint, options);
             points.add(new ProjectedPoint(
                     waypoint.x(), waypoint.y(), waypoint.z(), flags,
                     precise ? Math.floorMod(waypoint.preciseX(), Waypoint.PRECISE_SCALE) : 8,
@@ -200,7 +191,7 @@ final class V10SparseRouteCodec {
     }
 
     private static int projectedFlags(Waypoint waypoint, WaypointCodec.Options options) {
-        return WaypointCodec.exportedWaypointFlags(waypoint, options);
+        return GeneralBody.exportedWaypointFlags(waypoint, options);
     }
 
     private static long unsigned(int flags) {
@@ -252,7 +243,7 @@ final class V10SparseRouteCodec {
         List<Integer> indices = matchingIndices(route, ProjectedPoint::isSubwaypoint);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.writeBytes(encodeIndices(indices, route.points.size(), mode));
-        BitWriter styles = new BitWriter();
+        BitIO.LsbWriter styles = new BitIO.LsbWriter();
         for (int index : indices) {
             styles.writeBits((route.points.get(index).flags & STYLE_FLAGS) >>> 5, 3);
         }
@@ -264,7 +255,7 @@ final class V10SparseRouteCodec {
         List<Integer> indices = matchingIndices(route, ProjectedPoint::hasCustomPrecision);
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.writeBytes(encodeIndices(indices, route.points.size(), mode));
-        BitWriter offsets = new BitWriter();
+        BitIO.LsbWriter offsets = new BitIO.LsbWriter();
         for (int index : indices) {
             ProjectedPoint point = route.points.get(index);
             offsets.writeBits((point.offsetX << 8) | (point.offsetY << 4) | point.offsetZ, 12);
@@ -286,7 +277,7 @@ final class V10SparseRouteCodec {
         if (indices.isEmpty()) throw new IllegalArgumentException("kind-5 requires an exception");
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.writeBytes(encodeOrdinals(indices));
-        BitWriter bits = new BitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         List<Long> others = new ArrayList<>();
         for (int index : indices) {
             ProjectedPoint point = route.points.get(index);
@@ -322,7 +313,7 @@ final class V10SparseRouteCodec {
 
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.writeBytes(encodeOrdinals(indices));
-        BitWriter bits = new BitWriter();
+        BitIO.LsbWriter bits = new BitIO.LsbWriter();
         bits.writeBit(anySubway ? 1 : 0);
         if (anySubway) bits.writeBit(allSubway ? 1 : 0);
         bits.writeBit(anyOther ? 1 : 0);
@@ -344,7 +335,7 @@ final class V10SparseRouteCodec {
         return output.toByteArray();
     }
 
-    private static void writeResiduals(BitWriter bits, ProjectedPoint point) {
+    private static void writeResiduals(BitIO.LsbWriter bits, ProjectedPoint point) {
         int[] residuals = {point.offsetX - 8, point.offsetY - 8, point.offsetZ - 8};
         int mask = 0;
         for (int axis = 0; axis < 3; axis++) if (residuals[axis] != 0) mask |= 1 << axis;
@@ -355,7 +346,7 @@ final class V10SparseRouteCodec {
     }
 
     private static Metadata decodeSplit(
-            Reader reader, int count, int subwayMode, int precisionMode, int otherMode)
+            WireReader reader, int count, int subwayMode, int precisionMode, int otherMode)
             throws IOException {
         List<Integer> subwayIndices = decodeIndices(reader, count, subwayMode, "subwaypoint");
         if (!subwayIndices.isEmpty() && subwayIndices.get(0) == 0) {
@@ -406,7 +397,7 @@ final class V10SparseRouteCodec {
         return new Metadata(flags, precision);
     }
 
-    private static Metadata decodeUnified(Reader reader, int countLimit) throws IOException {
+    private static Metadata decodeUnified(WireReader reader, int countLimit) throws IOException {
         List<Integer> indices = readOrdinals(reader, countLimit, "unified exception");
         if (indices.isEmpty()) throw new IOException("kind-5 unified grammar requires an exception");
         MetadataBits bits = new MetadataBits(reader);
@@ -422,7 +413,7 @@ final class V10SparseRouteCodec {
         return finishUnified(reader, records, false, false, false);
     }
 
-    private static Metadata decodeControlled(Reader reader, int countLimit) throws IOException {
+    private static Metadata decodeControlled(WireReader reader, int countLimit) throws IOException {
         List<Integer> indices = readOrdinals(reader, countLimit, "controlled unified exception");
         if (indices.isEmpty()) throw new IOException("kind-5 controlled grammar requires an exception");
         MetadataBits bits = new MetadataBits(reader);
@@ -463,7 +454,7 @@ final class V10SparseRouteCodec {
     }
 
     private static Metadata finishUnified(
-            Reader reader, List<DecodedRecord> records,
+            WireReader reader, List<DecodedRecord> records,
             boolean ignoredSubwayControl, boolean ignoredOtherControl,
             boolean ignoredPrecisionControl) throws IOException {
         Map<Integer, Integer> flags = new HashMap<>();
@@ -552,11 +543,11 @@ final class V10SparseRouteCodec {
     }
 
     private static List<Integer> decodeIndices(
-            Reader reader, int count, int mode, String field) throws IOException {
+            WireReader reader, int count, int mode, String field) throws IOException {
         if (mode == SIDE_NONE) return List.of();
         if (mode == SIDE_ORDINAL) return readOrdinals(reader, count, field);
         if (mode != SIDE_PRESENCE) throw new IOException("unknown " + field + " side mode");
-        byte[] bitmap = reader.read((count + 7) / 8);
+        byte[] bitmap = reader.read((count + 7) / 8, "v10 kind-5 body");
         if ((count & 7) != 0 && bitmap.length != 0
                 && ((bitmap[bitmap.length - 1] & 0xFF) >>> (count & 7)) != 0) {
             throw new IOException("non-zero " + field + " presence padding");
@@ -580,7 +571,7 @@ final class V10SparseRouteCodec {
     }
 
     private static List<Integer> readOrdinals(
-            Reader reader, int pointCount, String field) throws IOException {
+            WireReader reader, int pointCount, String field) throws IOException {
         int itemCount = (int) reader.readUVarint(pointCount, 3);
         List<Integer> indices = new ArrayList<>(itemCount);
         int previous = -1;
@@ -595,8 +586,8 @@ final class V10SparseRouteCodec {
     }
 
     private static List<Integer> readPacked(
-            Reader reader, int count, int width, String field) throws IOException {
-        byte[] data = reader.read((int) (((long) count * width + 7) / 8));
+            WireReader reader, int count, int width, String field) throws IOException {
+        byte[] data = reader.read((int) (((long) count * width + 7) / 8), "v10 kind-5 body");
         PackedBits bits = new PackedBits(data);
         List<Integer> values = new ArrayList<>(count);
         for (int index = 0; index < count; index++) values.add(bits.readBits(width));
@@ -614,12 +605,7 @@ final class V10SparseRouteCodec {
     }
 
     private static void writeUVarint(ByteArrayOutputStream output, long value) {
-        if (value < 0) throw new IllegalArgumentException("negative v10 kind-5 uvarint");
-        do {
-            int next = (int) (value & 0x7F);
-            value >>>= 7;
-            output.write(value == 0 ? next : next | 0x80);
-        } while (value != 0);
+        WireIO.writeUVarint(output, value);
     }
 
     private record ProjectedRoute(List<ProjectedPoint> points) {}
@@ -653,83 +639,6 @@ final class V10SparseRouteCodec {
         }
     }
 
-    private static final class Reader {
-        private final byte[] data;
-        private int position;
-
-        Reader(byte[] data) {
-            if (data == null) throw new IllegalArgumentException("null v10 kind-5 body");
-            this.data = data;
-        }
-
-        int readUnsignedByte() throws IOException {
-            if (position >= data.length) throw new IOException("truncated v10 kind-5 body");
-            return data[position++] & 0xFF;
-        }
-
-        byte[] read(int count) throws IOException {
-            if (count < 0 || count > data.length - position) {
-                throw new IOException("truncated v10 kind-5 body");
-            }
-            byte[] value = Arrays.copyOfRange(data, position, position + count);
-            position += count;
-            return value;
-        }
-
-        long readUVarint(long maximum, int maximumBytes) throws IOException {
-            long result = 0;
-            for (int byteIndex = 0; byteIndex < maximumBytes; byteIndex++) {
-                int next = readUnsignedByte();
-                result |= (long) (next & 0x7F) << (byteIndex * 7);
-                if ((next & 0x80) == 0) {
-                    if (byteIndex > 0 && (next & 0x7F) == 0) {
-                        throw new IOException("non-canonical v10 kind-5 uvarint");
-                    }
-                    if (result > maximum) throw new IOException("v10 kind-5 uvarint exceeds limit");
-                    return result;
-                }
-            }
-            throw new IOException("v10 kind-5 uvarint is too long");
-        }
-
-        byte[] remainingBytes() {
-            byte[] remaining = Arrays.copyOfRange(data, position, data.length);
-            position = data.length;
-            return remaining;
-        }
-
-        void requireEnd() throws IOException {
-            if (position != data.length) throw new IOException("trailing v10 kind-5 bytes");
-        }
-    }
-
-    private static final class BitWriter {
-        private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        private int current;
-        private int used;
-
-        void writeBit(int value) {
-            if (value != 0) current |= 1 << used;
-            used++;
-            if (used == 8) flush();
-        }
-
-        void writeBits(int value, int count) {
-            for (int bit = 0; bit < count; bit++) writeBit((value >>> bit) & 1);
-        }
-
-        byte[] finish() {
-            if (used != 0) flush();
-            return output.toByteArray();
-        }
-
-        private void flush() {
-            output.write(current);
-            current = 0;
-            used = 0;
-        }
-    }
-
     private static final class PackedBits {
         private final byte[] data;
         private int position;
@@ -756,13 +665,13 @@ final class V10SparseRouteCodec {
     }
 
     private static final class MetadataBits {
-        private final Reader reader;
+        private final WireReader reader;
         private final int start;
         private int position;
 
-        MetadataBits(Reader reader) {
+        MetadataBits(WireReader reader) {
             this.reader = reader;
-            this.start = reader.position;
+            this.start = reader.position();
         }
 
         int readBits(int count) throws IOException {
@@ -770,10 +679,10 @@ final class V10SparseRouteCodec {
             for (int bit = 0; bit < count; bit++) {
                 int absolute = position + bit;
                 int byteIndex = start + (absolute >>> 3);
-                if (byteIndex >= reader.data.length) {
+                if (byteIndex >= reader.length()) {
                     throw new IOException("truncated unified v10 metadata bits");
                 }
-                value |= ((reader.data[byteIndex] >>> (absolute & 7)) & 1) << bit;
+                value |= ((reader.byteAt(byteIndex) >>> (absolute & 7)) & 1) << bit;
             }
             position += count;
             return value;
@@ -781,14 +690,14 @@ final class V10SparseRouteCodec {
 
         void finish() throws IOException {
             int byteCount = (position + 7) / 8;
-            if (start + byteCount > reader.data.length) {
+            if (start + byteCount > reader.length()) {
                 throw new IOException("truncated unified v10 metadata bits");
             }
             int used = position & 7;
-            if (used != 0 && ((reader.data[start + byteCount - 1] & 0xFF) >>> used) != 0) {
+            if (used != 0 && (reader.byteAt(start + byteCount - 1) >>> used) != 0) {
                 throw new IOException("non-zero unified v10 metadata padding");
             }
-            reader.position = start + byteCount;
+            reader.seek(start + byteCount);
         }
     }
 }

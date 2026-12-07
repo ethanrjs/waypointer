@@ -1,7 +1,8 @@
 package com.babbur.waypointer.input;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.compat.InputCompat;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -13,6 +14,7 @@ import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.dungeon.DungeonItemIdentity;
 import com.babbur.waypointer.dungeon.DungeonRoomWaypointPlacement;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
+import com.babbur.waypointer.progression.DungeonRoomRoutes;
 import com.babbur.waypointer.render.RenderHelpers;
 import com.babbur.waypointer.render.RenderSubmission;
 import com.babbur.waypointer.render.WaypointerRenderPipelines;
@@ -20,6 +22,7 @@ import com.babbur.waypointer.screen.AddNamedWaypointScreen;
 import com.babbur.waypointer.screen.GroupEditScreen;
 import com.babbur.waypointer.screen.WaypointerScreen;
 import java.util.Locale;
+import java.util.function.Supplier;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.event.client.player.ClientPreAttackCallback;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderContext;
@@ -72,24 +75,30 @@ public final class WaypointRepositionMode {
             "waypointer.input.edit_mode.convert_definition_first")
             .withStyle(ChatFormatting.YELLOW);
 
-    private static final WaypointEditPicker EDIT_PICKER = new WaypointEditPicker();
-    private static Session active;
+    private final WaypointEditPicker editPicker = new WaypointEditPicker();
+    private Session active;
 
     static final double MIN_PLACEMENT_DISTANCE = 1.0;
     private static final Object MISS_ANCHOR = new Object();
-    private static int placementOffsetSteps;
-    private static Object placementAnchor;
-    private static double scrollAccumulator;
-    private static ActiveGroupManager editManager;
-    private static WaypointerConfig editConfig;
-    private static String editTargetGroupId;
-    private static ClientLevel lastEditModeActionLevel;
-    private static long lastEditModeActionGameTime = Long.MIN_VALUE;
-    private static boolean editModeEnabled;
+    private int placementOffsetSteps;
+    private Object placementAnchor;
+    private double scrollAccumulator;
+    /** The edit mode while it is on: what it edits with and the route it adds to (null: the target). Null while off. */
+    private record EditMode(ActiveGroupManager manager, WaypointerConfig config, String targetGroupId) {}
+    private EditMode editMode;
+    private ClientLevel lastEditModeActionLevel;
+    private long lastEditModeActionGameTime = Long.MIN_VALUE;
+    /** Placement reach while nothing is being moved or edited. */
+    private final WaypointerConfig idleConfig;
+    /** For reopening the route editor after a move; null in tests, which never get that far. */
+    private final Supplier<ClientServices> services;
 
-    private WaypointRepositionMode() {}
+    public WaypointRepositionMode(WaypointerConfig idleConfig, Supplier<ClientServices> services) {
+        this.idleConfig = idleConfig;
+        this.services = services;
+    }
 
-    public static void install() {
+    public void install() {
         ClientPreAttackCallback.EVENT.register(
                 (client, player, clickCount) -> {
             if (active != null) {
@@ -97,102 +106,93 @@ public final class WaypointRepositionMode {
                 commit(client);
                 return true;
             }
-            if (!editModeEnabled) return false;
+            if (editMode == null) return false;
             return handleEditModeAttack(client, clickCount);
         });
-        ClientTickEvents.END_CLIENT_TICK.register(WaypointRepositionMode::onTick);
-        WorldOverlayCompat.register(WaypointRepositionMode::renderOutline);
+        ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
+        WorldOverlayCompat.register(this::renderOutline);
     }
 
-    public static boolean handleRightClick(Minecraft mc) {
+    public boolean handleRightClick(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null
-                || (active == null && !editModeEnabled)) return false;
+                || (active == null && editMode == null)) return false;
         return handleEditModeRightClick(mc, mc.player.getMainHandItem()) != InteractionResult.PASS;
     }
 
-    public static boolean isEditModeEnabled() {
-        return editModeEnabled;
+    public boolean isEditModeEnabled() {
+        return editMode != null;
     }
 
-    public static boolean toggleEditMode(ActiveGroupManager manager, WaypointerConfig config) {
-        setEditModeEnabled(manager, config, !editModeEnabled);
-        return editModeEnabled;
+    public boolean toggleEditMode(ActiveGroupManager manager, WaypointerConfig config) {
+        setEditModeEnabled(manager, config, editMode == null);
+        return editMode != null;
     }
 
-    public static boolean toggleEditMode(ActiveGroupManager manager, WaypointerConfig config,
+    public boolean toggleEditMode(ActiveGroupManager manager, WaypointerConfig config,
                                          WaypointGroup target) {
-        setEditModeEnabled(manager, config, target, !editModeEnabled);
-        return editModeEnabled;
+        setEditModeEnabled(manager, config, target, editMode == null);
+        return editMode != null;
     }
 
-    public static void setEditModeEnabled(ActiveGroupManager manager, WaypointerConfig config,
+    public void setEditModeEnabled(ActiveGroupManager manager, WaypointerConfig config,
                                            boolean enabled) {
         setEditModeEnabled(manager, config, null, enabled);
     }
 
-    public static void setEditModeEnabled(ActiveGroupManager manager, WaypointerConfig config,
+    public void setEditModeEnabled(ActiveGroupManager manager, WaypointerConfig config,
                                           WaypointGroup target, boolean enabled) {
         Minecraft mc = Minecraft.getInstance();
-        boolean wasEnabled = editModeEnabled;
+        EditMode previous = editMode;
         lastEditModeActionLevel = null;
         lastEditModeActionGameTime = Long.MIN_VALUE;
         clearEditSelectionCycle();
         resetPlacementOffset();
         if (enabled) {
             if (manager == null || config == null) {
-                if (editManager != null) editManager.isolateRouteForEditing(null);
-                editModeEnabled = false;
-                editManager = null;
-                editConfig = null;
-                editTargetGroupId = null;
+                if (previous != null) previous.manager().isolateRouteForEditing(null);
+                editMode = null;
                 active = null;
                 showStatus(mc, HELP_EDIT_UNAVAILABLE);
                 return;
             }
-            if (editManager != null && editManager != manager) {
-                editManager.isolateRouteForEditing(null);
+            if (previous != null && previous.manager() != manager) {
+                previous.manager().isolateRouteForEditing(null);
             }
-            editManager = manager;
-            editConfig = config;
-            if (target != null || !wasEnabled) {
-                editTargetGroupId = target == null ? null : target.id();
-            }
-            editManager.isolateRouteForEditing(
-                    editTargetGroupId == null ? null : editManager.get(editTargetGroupId));
-            editModeEnabled = true;
-            editManager.fireTransientDataChanged();
+            // Turning it on again without a route keeps the route it was already on.
+            String targetGroupId = target != null ? target.id()
+                    : previous != null ? previous.targetGroupId() : null;
+            editMode = new EditMode(manager, config, targetGroupId);
+            manager.isolateRouteForEditing(targetGroupId == null ? null : manager.get(targetGroupId));
+            manager.fireTransientDataChanged();
             showStatus(mc, HELP_EDIT_ON);
-            if (!wasEnabled) {
+            if (previous == null) {
                 playEditSound(mc, config);
             }
             return;
         }
 
-        WaypointerConfig soundConfig = config == null ? editConfig : config;
-        ActiveGroupManager previousManager = editManager;
-        if (editManager != null) editManager.isolateRouteForEditing(null);
-        editModeEnabled = false;
-        editManager = null;
-        editConfig = null;
-        editTargetGroupId = null;
+        editMode = null;
         active = null;
-        if (previousManager != null) previousManager.fireTransientDataChanged();
+        if (previous != null) {
+            previous.manager().isolateRouteForEditing(null);
+            previous.manager().fireTransientDataChanged();
+        }
         showStatus(mc, HELP_EDIT_OFF);
-        if (wasEnabled) {
-            playEditSound(mc, soundConfig);
+        if (previous != null) {
+            playEditSound(mc, config == null ? previous.config() : config);
         }
     }
 
-    private static void clearEditSelectionCycle() {
-        EDIT_PICKER.clear();
+    private void clearEditSelectionCycle() {
+        editPicker.clear();
     }
 
-    public static void start(ActiveGroupManager manager, WaypointerConfig config,
+    public void start(ActiveGroupManager manager, WaypointerConfig config,
                              WaypointGroup group, int waypointIndex) {
         startMove(manager, config, group, waypointIndex, true);
     }
 
-    private static void startMove(ActiveGroupManager manager, WaypointerConfig config,
+    private void startMove(ActiveGroupManager manager, WaypointerConfig config,
                                   WaypointGroup group, int waypointIndex,
                                   boolean reopenEditorAfterCommit) {
         if (manager == null || config == null || group == null) return;
@@ -217,7 +217,7 @@ public final class WaypointRepositionMode {
         MinecraftCompat.setScreen(mc, null);
     }
 
-    public static void openAddWhereLooking(ActiveGroupManager manager, WaypointerConfig config) {
+    public void openAddWhereLooking(ActiveGroupManager manager, WaypointerConfig config) {
         if (manager == null || config == null) return;
 
         Minecraft mc = Minecraft.getInstance();
@@ -237,7 +237,7 @@ public final class WaypointRepositionMode {
                 precise.preciseX(), precise.preciseY(), precise.preciseZ(), flags);
     }
 
-    private static void onTick(Minecraft mc) {
+    private void onTick(Minecraft mc) {
         boolean missingWorld = mc.player == null || mc.level == null;
         if (missingWorld) {
             lastEditModeActionLevel = null;
@@ -249,31 +249,29 @@ public final class WaypointRepositionMode {
                 active = null;
             }
         }
-        if (editModeEnabled && missingWorld) {
-            if (editManager != null) editManager.isolateRouteForEditing(null);
-            editModeEnabled = false;
-            editManager = null;
-            editConfig = null;
-            editTargetGroupId = null;
+        if (editMode != null && missingWorld) {
+            editMode.manager().isolateRouteForEditing(null);
+            editMode = null;
         }
     }
 
-    private static boolean handleEditModeAttack(Minecraft mc, int clickCount) {
+    private boolean handleEditModeAttack(Minecraft mc, int clickCount) {
         if (clickCount == 0) return true;
-        if (!editModeEnabled) return false;
+        EditMode mode = editMode;
+        if (mode == null) return false;
 
-        WaypointEditPicker.Selection selected = EDIT_PICKER.find(mc, editManager, editConfig);
+        WaypointEditPicker.Selection selected = editPicker.find(mc, mode.manager(), mode.config());
         if (selected == null) {
             clearEditSelectionCycle();
             return true;
         }
 
-        startMove(editManager, editConfig, selected.group(), selected.waypointIndex(), false);
+        startMove(mode.manager(), mode.config(), selected.group(), selected.waypointIndex(), false);
         return true;
     }
 
-    private static InteractionResult handleEditModeRightClick(Minecraft mc, ItemStack held) {
-        if (editModeEnabled && isShiftDown()) {
+    private InteractionResult handleEditModeRightClick(Minecraft mc, ItemStack held) {
+        if (editMode != null && isShiftDown()) {
             return InteractionResult.FAIL;
         }
 
@@ -282,34 +280,35 @@ public final class WaypointRepositionMode {
             return InteractionResult.FAIL;
         }
 
-        if (!editModeEnabled) return InteractionResult.PASS;
+        if (editMode == null) return InteractionResult.PASS;
         if (DungeonItemIdentity.isDungeonbreaker(held)) {
             return removeWaypointFromEditModeRightClick(mc);
         }
         return addWaypointFromEditModeRightClick(mc);
     }
 
-    private static InteractionResult removeWaypointFromEditModeRightClick(Minecraft mc) {
+    private InteractionResult removeWaypointFromEditModeRightClick(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null) return InteractionResult.PASS;
-        if (editManager == null || editConfig == null) {
+        EditMode mode = editMode;
+        if (mode == null) {
             showStatus(mc, HELP_EDIT_UNAVAILABLE);
             return InteractionResult.FAIL;
         }
         if (isDuplicateEditModeAction(mc.level)) return InteractionResult.FAIL;
         rememberEditModeAction(mc.level);
 
-        WaypointEditPicker.Selection selected = EDIT_PICKER.find(mc, editManager, editConfig);
+        WaypointEditPicker.Selection selected = editPicker.find(mc, mode.manager(), mode.config());
         if (selected == null) {
             return InteractionResult.FAIL;
         }
-        if (!removeWaypoint(editManager, selected.group(), selected.waypointIndex())) {
+        if (!removeWaypoint(mode.manager(), selected.group(), selected.waypointIndex())) {
             showStatus(mc, HELP_CONVERT_SECRETS_FIRST);
             return InteractionResult.FAIL;
         }
 
         clearEditSelectionCycle();
-        editManager.fireDataChanged();
-        playEditSound(mc, editConfig);
+        mode.manager().fireDataChanged();
+        playEditSound(mc, mode.config());
         showStatus(mc, HELP_EDIT_REMOVED);
         return InteractionResult.FAIL;
     }
@@ -323,9 +322,10 @@ public final class WaypointRepositionMode {
         return true;
     }
 
-    private static InteractionResult addWaypointFromEditModeRightClick(Minecraft mc) {
+    private InteractionResult addWaypointFromEditModeRightClick(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null) return InteractionResult.PASS;
-        if (editManager == null || editConfig == null) {
+        EditMode mode = editMode;
+        if (mode == null) {
             showStatus(mc, HELP_EDIT_UNAVAILABLE);
             return InteractionResult.FAIL;
         }
@@ -339,7 +339,7 @@ public final class WaypointRepositionMode {
         if (isDuplicateEditModeAction(mc.level)) return InteractionResult.FAIL;
         rememberEditModeAction(mc.level);
 
-        WaypointGroup group = editModeAddTarget(editManager);
+        WaypointGroup group = editModeAddTarget(mode.manager());
         if (group == null) {
             showStatus(mc, HELP_EDIT_UNAVAILABLE);
             return InteractionResult.FAIL;
@@ -347,36 +347,41 @@ public final class WaypointRepositionMode {
         int flags = defaultDungeonEditFlags(group, mc.level, pos);
         Waypoint stored = DungeonRoomWaypointPlacement.toStoredWaypoint(group,
                 new Waypoint(pos.getX(), pos.getY(), pos.getZ(),
-                        "", editConfig.defaultWaypointColor(), flags, 0.0));
+                        "", mode.config().defaultWaypointColor(), flags, 0.0));
         if (stored == null) {
             showStatus(mc, DungeonRoomWaypointPlacement.unavailableMessage(group));
             return InteractionResult.FAIL;
         }
         group.add(stored);
         int index = group.size() - 1;
-        new WaypointAddFlow().afterWaypointAdded(group, index,
-                editConfig.showWaypointChatShareButtons());
-        editManager.fireDataChanged();
-        playEditSound(mc, editConfig);
+        new WaypointAddFlow(mode.manager()).afterWaypointAdded(group, index,
+                mode.config().showWaypointChatShareButtons());
+        mode.manager().fireDataChanged();
+        playEditSound(mc, mode.config());
         return InteractionResult.FAIL;
     }
 
-    static WaypointGroup editModeAddTarget(ActiveGroupManager manager) {
+    WaypointGroup editModeAddTarget(ActiveGroupManager manager) {
         if (manager == null) return null;
-        if (editTargetGroupId == null) return manager.getOrCreateActiveGroup();
+        String targetGroupId = editMode == null ? null : editMode.targetGroupId();
+        if (targetGroupId == null) {
+            // A route made here follows the skip ahead setting, like one made with the add key.
+            return editMode == null ? manager.getOrCreateActiveGroup()
+                    : manager.getOrCreateActiveGroup(editMode.config().skipAheadMechanicEnabled());
+        }
 
-        WaypointGroup selected = manager.get(editTargetGroupId);
+        WaypointGroup selected = manager.get(targetGroupId);
         if (selected == null) return null;
         return DungeonRoomRouteLibrary.durableEditTarget(manager, selected);
     }
 
-    private static boolean isDuplicateEditModeAction(ClientLevel level) {
+    private boolean isDuplicateEditModeAction(ClientLevel level) {
         return level != null
                 && lastEditModeActionLevel == level
                 && lastEditModeActionGameTime == level.getGameTime();
     }
 
-    private static void rememberEditModeAction(ClientLevel level) {
+    private void rememberEditModeAction(ClientLevel level) {
         if (level == null) {
             lastEditModeActionLevel = null;
             lastEditModeActionGameTime = Long.MIN_VALUE;
@@ -391,7 +396,7 @@ public final class WaypointRepositionMode {
     }
 
     static int defaultDungeonEditFlags(WaypointGroup group, boolean interactDefaultBlock) {
-        if (!isDungeonRoomGroup(group)) return 0;
+        if (!DungeonRoomRoutes.isDungeonRoomRoute(group)) return 0;
         return interactDefaultBlock
                 ? Waypoint.FLAG_SKIP_ON_INTERACT
                 : Waypoint.FLAG_SKIP_ON_STAND;
@@ -415,12 +420,6 @@ public final class WaypointRepositionMode {
                 || block instanceof EnderChestBlock;
     }
 
-    private static boolean isDungeonRoomGroup(WaypointGroup group) {
-        return group != null
-                && !group.temp()
-                && group.usesDungeonSteps();
-    }
-
     private static boolean isShiftDown() {
         Minecraft mc = Minecraft.getInstance();
         if (mc == null || mc.getWindow() == null) return false;
@@ -434,7 +433,7 @@ public final class WaypointRepositionMode {
         mc.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.STONE_HIT, 0.55F, 0.55F));
     }
 
-    private static void commit(Minecraft mc) {
+    private void commit(Minecraft mc) {
         Session session = active;
         if (session == null) return;
 
@@ -447,7 +446,7 @@ public final class WaypointRepositionMode {
         if (pos != null) moveExisting(mc, session, pos);
     }
 
-    private static void moveExisting(Minecraft mc, Session session, BlockPos pos) {
+    private void moveExisting(Minecraft mc, Session session, BlockPos pos) {
         if (session.waypointIndex < 0 || session.waypointIndex >= session.group.size()) {
             active = null;
             return;
@@ -470,7 +469,7 @@ public final class WaypointRepositionMode {
         finishMoveSession(mc, session);
     }
 
-    private static void moveExistingPrecise(Minecraft mc, Session session, PreciseTarget target) {
+    private void moveExistingPrecise(Minecraft mc, Session session, PreciseTarget target) {
         if (session.waypointIndex < 0 || session.waypointIndex >= session.group.size()) {
             active = null;
             return;
@@ -502,29 +501,32 @@ public final class WaypointRepositionMode {
         return target;
     }
 
-    private static void finishMoveSession(Minecraft mc, Session session) {
+    private void finishMoveSession(Minecraft mc, Session session) {
         playEditSound(mc, session.config());
         if (session.reopenEditorAfterCommit()) {
             reopenEditor(mc, session);
         }
     }
 
-    private static void cancel(Minecraft mc) {
-        WaypointerConfig soundConfig = active == null ? editConfig : active.config();
+    private void cancel(Minecraft mc) {
+        WaypointerConfig soundConfig = active != null ? active.config()
+                : editMode != null ? editMode.config() : null;
         active = null;
         playEditSound(mc, soundConfig);
     }
 
-    private static void reopenEditor(Minecraft mc, Session session) {
+    private void reopenEditor(Minecraft mc, Session session) {
         if (mc == null) return;
         mc.execute(
                 () -> {
-            WaypointerScreen parent = new WaypointerScreen(session.manager, session.config);
+            ClientServices client = services == null ? null : services.get();
+            if (client == null) return;
+            ClientServices editing = client.withManager(session.manager).withConfig(session.config);
+            WaypointerScreen parent = new WaypointerScreen(editing);
             WaypointGroup editTarget = DungeonRoomRouteLibrary.durableEditTarget(
                     session.manager, session.group);
             if (editTarget == null) return;
-            GroupEditScreen.openFocused(parent, session.manager, session.config,
-                    editTarget, session.waypointIndex);
+            GroupEditScreen.openFocused(parent, editing, editTarget, session.waypointIndex);
         });
     }
 
@@ -538,8 +540,8 @@ public final class WaypointRepositionMode {
         }
     }
 
-    private static void renderOutline(LevelRenderContext ctx) {
-        if (active == null && !editModeEnabled) return;
+    private void renderOutline(LevelRenderContext ctx) {
+        if (active == null && editMode == null) return;
 
         Minecraft mc = Minecraft.getInstance();
         PoseStack ps = ctx.poseStack();
@@ -587,7 +589,7 @@ public final class WaypointRepositionMode {
                         OUTLINE_COLOR, OUTLINE_ALPHA, OUTLINE_WIDTH));
     }
 
-    private static PreciseTarget targetedPrecise(Minecraft mc) {
+    private PreciseTarget targetedPrecise(Minecraft mc) {
         return placementPrecise(placementHit(mc));
     }
 
@@ -600,7 +602,7 @@ public final class WaypointRepositionMode {
                 Waypoint.snapToPreciseSixteenths(location.z));
     }
 
-    private static BlockPos targetedBlock(Minecraft mc) {
+    private BlockPos targetedBlock(Minecraft mc) {
         return placementBlock(placementHit(mc));
     }
 
@@ -610,7 +612,7 @@ public final class WaypointRepositionMode {
                 ? hit.getBlockPos() : BlockPos.containing(hit.getLocation());
     }
 
-    private static BlockHitResult placementHit(Minecraft mc) {
+    private BlockHitResult placementHit(Minecraft mc) {
         if (mc == null || mc.player == null || mc.level == null) return null;
         Vec3 eye = mc.player.getEyePosition();
         Vec3 direction = mc.player.getViewVector(1.0F);
@@ -622,9 +624,9 @@ public final class WaypointRepositionMode {
                 WaypointerConfig.MAX_EDIT_MODE_PLACEMENT_REACH);
     }
 
-    public static boolean handleScroll(Minecraft mc, double vertical) {
+    public boolean handleScroll(Minecraft mc, double vertical) {
         if (mc == null || mc.player == null || mc.level == null || MinecraftCompat.screen(mc) != null) return false;
-        if (!editModeEnabled && active == null) return false;
+        if (editMode == null && active == null) return false;
         if (vertical == 0 || isShiftDown()) return false;
         scrollAccumulator += vertical;
         int notches = (int) scrollAccumulator;
@@ -650,13 +652,13 @@ public final class WaypointRepositionMode {
         return true;
     }
 
-    private static void resetPlacementOffset() {
+    private void resetPlacementOffset() {
         placementOffsetSteps = 0;
         placementAnchor = null;
         scrollAccumulator = 0;
     }
 
-    private static void syncPlacementAnchor(BlockHitResult base) {
+    private void syncPlacementAnchor(BlockHitResult base) {
         Object anchor = base == null ? null
                 : base.getType() == HitResult.Type.BLOCK ? base.getBlockPos() : MISS_ANCHOR;
         if (anchor != null && !anchor.equals(placementAnchor)) {
@@ -680,7 +682,7 @@ public final class WaypointRepositionMode {
         if (steps == 0) return baseDistance;
         double farthest = base.getType() == HitResult.Type.BLOCK ? baseDistance : Math.max(baseDistance, maxReach);
         double nearest = Math.min(MIN_PLACEMENT_DISTANCE, baseDistance);
-        return Math.max(nearest, Math.min(farthest, baseDistance - steps));
+        return MathUtil.clampLowWins(baseDistance - steps, nearest, farthest);
     }
 
     static BlockHitResult applyPlacementOffset(BlockHitResult base, Vec3 eye, Vec3 direction,
@@ -691,10 +693,10 @@ public final class WaypointRepositionMode {
         return BlockHitResult.miss(point, Direction.UP, BlockPos.containing(point));
     }
 
-    private static WaypointerConfig placementConfig() {
+    private WaypointerConfig placementConfig() {
         Session session = active;
         if (session != null && session.config() != null) return session.config();
-        return editConfig != null ? editConfig : WaypointerClient.config();
+        return editMode != null ? editMode.config() : idleConfig;
     }
 
     static double placementReach(WaypointerConfig config, double vanillaReach) {

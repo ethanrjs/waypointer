@@ -16,7 +16,6 @@ class PrimitiveOrderingTest {
         assertArrayEquals(new int[]{2, 1, 0}, order);
         assertTrue(QuadSorter.sortBackToFront(centers, order, distances, new long[3], 3, true, 300, 0, 0));
         assertArrayEquals(new int[]{0, 1, 2}, order);
-        for (MeshBucket.Kind kind : MeshBucket.Kind.values()) assertTrue(kind.sorted());
     }
 
     @Test

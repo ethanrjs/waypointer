@@ -20,7 +20,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SkytilsCurrentCompatibilityTest {
 
     @Test
-    void imports_current_v1_and_v2_clipboard_wrappers() throws IOException {
+    void importsCurrentV1AndV2ClipboardWrappers() throws IOException {
         for (String fixture : List.of("skytils-current-v1.txt", "skytils-current-v2.txt")) {
             WaypointImporter.ImportResult result = WaypointImporter.importAny(readFixture(fixture));
 
@@ -42,7 +42,7 @@ class SkytilsCurrentCompatibilityTest {
     }
 
     @Test
-    void export_uses_current_v1_schema_and_round_trips_names_colors_and_enabled_state() throws IOException {
+    void exportUsesCurrentV1SchemaAndRoundTripsNamesColorsAndEnabledState() throws IOException {
         WaypointGroup group = WaypointGroup.create("Skytils Export", "hub");
         group.setLoadMode(WaypointGroup.LoadMode.STATIC);
         group.setGradientMode(WaypointGroup.GradientMode.MANUAL);

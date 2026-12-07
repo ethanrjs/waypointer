@@ -58,7 +58,6 @@
   "waypointer.screen.appearance.inherit": "Overneme",
   "waypointer.screen.appearance.inherit.tooltip": "Hier ingesteld. Klik om %1$s van %2$s te gebruike.",
   "waypointer.screen.appearance.reset": "Uiterlijk resette",
-  "waypointer.screen.appearance.reset.confirm": "Klik nogmaols om te resette",
   "waypointer.screen.appearance.editing": "Bewerke: %s",
   "waypointer.screen.appearance.everywhere": "Overal",
   "waypointer.screen.appearance.set_count": "%s ingesteld",

@@ -12,7 +12,6 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -144,9 +143,7 @@ class ChatImportDetectorBehaviorTest {
                                             ChatImportCache cache, boolean overlay)
             throws Exception {
         ChatImportDetector detector = new ChatImportDetector(config, cache);
-        Method onMessage = ChatImportDetector.class.getDeclaredMethod("onMessage", Component.class, boolean.class);
-        onMessage.setAccessible(true);
-        return (Component) onMessage.invoke(detector, message, overlay);
+        return detector.onMessage(message, overlay);
     }
 
     private static List<StyledRun> runs(Component component) {

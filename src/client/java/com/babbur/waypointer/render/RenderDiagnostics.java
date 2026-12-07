@@ -6,12 +6,9 @@ import com.babbur.waypointer.core.WaypointGroup;
 import net.minecraft.core.BlockPos;
 
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 public final class RenderDiagnostics {
 
@@ -19,16 +16,11 @@ public final class RenderDiagnostics {
     private static final String PREPARED_OUTCOME =
             "dungeon path prepared; straight tracer suppressed";
     private static final Map<String, MutableGroupSnapshot> GROUPS = new LinkedHashMap<>();
-    private static final Set<WaypointGroup> PREPARED_DUNGEON_PATHS =
-            Collections.newSetFromMap(new IdentityHashMap<>());
-    private static final Set<WaypointGroup> SUBMITTED_DUNGEON_PATHS =
-            Collections.newSetFromMap(new IdentityHashMap<>());
 
     private static TracerSettings tracerSettings = new TracerSettings(
             false, 0.0, 0.0, false, false, 0.0, false, false, false);
     private static DungeonPathSettings dungeonPathSettings = new DungeonPathSettings(false, false);
     private static volatile boolean detailedCaptureEnabled;
-    private static volatile boolean irisHudFallbackActive;
     private static volatile long frameToken;
     private static volatile long updatedAtEpochMillis;
 
@@ -39,8 +31,6 @@ public final class RenderDiagnostics {
         if (detailedCaptureEnabled == enabled) return;
         detailedCaptureEnabled = enabled;
         GROUPS.clear();
-        PREPARED_DUNGEON_PATHS.clear();
-        SUBMITTED_DUNGEON_PATHS.clear();
         tracerSettings = new TracerSettings(
                 false, 0.0, 0.0, false, false, 0.0, false, false, false);
         dungeonPathSettings = new DungeonPathSettings(false, false);
@@ -68,9 +58,6 @@ public final class RenderDiagnostics {
                                         WaypointerConfig config,
                                         boolean irisHudFallbackActiveNow) {
         frameToken++;
-        if (!PREPARED_DUNGEON_PATHS.isEmpty()) PREPARED_DUNGEON_PATHS.clear();
-        if (!SUBMITTED_DUNGEON_PATHS.isEmpty()) SUBMITTED_DUNGEON_PATHS.clear();
-        irisHudFallbackActive = irisHudFallbackActiveNow;
         if (!detailedCaptureEnabled) return frameToken;
 
         updatedAtEpochMillis = System.currentTimeMillis();
@@ -101,19 +88,6 @@ public final class RenderDiagnostics {
 
     static long currentFrameToken() {
         return frameToken;
-    }
-
-    static void clearPreparedDungeonPaths() {
-        PREPARED_DUNGEON_PATHS.clear();
-    }
-
-    static void recordPreparedDungeonPath(WaypointGroup group, boolean drawable) {
-        if (group == null) return;
-        if (drawable) {
-            PREPARED_DUNGEON_PATHS.add(group);
-        } else {
-            PREPARED_DUNGEON_PATHS.remove(group);
-        }
     }
 
     static void recordPathLookup(WaypointGroup group,
@@ -152,14 +126,7 @@ public final class RenderDiagnostics {
     }
 
     static void recordDungeonPathSubmission(WaypointGroup group, boolean submitted) {
-        if (group == null) return;
-        if (submitted) {
-            SUBMITTED_DUNGEON_PATHS.add(group);
-        } else {
-            SUBMITTED_DUNGEON_PATHS.remove(group);
-        }
-        PREPARED_DUNGEON_PATHS.remove(group);
-        if (!detailedCaptureEnabled) return;
+        if (group == null || !detailedCaptureEnabled) return;
         synchronized (RenderDiagnostics.class) {
             MutableGroupSnapshot state = state(group);
             if (state == null) return;
@@ -172,18 +139,6 @@ public final class RenderDiagnostics {
                 state.finalOutcome = "nothing submitted: dungeon path submission failed";
             }
         }
-    }
-
-    static boolean shouldSuppressStraightTracer(WaypointGroup group) {
-        return group != null && shouldSuppressStraightTracer(
-                irisHudFallbackActive,
-                PREPARED_DUNGEON_PATHS.contains(group)
-                        || SUBMITTED_DUNGEON_PATHS.contains(group));
-    }
-
-    static boolean shouldSuppressStraightTracer(boolean irisHudFallbackActive,
-                                                boolean dungeonPathSubmitted) {
-        return dungeonPathSubmitted && !irisHudFallbackActive;
     }
 
     static void recordStraightTracerSuppressed(WaypointGroup group) {

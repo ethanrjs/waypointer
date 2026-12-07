@@ -3,6 +3,7 @@ package com.babbur.waypointer.render.gpu;
 import com.babbur.waypointer.render.WaypointerRenderPipelines;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.config.ResolvedStyle;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -46,6 +47,14 @@ public final class OverlayRenderer implements AutoCloseable {
     private SceneKey lastKey = SceneKey.NONE;
     private SceneKey lastGlobal = SceneKey.NONE;
     private Map<Object, Long> lastScopeKeys = new IdentityHashMap<>();
+    private Map<Object, Long> spareScopeKeys = new IdentityHashMap<>();
+    private final List<Object> scopes = new ArrayList<>();
+    private final Set<Object> rebuild = Collections.newSetFromMap(new IdentityHashMap<>());
+    private final Map<ResolvedStyle, Long> styleHashes = new IdentityHashMap<>();
+    private final Map<Object, Fingerprints> fingerprints = new IdentityHashMap<>();
+    private long[] groupKeys = new long[0];
+    /** Whether the scene is already torn down, so a frame without routes does nothing. */
+    private boolean sceneEmpty = true;
     private boolean forceFullRebuild;
     private long routeRebuilds;
     private OverlayCompositing effectiveCompositing;
@@ -73,7 +82,7 @@ public final class OverlayRenderer implements AutoCloseable {
         OverlayRendererOptions options = OverlayRendererOptions.fromSystemProperties();
         OverlayRenderer renderer = new OverlayRenderer(worldRenderer, manager, config, options);
         if (options.compositing().usesGpuRenderer()) {
-            OverlayPassCompat.registerEndMain(renderer::onEndMain);
+            OverlayGpu.registerEndMain(renderer::onEndMain);
         }
         active = renderer;
         Waypointer.LOGGER.info("Waypointer overlay renderer: {} (irisAssign={})",
@@ -185,7 +194,7 @@ public final class OverlayRenderer implements AutoCloseable {
         Minecraft mc = Minecraft.getInstance();
         ClientLevel level = mc.level;
         if (level == null) {
-            resetScene();
+            resetSceneOnce();
             return;
         }
         Camera camera = MinecraftCompat.mainCamera(mc.gameRenderer);
@@ -198,41 +207,44 @@ public final class OverlayRenderer implements AutoCloseable {
                     paintOverflow);
         }
         if (groups.isEmpty()) {
-            resetScene();
+            resetSceneOnce();
             return;
         }
+        sceneEmpty = false;
 
         Vec3 cameraPos = camera.position();
         Vec3 playerPos = mc.player == null ? null : mc.player.position();
-        boolean raycastOcclusion = options.occlusion().usesRaycast();
+        // A temporary waypoint in focus turns on beams a style has off, which no style records.
+        long staticGates = SceneKey.builder().mix(worldRenderer.staticGatesFingerprintFor(groups))
+                .mix(manager.tempWaypointFocusActive()).finish().hash();
         SceneKey global = keyFactory.buildGlobal(config, cameraPos, level,
-                level.getMinY(), level.getMaxY(), worldRenderer.staticGatesFingerprintFor(groups),
-                HappySnowmanSession.facePaint());
+                level.getMinY(), level.getMaxY(), staticGates, HappySnowmanSession.facePaint());
         // Each route's static geometry depends on its own key; only changed routes re-emit.
-        long[] groupKeys = new long[groups.size()];
-        Map<WaypointerConfig, Long> styleHashes = new IdentityHashMap<>();
+        if (groupKeys.length < groups.size()) groupKeys = new long[Math.max(groups.size(), groupKeys.length * 2)];
+        styleHashes.clear();
+        long gameTime = level.getGameTime();
         for (int i = 0; i < groups.size(); i++) {
-            List<WaypointGroup> one = List.of(groups.get(i));
-            long occlusion = raycastOcclusion ? worldRenderer.depthVisibilityFingerprintFor(one, cameraPos) : 0L;
-            groupKeys[i] = keyFactory.groupKey(groups.get(i), config, styleHashes, occlusion,
-                    worldRenderer.worldVisibilityFingerprintFor(one, cameraPos, playerPos),
-                    worldRenderer.blockShapeFingerprintFor(one));
+            WaypointGroup group = groups.get(i);
+            long state = SceneKey.builder().mix(keyFactory.groupState(group, config, styleHashes))
+                    .mix(worldRenderer.dungeonRouteLinesEnabledFor(group)).finish().hash();
+            Fingerprints prints = fingerprints(group, global.hash(), state, level, gameTime, cameraPos, playerPos);
+            groupKeys[i] = SceneKeyFactory.groupKey(state, prints.occlusion, prints.worldVisibility,
+                    prints.blockShape);
         }
-        SceneKey key = SceneKeyFactory.combine(global, groupKeys);
+        SceneKey key = SceneKeyFactory.combine(global, groupKeys, groups.size());
         boolean rebuildAll = forceFullRebuild || !global.equals(lastGlobal);
         forceFullRebuild = false;
         // Static scopes: each route, and each route's far connector lines (which also follow the
-        // camera's cell, see WaypointRenderer.routeLineCellOf).
-        int cellX = WaypointRenderer.routeLineCellOf(cameraPos.x);
-        int cellY = WaypointRenderer.routeLineCellOf(cameraPos.y);
-        int cellZ = WaypointRenderer.routeLineCellOf(cameraPos.z);
-        List<Object> scopes = new ArrayList<>(groups.size() * 2);
-        Set<Object> rebuild = Collections.newSetFromMap(new IdentityHashMap<>());
-        Map<Object, Long> keysNow = new IdentityHashMap<>();
+        // camera's cell near the route, see WaypointRenderer.routeLineCellKeyFor).
+        scopes.clear();
+        rebuild.clear();
+        Map<Object, Long> keysNow = spareScopeKeys;
+        keysNow.clear();
         for (int i = 0; i < groups.size(); i++) {
             WaypointGroup group = groups.get(i);
             Object lines = worldRenderer.routeLineScope(group);
-            long linesKey = SceneKey.builder().mix(groupKeys[i]).mix(cellX).mix(cellY).mix(cellZ).finish().hash();
+            long linesKey = SceneKey.builder().mix(groupKeys[i])
+                    .mix(worldRenderer.routeLineCellKeyFor(group, cameraPos)).finish().hash();
             scopes.add(group);
             scopes.add(lines);
             noteScope(group, groupKeys[i], keysNow, rebuild);
@@ -244,16 +256,20 @@ public final class OverlayRenderer implements AutoCloseable {
             Waypointer.LOGGER.info("[overlay] rebuild: {}", lastKey == SceneKey.NONE ? "first frame"
                     : rebuildAll ? "whole scene" : rebuild.size() + " of " + scopes.size() + " static scopes");
         }
+        fingerprints.keySet().retainAll(keysNow.keySet());
 
         capture(ctx, key, rebuildAll ? null : rebuild, scopes);
         upload(scopes);
         lastKey = key;
         lastGlobal = global;
+        spareScopeKeys = lastScopeKeys;
         lastScopeKeys = keysNow;
 
         OverlayPass.FrameView view = new OverlayPass.FrameView(
-                OverlayPassCompat.projectionBuffer(ctx), OverlayPassCompat.positionMatrix(ctx),
+                OverlayGpu.projectionBuffer(), OverlayGpu.positionMatrix(ctx),
                 cameraPos.x, cameraPos.y, cameraPos.z);
+        // Before Iris is given the pipelines: one first built while drawing would have no program.
+        pipelines.prepare(meshes.keySet());
         ensureIrisAssignment(shaderPack);
 
         if (effectiveCompositing == OverlayCompositing.POST_WORLD) {
@@ -281,6 +297,89 @@ public final class OverlayRenderer implements AutoCloseable {
         }
     }
 
+    /**
+     * A route's visibility fingerprints. Recomputing them walks the route (raycasts, block
+     * shapes), so they are kept while nothing they read can have changed: the same level tick
+     * (block and route state only change on ticks), the route's content, progress, display
+     * settings and styles, and the global key. A route with a distance rule or line of sight also
+     * follows the camera and the player; it is walked again once either has moved as far as a
+     * line-of-sight result is kept for, so a distance rule takes effect at most that far late.
+     */
+    private Fingerprints fingerprints(WaypointGroup group, long globalHash, long state, ClientLevel level,
+                                      long gameTime, Vec3 cameraPos, Vec3 playerPos) {
+        Fingerprints prints = fingerprints.get(group);
+        if (prints == null) {
+            prints = new Fingerprints(group);
+            fingerprints.put(group, prints);
+        } else if (prints.level == level && prints.gameTime == gameTime
+                && prints.globalHash == globalHash && prints.state == state
+                && prints.content == group.contentVersion() && prints.currentIndex == group.currentIndex()
+                && (!prints.followsPosition || prints.takenNear(cameraPos, playerPos))) {
+            return prints;
+        }
+        // Nothing is kept from a walk that failed part way.
+        prints.level = null;
+        prints.occlusion = options.occlusion().usesRaycast()
+                ? worldRenderer.depthVisibilityFingerprintFor(prints.route, cameraPos) : 0L;
+        prints.worldVisibility = worldRenderer.worldVisibilityFingerprintFor(prints.route, cameraPos, playerPos);
+        prints.blockShape = worldRenderer.blockShapeFingerprintFor(prints.route);
+        prints.followsPosition = worldRenderer.visibilityFollowsPositionFor(group);
+        prints.takenAt(cameraPos, playerPos);
+        prints.gameTime = gameTime;
+        prints.globalHash = globalHash;
+        prints.state = state;
+        prints.content = group.contentVersion();
+        prints.currentIndex = group.currentIndex();
+        prints.level = level;
+        return prints;
+    }
+
+    /** One route's fingerprints and what they were taken from. */
+    private static final class Fingerprints {
+        private static final double TOLERANCE_SQUARED =
+                WaypointRenderer.visibilityCameraTolerance() * WaypointRenderer.visibilityCameraTolerance();
+
+        final List<WaypointGroup> route;
+        ClientLevel level;
+        long gameTime;
+        long globalHash;
+        long state;
+        long content;
+        int currentIndex;
+        boolean followsPosition;
+        double cameraX, cameraY, cameraZ;
+        boolean hasPlayer;
+        double playerX, playerY, playerZ;
+        long occlusion;
+        long worldVisibility;
+        long blockShape;
+
+        Fingerprints(WaypointGroup group) {
+            this.route = List.of(group);
+        }
+
+        void takenAt(Vec3 camera, Vec3 player) {
+            cameraX = camera.x;
+            cameraY = camera.y;
+            cameraZ = camera.z;
+            hasPlayer = player != null;
+            if (player == null) return;
+            playerX = player.x;
+            playerY = player.y;
+            playerZ = player.z;
+        }
+
+        boolean takenNear(Vec3 camera, Vec3 player) {
+            if (hasPlayer != (player != null)
+                    || !within(camera.x - cameraX, camera.y - cameraY, camera.z - cameraZ)) return false;
+            return player == null || within(player.x - playerX, player.y - playerY, player.z - playerZ);
+        }
+
+        private static boolean within(double dx, double dy, double dz) {
+            return dx * dx + dy * dy + dz * dz <= TOLERANCE_SQUARED;
+        }
+    }
+
     private void noteScope(Object scope, long key, Map<Object, Long> keysNow, Set<Object> rebuild) {
         keysNow.put(scope, key);
         Long previous = lastScopeKeys.get(scope);
@@ -300,7 +399,7 @@ public final class OverlayRenderer implements AutoCloseable {
     }
 
     private void upload(List<Object> order) {
-        CommandEncoder encoder = GpuMeshCompat.createCommandEncoder();
+        CommandEncoder encoder = OverlayGpu.createCommandEncoder();
         for (Map.Entry<MeshBucket, MeshCaptureSink.Pair> entry : captureSink.buckets().entrySet()) {
             OverlayPass.MeshSet set = meshes.computeIfAbsent(entry.getKey(), OverlayPass.MeshSet::create);
             MeshCaptureSink.Pair pair = entry.getValue();
@@ -323,6 +422,7 @@ public final class OverlayRenderer implements AutoCloseable {
         lastKey = SceneKey.NONE;
         lastGlobal = SceneKey.NONE;
         lastScopeKeys = new IdentityHashMap<>();
+        fingerprints.clear();
     }
 
     private void ensureIrisAssignment(boolean shaderPack) {
@@ -357,13 +457,18 @@ public final class OverlayRenderer implements AutoCloseable {
         resetScene();
     }
 
+    private void resetSceneOnce() {
+        if (sceneEmpty) return;
+        resetScene();
+    }
+
     public void resetScene() {
         Minecraft minecraft = Minecraft.getInstance();
         if (!minecraft.isSameThread()) {
             minecraft.execute(this::resetScene);
             return;
         }
-        closeStep("paint reservation", WaypointPaintTextureCache::resetRetainedReservation);
+        closeStep("paint reservation", WaypointPaintTextureCache::resetReservation);
         discardCapturedGeometry();
         closeStep("overlay pass", pass::close);
         closeStep("depth snapshot", depthSnapshot::close);
@@ -372,6 +477,7 @@ public final class OverlayRenderer implements AutoCloseable {
         pendingKey = null;
         pendingPostDraw = false;
         closeStep("paint textures", WaypointPaintTextureCache::clear);
+        sceneEmpty = true;
     }
 
     private static void closeStep(String name, Runnable close) {

@@ -4,6 +4,8 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
 
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
@@ -14,14 +16,15 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RemoteLocalePackagingTest {
-    private static final Path BUNDLED = Path.of(
+    private static final Path BUNDLED = Path.of(System.getProperty("waypointer.projectDir", "."),
             "src", "main", "resources", "assets", "waypointer", "lang");
-    private static final Path REMOTE = Path.of("translations", "lang");
-    private static final Path GENERATED_MANIFEST = Path.of(
-            "build", "generated", "remote-locale-resources", "assets", "waypointer", "i18n", "remote-locales.json");
+    private static final Path REMOTE = Path.of(System.getProperty("waypointer.projectDir", "."), "translations", "lang");
+    /** Generated into the main resources, so the test classpath always has the current one. */
+    private static final String GENERATED_MANIFEST = "/assets/waypointer/i18n/remote-locales.json";
 
     @Test
     void onlyEnglishIsInThePackagedSourceDirectory() throws Exception {
@@ -35,7 +38,12 @@ class RemoteLocalePackagingTest {
 
     @Test
     void generatedManifestMatchesEveryRemoteCatalog() throws Exception {
-        JsonObject manifest = JsonParser.parseString(Files.readString(GENERATED_MANIFEST)).getAsJsonObject();
+        JsonObject manifest;
+        try (InputStream stream = RemoteLocalePackagingTest.class.getResourceAsStream(GENERATED_MANIFEST)) {
+            assertNotNull(stream, "the locale manifest is generated into the main resources");
+            manifest = JsonParser.parseString(new String(stream.readAllBytes(), StandardCharsets.UTF_8))
+                    .getAsJsonObject();
+        }
         assertEquals(1, manifest.get("schema").getAsInt());
         assertEquals("ethanrjs/waypointer", manifest.get("repository").getAsString());
         assertEquals("translations/lang/{locale}.json", manifest.get("pathTemplate").getAsString());

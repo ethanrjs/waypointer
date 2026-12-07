@@ -1,37 +1,51 @@
 package com.babbur.waypointer.screen;
 
-import com.mojang.blaze3d.platform.InputConstants;
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.screen.ui.Rect;
+import com.babbur.waypointer.screen.ui.TextFit;
+import com.babbur.waypointer.screen.ui.Tooltips;
+import com.babbur.waypointer.screen.ui.Theme;
 import com.mojang.blaze3d.platform.cursor.CursorTypes;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.contents.TranslatableContents;
 
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.HOVER;
-import static com.babbur.waypointer.screen.GuiTokens.ROW_H;
-import static com.babbur.waypointer.screen.GuiTokens.SELECTED;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.HOVER;
+import static com.babbur.waypointer.screen.ui.Theme.ROW_H;
+import static com.babbur.waypointer.screen.ui.Theme.SELECTED;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 import static com.babbur.waypointer.compat.InputCompat.KEY_DOWN;
+import static com.babbur.waypointer.compat.InputCompat.KEY_END;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ESCAPE;
+import static com.babbur.waypointer.compat.InputCompat.KEY_HOME;
 import static com.babbur.waypointer.compat.InputCompat.KEY_KP_ENTER;
-import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_CONTROL;
-import static com.babbur.waypointer.compat.InputCompat.KEY_LEFT_SHIFT;
-import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT_CONTROL;
-import static com.babbur.waypointer.compat.InputCompat.KEY_RIGHT_SHIFT;
 import static com.babbur.waypointer.compat.InputCompat.KEY_SPACE;
+import static com.babbur.waypointer.compat.InputCompat.KEY_TAB;
 import static com.babbur.waypointer.compat.InputCompat.KEY_UP;
 
+/**
+ * A popup menu drawn over a screen. While open it owns the keyboard: keys it does not use are
+ * swallowed rather than reaching the screen underneath, and only Esc, Tab, a click outside or
+ * choosing an item closes it.
+ */
 final class ContextMenuOverlay {
+
+    private static final int ICON_COLUMN = Icons.SIZE + 4;
+    private static final int MIN_W = 130;
+    private static final int MAX_W = 250;
+    private static final int MIN_FITTED_W = 40;
+    private static final int MIN_LABEL_W = 12;
+    private static final int TEXT_INSET_Y = 7;
+    private static final int MIN_THUMB_H = 8;
+    private static final int SCROLLBAR_W = 2;
 
     record Item(Component label, String hint, boolean enabled, Runnable action, Icons.Icon icon) {
         Item(Component label, String hint, boolean enabled, Runnable action) {
@@ -55,26 +69,6 @@ final class ContextMenuOverlay {
         }
     }
 
-    private static final int ICON_COLUMN = Icons.SIZE + 4;
-
-    static String hint(String id) {
-        return Component.translatable("waypointer.screen.menu.hint." + id).getString();
-    }
-
-    static List<Item> withIcons(List<Item> items, Map<String, Icons.Icon> icons) {
-        List<Item> out = new ArrayList<>(items.size());
-        for (Item item : items) {
-            Icons.Icon icon = item.label().getContents()
-                    instanceof TranslatableContents translatable
-                    ? icons.get(translatable.getKey()) : null;
-            out.add(icon == null || item.icon() != null ? item : item.withIcon(icon));
-        }
-        return out;
-    }
-
-    private static final int MIN_W = 130;
-    private static final int MAX_W = 250;
-
     private List<Item> items = List.of();
     private boolean open;
     private int x;
@@ -85,6 +79,10 @@ final class ContextMenuOverlay {
     private int firstVisible;
     private int visibleRows;
     private boolean hintsHidden;
+
+    static String hint(String id) {
+        return Component.translatable("waypointer.screen.menu.hint." + id).getString();
+    }
 
     boolean isOpen() {
         return open;
@@ -126,7 +124,7 @@ final class ContextMenuOverlay {
 
     private void fitWidth(int minX, int maxRight) {
         if (!open || width <= maxRight - minX) return;
-        width = Math.max(40, maxRight - minX);
+        width = Math.max(MIN_FITTED_W, maxRight - minX);
         x = minX;
     }
 
@@ -136,7 +134,7 @@ final class ContextMenuOverlay {
         if (menuItems == null || menuItems.isEmpty()) return;
         items = List.copyOf(menuItems);
         width = menuWidth(widestItemWidth);
-        visibleRows = Math.max(1, Math.min(items.size(), (maxBottom - minY - 2) / ROW_H));
+        visibleRows = MathUtil.clampLowWins((maxBottom - minY - 2) / ROW_H, 1, items.size());
         firstVisible = 0;
         height = menuHeight(visibleRows);
         x = clampedX(anchorX, minX, maxRight, width);
@@ -158,7 +156,7 @@ final class ContextMenuOverlay {
         if (menuItems == null || menuItems.isEmpty()) return;
         items = List.copyOf(menuItems);
         width = menuWidth(widestItemWidth);
-        visibleRows = Math.max(1, Math.min(items.size(), (anchorBottomY - minY - 2) / ROW_H));
+        visibleRows = MathUtil.clampLowWins((anchorBottomY - minY - 2) / ROW_H, 1, items.size());
         firstVisible = 0;
         height = menuHeight(visibleRows);
         x = clampedX(anchorX, minX, maxRight, width);
@@ -184,7 +182,7 @@ final class ContextMenuOverlay {
     }
 
     static int menuWidth(int widestItemWidth) {
-        return Math.max(MIN_W, Math.min(MAX_W, widestItemWidth + GAP * 2));
+        return MathUtil.clamp(widestItemWidth + GAP * 2, MIN_W, MAX_W);
     }
 
     static int menuHeight(int itemCount) {
@@ -192,16 +190,16 @@ final class ContextMenuOverlay {
     }
 
     static int clampedX(double anchorX, int minX, int maxRight, int width) {
-        return (int) Math.max(minX, Math.min(anchorX, maxRight - width));
+        return (int) MathUtil.clampLowWins(anchorX, minX, maxRight - width);
     }
 
     static int openY(double anchorY, int height, int minY, int maxBottom) {
-        return Math.max(minY, Math.min((int) anchorY, maxBottom - height));
+        return MathUtil.clampLowWins((int) anchorY, minY, maxBottom - height);
     }
 
     void render(GuiGraphicsExtractor g, Font font, int mouseX, int mouseY) {
         if (!open) return;
-        GuiTokens.drawTooltipPanel(g, x, y, x + width, y + height);
+        Tooltips.drawPanel(g, x, y, x + width, y + height);
         int hovered = itemIndexAt(mouseX, mouseY);
         int labelX = x + GAP + (hasIcons(items) ? ICON_COLUMN : 0);
         for (int i = firstVisible; i < Math.min(items.size(), firstVisible + visibleRows); i++) {
@@ -221,31 +219,31 @@ final class ContextMenuOverlay {
             int hintX = x + width - GAP;
             if (item.hint() != null && !hintsHidden) {
                 int hintW = font.width(item.hint());
-                g.text(font, item.hint(), hintX - hintW, rowY + 7, TEXT_MUTED, false);
+                g.text(font, item.hint(), hintX - hintW, rowY + TEXT_INSET_Y, TEXT_MUTED, false);
                 hintX -= hintW + GAP;
             }
             if (item.icon() != null) {
                 int iconColor = !item.enabled() ? TEXT_MUTED : isHovered || isCursor ? ACCENT : TEXT_DIM;
                 Icons.draw(g, item.icon(), x + GAP, rowY + (ROW_H - Icons.SIZE) / 2, iconColor);
             }
-            int labelMaxW = Math.max(12, hintX - labelX);
-            g.text(font, font.plainSubstrByWidth(item.label().getString(), labelMaxW),
-                    labelX, rowY + 7, labelColor, false);
+            int labelMaxW = Math.max(MIN_LABEL_W, hintX - labelX);
+            g.text(font, TextFit.ellipsize(font, item.label().getString(), labelMaxW),
+                    labelX, rowY + TEXT_INSET_Y, labelColor, false);
         }
         if (visibleRows < items.size()) {
             int track = height - 2;
-            int thumb = Math.max(8, track * visibleRows / items.size());
+            int thumb = Math.max(MIN_THUMB_H, track * visibleRows / items.size());
             int top = y + 1 + (track - thumb) * firstVisible / (items.size() - visibleRows);
-            g.fill(x + width - 3, y + 1, x + width - 1, y + height - 1, TEXT_MUTED & 0x40FFFFFF);
-            g.fill(x + width - 3, top, x + width - 1, top + thumb, TEXT_DIM);
+            int barLeft = x + width - 1 - SCROLLBAR_W;
+            g.fill(barLeft, y + 1, x + width - 1, y + height - 1, Theme.withAlpha(TEXT_MUTED, 0x40));
+            g.fill(barLeft, top, x + width - 1, top + thumb, TEXT_DIM);
         }
     }
 
     boolean mouseScrolled(double delta) {
         if (!open) return false;
         cursor = -1;
-        firstVisible = Math.max(0, Math.min(items.size() - visibleRows,
-                firstVisible + (delta > 0 ? -1 : delta < 0 ? 1 : 0)));
+        firstVisible = MathUtil.clampLowWins(firstVisible + (delta > 0 ? -1 : delta < 0 ? 1 : 0), 0, items.size() - visibleRows);
         return true;
     }
 
@@ -264,40 +262,32 @@ final class ContextMenuOverlay {
         return true;
     }
 
+    /** Handles a key while open. Always consumes the key when open, so nothing leaks to the screen below. */
     boolean keyPressed(int keyCode) {
         if (!open) return false;
         switch (keyCode) {
-            case KEY_ESCAPE -> {
-                close();
-                return true;
-            }
-            case KEY_UP -> {
-                moveCursor(-1);
-                return true;
-            }
-            case KEY_DOWN -> {
+            case KEY_ESCAPE, KEY_TAB -> close();
+            case KEY_UP -> moveCursor(-1);
+            case KEY_DOWN -> moveCursor(1);
+            case KEY_HOME -> {
+                cursor = -1;
                 moveCursor(1);
-                return true;
+            }
+            case KEY_END -> {
+                cursor = -1;
+                moveCursor(-1);
             }
             case KEY_ENTER, KEY_KP_ENTER, KEY_SPACE -> {
-                if (cursor >= 0 && cursor < items.size() && items.get(cursor).enabled()) {
-                    Runnable action = items.get(cursor).action();
-                    close();
-                    action.run();
-                } else {
-                    close();
-                }
-                return true;
-            }
-            case KEY_LEFT_SHIFT, KEY_RIGHT_SHIFT, KEY_LEFT_CONTROL, KEY_RIGHT_CONTROL,
-                 InputConstants.KEY_LALT, InputConstants.KEY_RALT -> {
-                return true;
+                Item chosen = cursor >= 0 && cursor < items.size() && items.get(cursor).enabled()
+                        ? items.get(cursor) : null;
+                close();
+                if (chosen != null) chosen.action().run();
             }
             default -> {
-                close();
-                return true;
+                // Modifiers, letters and everything else: keep the menu open and do not pass them on.
             }
         }
+        return true;
     }
 
     private void moveCursor(int delta) {
@@ -317,9 +307,8 @@ final class ContextMenuOverlay {
     }
 
     private int itemIndexAt(double mouseX, double mouseY) {
-        if (mouseX < x || mouseX >= x + width) return -1;
-        if (mouseY < y + 1 || mouseY >= y + height - 1) return -1;
+        if (!Rect.containsEdges(x, y + 1, x + width, y + height - 1, mouseX, mouseY)) return -1;
         int index = firstVisible + (int) ((mouseY - y - 1) / ROW_H);
-        return mouseY >= y + 1 && index >= 0 && index < items.size() ? index : -1;
+        return index < Math.min(items.size(), firstVisible + visibleRows) ? index : -1;
     }
 }

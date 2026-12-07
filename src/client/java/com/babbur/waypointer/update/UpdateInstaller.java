@@ -82,11 +82,12 @@ public final class UpdateInstaller {
                 Files.deleteIfExists(incoming);
                 return false;
             }
-            try {
-                move(incoming, target);
-            } catch (IOException failure) {
-                log("could not place the new jar: " + failure);
-                move(backup, currentJar);
+            if (!moveWithRetries(incoming, target, moveAttempts)) {
+                log("could not place the new jar");
+                // Without this the mods folder is left with no Waypointer jar at all.
+                if (!moveWithRetries(backup, currentJar, Math.max(moveAttempts, MOVE_ATTEMPTS))) {
+                    log("could not put the old jar back; it is kept at " + backup);
+                }
                 Files.deleteIfExists(incoming);
                 return false;
             }
@@ -112,9 +113,13 @@ public final class UpdateInstaller {
     }
 
     static String sha512(Path file) throws IOException {
+        return hash("SHA-512", file);
+    }
+
+    static String hash(String algorithm, Path file) throws IOException {
         MessageDigest digest;
         try {
-            digest = MessageDigest.getInstance("SHA-512");
+            digest = MessageDigest.getInstance(algorithm);
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException(impossible);
         }
@@ -158,7 +163,7 @@ public final class UpdateInstaller {
         return false;
     }
 
-    private static void move(Path from, Path to) throws IOException {
+    static void move(Path from, Path to) throws IOException {
         try {
             Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException atomicUnsupported) {

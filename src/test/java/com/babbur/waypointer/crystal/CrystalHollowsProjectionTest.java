@@ -255,15 +255,16 @@ class CrystalHollowsProjectionTest {
             assertTrue(lobby.removeSighting(CrystalHollowsSightingSelector.parse("fairy_grotto")));
             projection.rebuild(lobby);
 
-            assertNull(manager.get(second));
-            assertEquals(600, manager.get(first).get(0).x());
-            assertEquals(hideFirst, manager.get(first).enabled(), "hid the first: " + hideFirst);
+            assertNull(manager.get(first), "the second grotto keeps its own id");
+            assertEquals(600, manager.get(second).get(0).x());
+            assertEquals(hideFirst, manager.get(second).enabled(), "hid the first: " + hideFirst);
 
             lobby.merge(new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
                     303, 100, 300, SightingConfidence.ENTITY, "test", 3L));
             projection.rebuild(lobby);
-            assertEquals(303, manager.get(second).get(0).x());
-            assertEquals(!hideFirst, manager.get(second).enabled(), "hid the first: " + hideFirst);
+            assertEquals(303, manager.get(first).get(0).x());
+            assertEquals(!hideFirst, manager.get(first).enabled(), "hid the first: " + hideFirst);
+            assertEquals(600, manager.get(second).get(0).x());
         }
     }
 

@@ -33,8 +33,8 @@ class CoordinateShareHelperTest {
         config.setCrystalHollowsRemoteSharing(false);
         var tracker = new CrystalHollowsTracker(new ActiveGroupManager(), config, null);
         var lobby = new CrystalHollowsLobbyState("mini196BN", 1, 6);
-        set(tracker, "active", true);
-        set(tracker, "lobby", lobby);
+        tracker.active = true;
+        tracker.lobby = lobby;
         var first = new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
                 300, 100, 300, SightingConfidence.MANUAL, "manual:player", 1);
         var second = new StructureSighting(CrystalHollowsStructure.FAIRY_GROTTO,
@@ -59,13 +59,8 @@ class CoordinateShareHelperTest {
         config.setCoordinateShareHelper(false);
         assertSame(original, tracker.addCoordinateShareActions(original, false));
         config.setCoordinateShareHelper(true);
-        set(tracker, "active", false);
+        tracker.active = false;
         assertSame(original, tracker.addCoordinateShareActions(original, false));
     }
 
-    private static void set(Object target, String name, Object value) throws Exception {
-        var field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
-    }
 }

@@ -55,6 +55,28 @@ class CrystalHollowsStructureFolderTest {
     }
 
     @Test
+    void instanceNumbersStayWithTheirGrottoWhenAnotherOneGoes() {
+        CrystalHollowsInstanceNumbers numbering = new CrystalHollowsInstanceNumbers();
+        StructureSighting first = sighting(CrystalHollowsStructure.FAIRY_GROTTO, 300, 100, 300,
+                SightingConfidence.ENTITY);
+        StructureSighting second = sighting(CrystalHollowsStructure.FAIRY_GROTTO, 600, 100, 600,
+                SightingConfidence.ENTITY);
+        CrystalHollowsStructureFolder.plan(List.of(first, second), true, false, numbering);
+
+        List<CrystalHollowsStructureFolder.PlannedGroup> groups =
+                CrystalHollowsStructureFolder.plan(List.of(second), true, false, numbering);
+        assertEquals("crystal_hollows:structure:fairy_grotto:2", groups.getFirst().id());
+
+        StructureSighting refined = sighting(CrystalHollowsStructure.FAIRY_GROTTO, 620, 100, 600,
+                SightingConfidence.ENTITY);
+        StructureSighting another = sighting(CrystalHollowsStructure.FAIRY_GROTTO, 300, 100, 700,
+                SightingConfidence.ENTITY);
+        groups = CrystalHollowsStructureFolder.plan(List.of(another, refined), true, false, numbering);
+        assertEquals("crystal_hollows:structure:fairy_grotto", groups.get(0).id());
+        assertEquals("crystal_hollows:structure:fairy_grotto:2", groups.get(1).id());
+    }
+
+    @Test
     void optionalNucleusGroupHasCentreAndEightEntrances() {
         List<CrystalHollowsStructureFolder.PlannedGroup> groups =
                 CrystalHollowsStructureFolder.plan(List.of(), true, true);

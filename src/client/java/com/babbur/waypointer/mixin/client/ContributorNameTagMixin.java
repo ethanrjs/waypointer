@@ -1,5 +1,6 @@
 package com.babbur.waypointer.mixin.client;
 
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.chat.WaypointerContributorBadge;
 import net.minecraft.client.renderer.entity.player.AvatarRenderer;
@@ -20,8 +21,9 @@ public abstract class ContributorNameTagMixin {
                                                      float partialTick, CallbackInfo ci) {
         if (state.nameTag == null) return;
         String profileName = avatar.getProfile().name().orElse("");
+        ClientServices services = WaypointerClient.services();
         state.nameTag = WaypointerContributorBadge.applyPlayerName(
                 state.nameTag, profileName, avatar.getProfile().partialProfile().id(),
-                WaypointerClient.config());
+                services == null ? null : services.config());
     }
 }

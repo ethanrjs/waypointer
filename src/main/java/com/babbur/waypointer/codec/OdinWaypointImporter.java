@@ -1,8 +1,10 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.util.HexColor;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -112,15 +114,15 @@ final class OdinWaypointImporter {
                 || !Waypoint.isRepresentableBlockCoordinate(z)) {
             return null;
         }
-        String label = string(point, "label").replace('§', '&');
+        String label = string(point, "label").replace('\u00A7', '&');
         int color = color(string(point, "color"));
         double radius = 0.0;
         if (point.has("radius") && point.get("radius").isJsonPrimitive()) {
             try {
                 double r = point.get("radius").getAsDouble();
-                if (r > 0) radius = Math.max(Waypoint.MIN_REACH_RADIUS, Math.min(Waypoint.MAX_REACH_RADIUS, r));
-            } catch (RuntimeException ignored) {
-
+                if (r > 0) radius = MathUtil.clampLowWins(r, Waypoint.MIN_REACH_RADIUS, Waypoint.MAX_REACH_RADIUS);
+            } catch (RuntimeException notANumber) {
+                // Keep the route's default radius.
             }
         }
         boolean enabled = !point.has("enabled") || !point.get("enabled").isJsonPrimitive()
@@ -143,14 +145,11 @@ final class OdinWaypointImporter {
         }
     }
 
+    /** Odin colours are {@code #RRGGBB} or {@code #RRGGBBAA}; alpha is dropped. */
     private static int color(String hex) {
         String digits = hex.startsWith("#") ? hex.substring(1) : hex;
         if (digits.length() != 8 && digits.length() != 6) return Waypoint.DEFAULT_COLOR;
-        try {
-            return Integer.parseInt(digits.substring(0, 6), 16) & 0xFFFFFF;
-        } catch (NumberFormatException invalid) {
-            return Waypoint.DEFAULT_COLOR;
-        }
+        return HexColor.parseRgbDigits(digits.substring(0, 6), Waypoint.DEFAULT_COLOR);
     }
 
     private static String string(JsonObject o, String key) {

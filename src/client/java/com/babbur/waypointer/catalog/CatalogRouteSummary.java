@@ -4,6 +4,10 @@ import com.babbur.waypointer.core.RouteIcon;
 import java.util.List;
 import java.util.Locale;
 
+/**
+ * One route as the catalog lists it. {@code visibility} is null when the catalog sends a value
+ * this version does not know.
+ */
 public record CatalogRouteSummary(
         String id,
         String title,
@@ -11,7 +15,7 @@ public record CatalogRouteSummary(
         String authorName,
         String publisherId,
         boolean publisherVerified,
-        String visibility,
+        CatalogPublishRequest.Visibility visibility,
         String zoneId,
         String zoneLabel,
         int waypointCount,
@@ -33,48 +37,6 @@ public record CatalogRouteSummary(
         tags = tags == null ? List.of() : List.copyOf(tags);
         icon = RouteIcon.normalize(icon);
         requiredModVersion = requiredModVersion == null ? "" : requiredModVersion;
-    }
-
-    /** A route whose publisher has not verified a Minecraft account. */
-    public CatalogRouteSummary(String id, String title, String description, String authorName,
-                               String publisherId, boolean publisherVerified, String visibility,
-                               String zoneId, String zoneLabel, int waypointCount, int groupCount,
-                               int codecVersion, int version, long downloads, String createdAt,
-                               String updatedAt, String sharePath, List<String> tags, String icon,
-                               String requiredModVersion) {
-        this(id, title, description, authorName, publisherId, publisherVerified, visibility,
-                zoneId, zoneLabel, waypointCount, groupCount, codecVersion, version, downloads,
-                createdAt, updatedAt, sharePath, tags, icon, requiredModVersion, false);
-    }
-
-    public CatalogRouteSummary(String id, String title, String description, String authorName,
-                               String publisherId, boolean publisherVerified, String visibility,
-                               String zoneId, String zoneLabel, int waypointCount, int groupCount,
-                               int codecVersion, int version, long downloads, String createdAt,
-                               String updatedAt, String sharePath, List<String> tags, String icon) {
-        this(id, title, description, authorName, publisherId, publisherVerified, visibility,
-                zoneId, zoneLabel, waypointCount, groupCount, codecVersion, version, downloads,
-                createdAt, updatedAt, sharePath, tags, icon, "");
-    }
-
-    public CatalogRouteSummary(String id, String title, String description, String authorName,
-                               String publisherId, boolean publisherVerified, String visibility,
-                               String zoneId, String zoneLabel, int waypointCount, int groupCount,
-                               int codecVersion, int version, long downloads, String createdAt,
-                               String updatedAt, String sharePath, List<String> tags) {
-        this(id, title, description, authorName, publisherId, publisherVerified, visibility,
-                zoneId, zoneLabel, waypointCount, groupCount, codecVersion, version, downloads,
-                createdAt, updatedAt, sharePath, tags, "", "");
-    }
-
-    public CatalogRouteSummary(String id, String title, String description, String authorName,
-                               String publisherId, boolean publisherVerified, String visibility,
-                               String zoneId, String zoneLabel, int waypointCount, int groupCount,
-                               int codecVersion, int version, long downloads, String createdAt,
-                               String updatedAt, String sharePath) {
-        this(id, title, description, authorName, publisherId, publisherVerified, visibility,
-                zoneId, zoneLabel, waypointCount, groupCount, codecVersion, version, downloads,
-                createdAt, updatedAt, sharePath, List.of(), "", "");
     }
 
     public String displayIcon() {

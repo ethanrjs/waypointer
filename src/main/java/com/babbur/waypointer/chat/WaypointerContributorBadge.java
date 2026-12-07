@@ -3,7 +3,6 @@ package com.babbur.waypointer.chat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.FormattedText;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -13,7 +12,6 @@ import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.UUID;
 
 public final class WaypointerContributorBadge {
@@ -26,7 +24,8 @@ public final class WaypointerContributorBadge {
                     0xFF9EFC),
             new Contributor("rainebowbit", UUID.fromString("8e7ffc41-9479-4dc0-b4b2-d79ef7397b72"),
                     0xAA0000));
-    private static final String HOVER_TEXT = "This user is a contributor of Waypointer";
+    private static final int TAB_NAME_CACHE_LIMIT = 512;
+    private static final Map<Component, Component> TAB_NAMES = new IdentityHashMap<>();
     /** The id a profile known only by name carries. */
     private static final UUID NO_PROFILE_ID = new UUID(0L, 0L);
 
@@ -35,7 +34,10 @@ public final class WaypointerContributorBadge {
 
     public static Component apply(Component component, WaypointerConfig config) {
         if (component == null || config == null || !config.showContributorBadges()) return component;
-        PlainMessage message = plainMessage(component.getString());
+        String raw = component.getString();
+        // No sender without a colon, and formatting codes never hold one.
+        if (raw.indexOf(':') < 0) return component;
+        PlainMessage message = plainMessage(raw);
         Contributor contributor = contributorChatSender(message.text());
         if (contributor == null) return component;
         int levelStart = contributorChatLevelStart(message.text());
@@ -60,7 +62,6 @@ public final class WaypointerContributorBadge {
                 ? replace(component, contributor.color())
                 : prependBadge(component, contributor.color());
     }
-    private static final Map<Component, Component> TAB_NAMES = new IdentityHashMap<>();
 
     public static Component applyTabName(Component component, WaypointerConfig config) {
         if (component == null || config == null || !config.showContributorBadges()) return component;
@@ -72,7 +73,7 @@ public final class WaypointerContributorBadge {
                 ? replaceLevelSpan(component, message.sourceIndex(match.levelStart()),
                         message.sourceIndex(match.levelEnd()) + 1, match.contributor().color())
                 : component;
-        if (TAB_NAMES.size() >= 512) TAB_NAMES.clear();
+        if (TAB_NAMES.size() >= TAB_NAME_CACHE_LIMIT) TAB_NAMES.clear();
         TAB_NAMES.put(component, result);
         return result;
     }
@@ -97,7 +98,7 @@ public final class WaypointerContributorBadge {
         boolean hasProfileId = profileId != null && !NO_PROFILE_ID.equals(profileId);
         for (Contributor contributor : CONTRIBUTORS) {
             if (hasProfileId ? contributor.id().equals(profileId)
-                    : contributor.name().equals(username)) {
+                    : contributor.name().equalsIgnoreCase(username)) {
                 return contributor;
             }
         }
@@ -112,8 +113,7 @@ public final class WaypointerContributorBadge {
         int firstColon = raw.indexOf(':');
         if (firstColon < 0) return -1;
         for (Contributor contributor : CONTRIBUTORS) {
-            String sender = " " + contributor.name() + ":";
-            if (raw.substring(0, firstColon + 1).endsWith(sender)) {
+            if (sentBy(raw, firstColon, contributor)) {
                 return numericLevelStart(raw, 0, firstColon - contributor.name().length());
             }
         }
@@ -124,8 +124,7 @@ public final class WaypointerContributorBadge {
         int firstColon = raw.indexOf(':');
         if (firstColon < 0) return null;
         for (Contributor contributor : CONTRIBUTORS) {
-            if (raw.substring(0, firstColon + 1)
-                    .endsWith(" " + contributor.name() + ":")) {
+            if (sentBy(raw, firstColon, contributor)) {
                 return contributor;
             }
         }
@@ -142,7 +141,7 @@ public final class WaypointerContributorBadge {
             if (levelEnd + 1 < raw.length() && raw.charAt(levelEnd + 1) == ' ') {
                 for (Contributor contributor : CONTRIBUTORS) {
                     int nameEnd = nameStart + contributor.name().length();
-                    if (raw.startsWith(contributor.name(), nameStart)
+                    if (raw.regionMatches(true, nameStart, contributor.name(), 0, contributor.name().length())
                             && (nameEnd >= raw.length() || !isUsernameCharacter(raw.charAt(nameEnd)))) {
                         return new TabMatch(contributor, levelStart, levelEnd);
                     }
@@ -192,16 +191,32 @@ public final class WaypointerContributorBadge {
 
     private static int contributorLevelStart(String raw) {
         for (Contributor contributor : CONTRIBUTORS) {
-            int nameStart = raw.indexOf(contributor.name());
+            int nameStart = indexOfName(raw, contributor.name(), 0);
             while (nameStart >= 0) {
                 if (isUsernameToken(raw, nameStart, contributor.name().length())) {
                     int levelStart = levelPrefixStart(raw, nameStart);
                     if (levelStart >= 0) return levelStart;
                 }
-                nameStart = raw.indexOf(contributor.name(), nameStart + contributor.name().length());
+                nameStart = indexOfName(raw, contributor.name(), nameStart + contributor.name().length());
             }
         }
         return -1;
+    }
+
+    /** Minecraft names ignore case, so "babbur" and "Babbur" are one player. */
+    private static int indexOfName(String raw, String name, int from) {
+        for (int i = Math.max(0, from); i + name.length() <= raw.length(); i++) {
+            if (raw.regionMatches(true, i, name, 0, name.length())) return i;
+        }
+        return -1;
+    }
+
+    /** Whether the text before the first colon ends in " <name>:", the name in any case. */
+    private static boolean sentBy(String raw, int firstColon, Contributor contributor) {
+        String name = contributor.name();
+        int start = firstColon - name.length();
+        return start >= 1 && raw.charAt(start - 1) == ' '
+                && raw.regionMatches(true, start, name, 0, name.length());
     }
 
     private static boolean isUsernameToken(String raw, int start, int nameLength) {
@@ -270,10 +285,10 @@ public final class WaypointerContributorBadge {
     }
 
     private static void collectSegments(Component component, List<Segment> segments) {
-        component.visit((FormattedText.StyledContentConsumer<Void>) (style, text) -> {
-            if (!text.isEmpty()) segments.add(new Segment(text, style));
-            return Optional.empty();
-        }, Style.EMPTY);
+        for (Component flat : component.toFlatList()) {
+            String text = flat.getString();
+            if (!text.isEmpty()) segments.add(new Segment(text, flat.getStyle()));
+        }
     }
 
     private static void appendRange(MutableComponent out, Segment segment, int start, int end, int segmentStart) {
@@ -334,7 +349,7 @@ public final class WaypointerContributorBadge {
     }
 
     private static HoverEvent hover() {
-        return new HoverEvent.ShowText(Component.literal(HOVER_TEXT));
+        return new HoverEvent.ShowText(Component.translatable("waypointer.contributor.hover"));
     }
 
     private record Segment(String text, Style style) {

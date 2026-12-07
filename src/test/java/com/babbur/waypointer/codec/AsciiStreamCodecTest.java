@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
@@ -11,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AsciiStreamCodecTest {
 
     @Test
-    void round_trips_arbitrary_byte_patterns() {
+    void roundTripsArbitraryBytePatterns() {
         Random r = new Random(0xA511C0DE);
         for (int trial = 0; trial < 500; trial++) {
             byte[] input = new byte[r.nextInt(500)];
@@ -23,13 +24,13 @@ class AsciiStreamCodecTest {
     }
 
     @Test
-    void empty_input_round_trips_without_a_trailer() {
+    void emptyInputRoundTripsWithoutATrailer() {
         assertEquals("", AsciiStreamCodec.encode(new byte[0]));
         assertArrayEquals(new byte[0], AsciiStreamCodec.decode(""));
     }
 
     @Test
-    void alphabet_is_printable_ascii_without_space_comma_period_or_backtick() {
+    void alphabetIsPrintableAsciiWithoutSpaceCommaPeriodOrBacktick() {
         byte[] input = new byte[512];
         new Random(0x5AFE).nextBytes(input);
 
@@ -49,10 +50,8 @@ class AsciiStreamCodecTest {
     }
 
     @Test
-    void uses_all_printable_ascii_except_space_comma_period_and_backtick() {
+    void usesAllPrintableAsciiExceptSpaceCommaPeriodAndBacktick() {
         assertEquals(91, AsciiStreamCodec.alphabetSize());
-        assertEquals(92, AsciiStreamCodec.legacyV4AlphabetSize());
-        assertEquals(93, AsciiStreamCodec.legacyV3AlphabetSize());
         assertFalse(AsciiStreamCodec.isAlphabetChar(' '));
         assertFalse(AsciiStreamCodec.isAlphabetChar('.'));
         assertTrue(AsciiStreamCodec.isAlphabetChar(','),
@@ -65,7 +64,7 @@ class AsciiStreamCodecTest {
     }
 
     @Test
-    void rejects_out_of_alphabet_characters() {
+    void rejectsOutOfAlphabetCharacters() {
         String valid = AsciiStreamCodec.encode("payload".getBytes(StandardCharsets.UTF_8));
         String bad = valid.substring(0, 1) + "." + valid.substring(2);
 
@@ -73,31 +72,31 @@ class AsciiStreamCodecTest {
     }
 
     @Test
-    void current_decoder_rejects_backticks_but_legacy_v3_decoder_accepts_them() {
+    void currentDecoderRejectsBackticksButLegacyV3DecoderAcceptsThem() {
         byte[] input = legacyInputThatEncodesBacktick();
 
-        String legacy = AsciiStreamCodec.encodeLegacyV3(input);
+        String legacy = LegacyTextEncoders.asciiStream(input, LegacyTextEncoders.V3_ALPHABET);
         assertTrue(legacy.contains("`"), "fixture should exercise the legacy-only backtick char");
         assertThrows(IllegalArgumentException.class, () -> AsciiStreamCodec.decode(legacy));
         assertArrayEquals(input, AsciiStreamCodec.decodeLegacyV3(legacy));
     }
 
     @Test
-    void current_decoder_rejects_commas_but_legacy_v4_decoder_accepts_them() {
+    void currentDecoderRejectsCommasButLegacyV4DecoderAcceptsThem() {
         byte[] input = legacyInputThatEncodesComma();
 
-        String legacy = AsciiStreamCodec.encodeLegacyV4(input);
+        String legacy = LegacyTextEncoders.asciiStream(input, LegacyTextEncoders.V4_ALPHABET);
         assertTrue(legacy.contains(","), "fixture should exercise the legacy-only comma char");
         assertThrows(IllegalArgumentException.class, () -> AsciiStreamCodec.decode(legacy));
         assertArrayEquals(input, AsciiStreamCodec.decodeLegacyV4(legacy));
     }
 
     @Test
-    void beats_base85_on_representative_payloads() {
+    void beatsBase85OnRepresentativePayloads() {
         byte[] input = "The quick brown fox jumps over the lazy dog's back 0123456789"
                 .getBytes(StandardCharsets.UTF_8);
 
-        assertTrue(AsciiStreamCodec.encode(input).length() < AsciiPackCodec.encode(input).length());
+        assertTrue(AsciiStreamCodec.encode(input).length() < LegacyTextEncoders.asciiPack(input).length());
     }
 
     private static byte[] legacyInputThatEncodesBacktick() {
@@ -105,7 +104,7 @@ class AsciiStreamCodecTest {
         for (int attempt = 0; attempt < 100; attempt++) {
             byte[] input = new byte[128];
             random.nextBytes(input);
-            if (AsciiStreamCodec.encodeLegacyV3(input).contains("`")) return input;
+            if (LegacyTextEncoders.asciiStream(input, LegacyTextEncoders.V3_ALPHABET).contains("`")) return input;
         }
         throw new AssertionError("failed to find legacy-v3 input containing backtick");
     }
@@ -115,7 +114,7 @@ class AsciiStreamCodecTest {
         for (int attempt = 0; attempt < 100; attempt++) {
             byte[] input = new byte[128];
             random.nextBytes(input);
-            if (AsciiStreamCodec.encodeLegacyV4(input).contains(",")) return input;
+            if (LegacyTextEncoders.asciiStream(input, LegacyTextEncoders.V4_ALPHABET).contains(",")) return input;
         }
         throw new AssertionError("failed to find legacy-v4 input containing comma");
     }

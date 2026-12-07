@@ -16,8 +16,7 @@ public final class CrystalHollowsShare {
 
     public static Component defocus() {
         return Component.literal(" ").append(
-                Component.translatableWithFallback(
-                        "waypointer.crystal.action.defocus", "[Defocus]")
+                Component.translatable("waypointer.crystal.action.defocus")
                         .withStyle(ChatFormatting.AQUA, ChatFormatting.UNDERLINE)
                         .withStyle(style -> style.withClickEvent(new ClickEvent.RunCommand("/wpch defocus"))));
     }
@@ -32,8 +31,11 @@ public final class CrystalHollowsShare {
 
     public static void send(CrystalHollowsTracker tracker, String reference) {
         if (tracker == null || !tracker.active() || tracker.lobby() == null) return;
-        StructureSighting sighting = resolve(tracker.lobby().sightings(), reference,
-                tracker.compassTargetSighting());
+        // A generated group's number stays with its instance, so it is looked up the same way.
+        StructureSighting sighting = tracker.sightingForGroupReference(reference);
+        if (sighting == null) {
+            sighting = resolve(tracker.lobby().sightings(), reference, tracker.compassTargetSighting());
+        }
         if (sighting == null) return;
         send(sighting.structure(), sighting.x(), sighting.y(), sighting.z());
     }
@@ -47,11 +49,9 @@ public final class CrystalHollowsShare {
         if (selection.structure() == CrystalHollowsStructure.WISHING_TARGET && selection.instance() == 1)
             return compassTarget;
         if (selection.structure() == CrystalHollowsStructure.CRYSTAL_NUCLEUS) {
+            CrystalHollowsPosition centre = CrystalHollowsGeometry.NUCLEUS_CENTRE_BLOCK;
             return new StructureSighting(CrystalHollowsStructure.CRYSTAL_NUCLEUS,
-                    (int) Math.floor(CrystalHollowsGeometry.NUCLEUS_CENTRE_X),
-                    (int) Math.floor(CrystalHollowsGeometry.NUCLEUS_CENTRE_Y),
-                    (int) Math.floor(CrystalHollowsGeometry.NUCLEUS_CENTRE_Z),
-                    SightingConfidence.MANUAL, "fixed:nucleus", 0L);
+                    centre.x(), centre.y(), centre.z(), SightingConfidence.MANUAL, "fixed:nucleus", 0L);
         }
         return null;
     }

@@ -20,5 +20,13 @@ public record CatalogPublishRequest(
         public String wireName() {
             return wireName;
         }
+
+        /** The visibility the catalog names {@code wireName}, or null for anything else. */
+        public static Visibility fromWire(String wireName) {
+            for (Visibility visibility : values()) {
+                if (visibility.wireName.equals(wireName)) return visibility;
+            }
+            return null;
+        }
     }
 }

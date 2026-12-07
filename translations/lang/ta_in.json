@@ -43,7 +43,6 @@
   "waypointer.screen.appearance.inherit": "மரபுரிமை",
   "waypointer.screen.appearance.inherit.tooltip": "இங்கே அமைக்கப்பட்டது. %2$s இலிருந்து %1$s ஐப் பயன்படுத்த கிளிக் செய்யவும்.",
   "waypointer.screen.appearance.reset": "தோற்றத்தை மீட்டமை",
-  "waypointer.screen.appearance.reset.confirm": "மீட்டமைக்க மீண்டும் கிளிக் செய்யவும்",
   "waypointer.screen.appearance.editing": "திருத்துகிறது: %s",
   "waypointer.screen.appearance.everywhere": "எல்லா இடங்களிலும்",
   "waypointer.screen.appearance.set_count": "%s அமைக்கப்பட்டது",

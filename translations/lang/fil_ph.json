@@ -54,7 +54,6 @@
   "waypointer.screen.appearance.inherit": "Manahin",
   "waypointer.screen.appearance.inherit.tooltip": "Itinakda rito. I-click para gamitin ang %1$s mula sa %2$s.",
   "waypointer.screen.appearance.reset": "I-reset ang hitsura",
-  "waypointer.screen.appearance.reset.confirm": "I-click ulit para i-reset",
   "waypointer.screen.appearance.editing": "Ine-edit: %s",
   "waypointer.screen.appearance.everywhere": "Kahit saan",
   "waypointer.screen.appearance.set_count": "%s nakatakda",

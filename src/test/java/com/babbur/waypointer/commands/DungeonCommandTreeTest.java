@@ -9,13 +9,14 @@ import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -33,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class DungeonCommandTreeTest {
 
     @Test
-    void registersOnlyDungeonNavigationAndFileImport() throws Exception {
+    void registersDungeonNavigationAndFileImport() throws Exception {
         CommandDispatcher<FabricClientCommandSource> dispatcher = registeredDispatcher();
         var canonical = dispatcher.getRoot().getChild("wpd");
         var alias = dispatcher.getRoot().getChild("waypointer-dungeon");
@@ -75,7 +76,7 @@ class DungeonCommandTreeTest {
         DungeonCommands.ImportReadResult result = DungeonCommands.readImportFile(file, 8);
 
         assertTrue(result.readFailure());
-        assertTrue(result.error().contains("too large"));
+        assertEquals("waypointer.dungeon.command.import.too_large", key(result.error()));
         assertNull(result.result());
     }
 
@@ -153,14 +154,14 @@ class DungeonCommandTreeTest {
         List<WrongDungeonPayload> payloads = List.of(
                 new WrongDungeonPayload(
                         UniversalShareCodec.encodeConfig(new WaypointerConfig()),
-                        "got a configuration code"),
+                        "waypointer.dungeon.command.import.wrong_kind.config"),
                 new WrongDungeonPayload(
                         UniversalShareCodec.encodeWaypoints(
                                 List.of(regularRoute), WaypointCodec.Options.BARE_COORDINATES),
-                        "got a waypoint route code"),
+                        "waypointer.dungeon.command.import.wrong_kind.waypoints"),
                 new WrongDungeonPayload(
                         WaypointCodec.encode(List.of(dungeonRoute)),
-                        "got a waypoint route code"));
+                        "waypointer.dungeon.command.import.wrong_kind.waypoints"));
 
         Path file = dir.resolve("wrong-kind.wp");
         for (WrongDungeonPayload fixture : payloads) {
@@ -171,17 +172,18 @@ class DungeonCommandTreeTest {
             assertFalse(result.readFailure());
             assertNull(result.result());
             assertNotNull(result.error());
-            assertTrue(result.error().contains(fixture.errorFragment()), result.error());
+            assertEquals(fixture.errorKey(), key(result.error()));
         }
+    }
+
+    private static String key(Component message) {
+        return ((TranslatableContents) message.getContents()).getKey();
     }
 
     private static CommandDispatcher<FabricClientCommandSource> registeredDispatcher() throws Exception {
         CommandDispatcher<FabricClientCommandSource> dispatcher = new CommandDispatcher<>();
-        DungeonCommands commands = new DungeonCommands(null, null, null);
-        Method register = DungeonCommands.class.getDeclaredMethod(
-                "register", CommandDispatcher.class);
-        register.setAccessible(true);
-        register.invoke(commands, dispatcher);
+        DungeonCommands commands = new DungeonCommands(null, () -> { });
+        commands.register(dispatcher);
         return dispatcher;
     }
 
@@ -215,6 +217,6 @@ class DungeonCommandTreeTest {
 
     private record LegacyDungeonPayload(String payload, DungeonRouteImporter.Format format) {}
 
-    private record WrongDungeonPayload(String payload, String errorFragment) {}
+    private record WrongDungeonPayload(String payload, String errorKey) {}
 
 }

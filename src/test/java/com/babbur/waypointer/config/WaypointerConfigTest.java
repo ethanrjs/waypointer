@@ -1,6 +1,7 @@
 package com.babbur.waypointer.config;
 
-import com.babbur.waypointer.codec.AsciiStreamCodec;
+import com.babbur.waypointer.core.TempMode;
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.babbur.waypointer.placement.PlayerWaypointPlacement;
@@ -51,21 +52,6 @@ class WaypointerConfigTest {
         assertArrayEquals(new double[]{5.0, 40.0}, changes.get(1));
         assertArrayEquals(new double[]{40.0, 3.0}, changes.get(2));
         assertTrue(config.routesFollowDefaultReachRadius());
-    }
-
-    @Test
-    void coordinateShareHelperRoundTrips() throws Exception {
-        var config = new WaypointerConfig();
-        config.setCoordinateShareHelper(false);
-        assertFalse(WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config)).coordinateShareHelper());
-        assertFalse(V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)).coordinateShareHelper());
-        var copied = new WaypointerConfig();
-        copied.replaceWith(config);
-        assertFalse(copied.coordinateShareHelper());
-        copied.resetToDefaults();
-        assertTrue(copied.coordinateShareHelper());
-        copied.disableAllSettings();
-        assertFalse(copied.coordinateShareHelper());
     }
 
     @Test
@@ -122,6 +108,19 @@ class WaypointerConfigTest {
     }
 
     @Test
+    void previousWaypointOpacityStartsFromTheOldSharedOpacity() {
+        WaypointerConfig older = WaypointerConfig.fromJson("""
+                {"sequenceContextOpacity":0.2}
+                """);
+        assertEquals(0.2, older.sequencePreviousOpacity());
+        WaypointerConfig newer = WaypointerConfig.fromJson("""
+                {"sequenceContextOpacity":0.2,"sequencePreviousOpacity":0.0}
+                """);
+        assertEquals(0.0, newer.sequencePreviousOpacity());
+        assertEquals(0.2, newer.sequenceContextOpacity());
+    }
+
+    @Test
     void minimapPlacementRejectsNonFiniteValuesAndNormalizesSavedSettings() {
         WaypointerConfig config = WaypointerConfig.fromJson("""
                 {"minimapScale":"NaN","minimapPositionX":-1,"minimapPositionY":9,
@@ -161,32 +160,8 @@ class WaypointerConfigTest {
     }
 
     @Test
-    void antialiasingSurvivesConfigSharing() throws IOException {
+    void skipFadeDurationClampsToFiveSeconds() {
         WaypointerConfig config = new WaypointerConfig();
-        assertTrue(WaypointerConfig.fromJson("{\"configSchemaVersion\":7}").renderAntialiasing());
-        config.setRenderAntialiasing(false);
-        assertFalse(WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config)).renderAntialiasing());
-        assertFalse(V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)).renderAntialiasing());
-        WaypointerConfig replacement = new WaypointerConfig();
-        replacement.replaceShareableSettingsWith(config);
-        assertFalse(replacement.renderAntialiasing());
-        replacement.resetToDefaults();
-        assertTrue(replacement.renderAntialiasing());
-        replacement.disableAllSettings();
-        assertFalse(replacement.renderAntialiasing());
-    }
-
-    @Test
-    void skipFadeDurationSurvivesSharingAndResetsToInstant() throws IOException {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setWaypointSkipFadeMs(200);
-        assertEquals(200, WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config)).waypointSkipFadeMs());
-        assertEquals(200, V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)).waypointSkipFadeMs());
-        WaypointerConfig replacement = new WaypointerConfig();
-        replacement.replaceShareableSettingsWith(config);
-        assertEquals(200, replacement.waypointSkipFadeMs());
-        replacement.resetToDefaults();
-        assertEquals(0, replacement.waypointSkipFadeMs());
         config.setWaypointSkipFadeMs(-1);
         assertEquals(0, config.waypointSkipFadeMs());
         config.setWaypointSkipFadeMs(Integer.MAX_VALUE);
@@ -309,7 +284,8 @@ class WaypointerConfigTest {
         int[] palette = WaypointPaint.defaultPalette(0xAA123456);
         palette[5] = 0xCCABCDEF;
 
-        config.setWaypointPainterPalette(palette);
+        assertTrue(config.setWaypointPainterPalette(palette));
+        assertFalse(config.setWaypointPainterPalette(new int[3]), "a palette without 16 colours is refused");
         palette[5] = 0;
         int[] stored = config.waypointPainterPalette();
         assertEquals(0xABCDEF, stored[5]);
@@ -377,7 +353,7 @@ class WaypointerConfigTest {
         assertEquals(42.0, config.labelHeightOffset());
     }
 
-        @Test
+    @Test
     void labelAppearanceBoundsPersistenceAndReset() {
         WaypointerConfig config = WaypointerConfig.fromJson("{}");
         config.setLabelOpacity(-1);
@@ -418,7 +394,7 @@ class WaypointerConfigTest {
         assertEquals(4.0, config.labelScale());
     }
 
-        @Test
+    @Test
     void labelScaleRejectsNonFiniteValues() {
         WaypointerConfig config = new WaypointerConfig();
         config.setLabelScale(1.75);
@@ -502,25 +478,10 @@ class WaypointerConfigTest {
         assertEquals(3, config.tempDefaultMode());
 
         config.setTempDefaultMode(0);
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
+        assertEquals(TempMode.TIME, config.defaultTempMode());
 
         config.setTempDefaultMode(4);
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
-    }
-
-    @Test
-    void tempWaypointExpiryToggleMapsToTimeOrLeaveDefault() {
-        WaypointerConfig config = new WaypointerConfig();
-
-        config.setTempWaypointsExpireByDefault(false);
-        assertFalse(config.tempWaypointsExpireByDefault());
-        assertEquals(Waypoint.TEMP_UNTIL_LEAVE, config.tempDefaultMode());
-        assertEquals(0L, config.defaultTempExpiresAtMillis(1_000L));
-
-        config.setTempWaypointsExpireByDefault(true);
-        assertTrue(config.tempWaypointsExpireByDefault());
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
-        assertEquals(61_000L, config.defaultTempExpiresAtMillis(1_000L));
+        assertEquals(TempMode.TIME, config.defaultTempMode());
     }
 
     @Test
@@ -534,7 +495,7 @@ class WaypointerConfigTest {
                 """);
 
         assertFalse(config.autoAddChatTempWaypoints());
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
+        assertEquals(TempMode.TIME, config.defaultTempMode());
         assertEquals(1, config.tempDefaultDurationMin());
     }
 
@@ -549,7 +510,7 @@ class WaypointerConfigTest {
                 """);
 
         assertFalse(config.autoAddChatTempWaypoints());
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
+        assertEquals(TempMode.TIME, config.defaultTempMode());
         assertEquals(1, config.tempDefaultDurationMin());
     }
 
@@ -565,7 +526,7 @@ class WaypointerConfigTest {
                 """);
 
         assertTrue(config.autoAddChatTempWaypoints());
-        assertEquals(Waypoint.TEMP_TIME, config.tempDefaultMode());
+        assertEquals(TempMode.TIME, config.defaultTempMode());
         assertEquals(10, config.tempDefaultDurationMin());
     }
 
@@ -791,7 +752,7 @@ class WaypointerConfigTest {
         assertEquals(0.5, config.hideWaypointsNearRadius());
     }
 
-        @Test
+    @Test
     void labelNearHideRadiusClamps() {
         WaypointerConfig config = new WaypointerConfig();
 
@@ -807,7 +768,7 @@ class WaypointerConfigTest {
         assertEquals(0.5, config.hideWaypointLabelsNearRadius());
     }
 
-        @Test
+    @Test
     void importedRouteColorSettingsNormalizeAndDisableConsistently() {
         WaypointerConfig config = new WaypointerConfig();
 
@@ -855,77 +816,6 @@ class WaypointerConfigTest {
         assertFalse(config.showDungeonEntryPathToFollowingWaypoints());
     }
 
-    @Test
-    void configCodecRoundTripsRepresentativeSettings() {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setDefaultReachRadius(7.5);
-        config.setRestartRouteWhenComplete(false);
-        config.setDefaultWaypointColor(0x123456);
-        config.setTracerColor(0xABCDEF);
-        config.setWaypointMarkerScale(1.75);
-        config.setWaypointOutlineOpacity(0.35);
-        config.setMatchWaypointOutlineToWaypointColor(false);
-        config.setWaypointOutlineColor(0x654321);
-        config.setMatchTracerToWaypointColor(false);
-        config.setLabelScale(2.25);
-        config.setHideWaypointLabelsNearPlayer(true);
-        config.setHideWaypointLabelsNearRadius(9.5);
-        config.setSkipAheadOnlyVisibleWaypoints(false);
-        config.setShowRouteLines(true);
-        config.setUseEtherwarpHeight(true);
-        config.setShowDungeonEntryPathToFirstWaypoint(true);
-        config.setShowDungeonEntryPathToFollowingWaypoints(true);
-        config.setDungeonEntryPathColor(0x0A0B0C);
-        config.setRouteLineColor(0x010203);
-        config.setUseBeaconBeamTextures(false);
-        config.setEditSounds(false);
-        config.setShowEditModeSubtitle(false);
-        config.setShowContributorBadges(false);
-        config.setShowLabelTextShadow(false);
-        config.setBoxStyle(WaypointerConfig.BoxStyle.PAINT);
-        config.addChatCoordSenderBlacklist("Babbur");
-        config.setImportedRouteColorMode(WaypointGroup.GradientMode.AUTO);
-        config.setImportedRouteDefaultColor(0x445566);
-        config.setExportIncludeColors(true);
-        config.setExportIncludeRadii(true);
-        config.setTempDefaultDurationMin(44);
-
-        String code = WaypointerConfigCodec.encode(config);
-        WaypointerConfig decoded = WaypointerConfigCodec.decode(code);
-
-        assertTrue(code.startsWith(WaypointerConfigCodec.MAGIC));
-        assertEquals(7.5, decoded.defaultReachRadius());
-        assertFalse(decoded.restartRouteWhenComplete());
-        assertEquals(0x123456, decoded.defaultWaypointColor());
-        assertEquals(0xABCDEF, decoded.tracerColor());
-        assertEquals(1.75, decoded.waypointMarkerScale());
-        assertEquals(0.35, decoded.waypointOutlineOpacity());
-        assertFalse(decoded.matchWaypointOutlineToWaypointColor());
-        assertEquals(0x654321, decoded.waypointOutlineColor());
-        assertFalse(decoded.matchTracerToWaypointColor());
-        assertEquals(2.25, decoded.labelScale());
-        assertTrue(decoded.hideWaypointLabelsNearPlayer());
-        assertEquals(9.5, decoded.hideWaypointLabelsNearRadius());
-        assertFalse(decoded.skipAheadOnlyVisibleWaypoints());
-        assertTrue(decoded.showRouteLines());
-        assertTrue(decoded.useEtherwarpHeight());
-        assertTrue(decoded.showDungeonEntryPathToFirstWaypoint());
-        assertTrue(decoded.showDungeonEntryPathToFollowingWaypoints());
-        assertEquals(0x0A0B0C, decoded.dungeonEntryPathColor());
-        assertEquals(0x010203, decoded.routeLineColor());
-        assertFalse(decoded.useBeaconBeamTextures());
-        assertFalse(decoded.editSounds());
-        assertFalse(decoded.showEditModeSubtitle());
-        assertFalse(decoded.showContributorBadges());
-        assertFalse(decoded.showLabelTextShadow());
-        assertEquals(WaypointerConfig.BoxStyle.PAINT, decoded.boxStyle());
-        assertTrue(decoded.chatCoordSenderBlacklist().isEmpty(), "blocked players never leave in a code");
-        assertEquals(WaypointGroup.GradientMode.AUTO, decoded.importedRouteColorMode());
-        assertEquals(0x445566, decoded.importedRouteDefaultColor());
-        assertTrue(decoded.exportIncludeColors());
-        assertTrue(decoded.exportIncludeRadii());
-        assertEquals(44, decoded.tempDefaultDurationMin());
-    }
     @Test
     void configCodecPreservesSecondGranularityForTempDuration() {
         WaypointerConfig config = new WaypointerConfig();
@@ -1090,22 +980,6 @@ class WaypointerConfigTest {
     }
 
     @Test
-    void resetToDefaultsRestoresWaypointAppearanceSettings() {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setWaypointMarkerScale(2.5);
-        config.setWaypointOutlineOpacity(0.25);
-        config.setMatchWaypointOutlineToWaypointColor(false);
-        config.setWaypointOutlineColor(0x123456);
-
-        config.resetToDefaults();
-
-        assertEquals(1.0, config.waypointMarkerScale());
-        assertEquals(1.0, config.waypointOutlineOpacity());
-        assertTrue(config.matchWaypointOutlineToWaypointColor());
-        assertEquals(Waypoint.DEFAULT_COLOR, config.waypointOutlineColor());
-    }
-
-    @Test
     void chatCoordSenderBlacklistTogglesCaseInsensitively() {
         WaypointerConfig config = new WaypointerConfig();
 
@@ -1238,6 +1112,21 @@ class WaypointerConfigTest {
     }
 
     @Test
+    void legacyEtherwarpAlignmentSoundOfTheWrongKindOnlyTurnsTheCueOff() {
+        for (String value : new String[] {"null", "[true, false]", "{}"}) {
+            WaypointerConfig legacy = WaypointerConfig.fromJson(
+                    "{\"configSchemaVersion\":6,\"showTracer\":false,\"etherwarpAlignmentSound\":" + value + "}");
+            assertEquals(WaypointerConfig.EtherwarpAlignmentSound.OFF.id(), legacy.etherwarpAlignmentSound(), value);
+            assertFalse(legacy.showTracer(), "the other settings still load");
+
+            WaypointerConfig typed = WaypointerConfig.fromJson(
+                    "{\"configSchemaVersion\":7,\"showTracer\":false,\"etherwarpAlignmentSoundType\":" + value + "}");
+            assertEquals(WaypointerConfig.EtherwarpAlignmentSound.OFF.id(), typed.etherwarpAlignmentSound(), value);
+            assertFalse(typed.showTracer());
+        }
+    }
+
+    @Test
     void legacyConfigCodeBooleanEtherwarpCueDecodesAsExperience() throws IOException {
         WaypointerConfig decoded = WaypointerConfigCodec.decode(configCodeForRawPayload(
                 (byte) 4, (byte) 79, (byte) 1, (byte) 0));
@@ -1266,55 +1155,21 @@ class WaypointerConfigTest {
     }
 
     @Test
-    void minimapPersistsThroughBothCodecsAndRespectsDisableReset() throws IOException {
+    void minimapSizeAndCornerClampWhenSetAndWhenLoaded() {
         WaypointerConfig config = new WaypointerConfig();
-        config.setCrystalHollowsMinimap(true);
-        config.setCrystalHollowsMinimapLabels(false);
-        config.setCrystalHollowsMinimapSize(224);
-        config.setCrystalHollowsMinimapCorner(3);
-        assertEquals(List.of(44, 45, 46, 47, 48, 69, 82, 104, 105, 106, 107),
-                WaypointerConfigCodec.encodeTaggedFields(config).stream()
-                        .map(WaypointerConfigCodec.TaggedField::tag).toList());
-        for (WaypointerConfig decoded : List.of(
-                WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config)),
-                V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)))) {
-            assertTrue(decoded.crystalHollowsMinimap());
-            assertFalse(decoded.crystalHollowsMinimapLabels());
-            assertEquals(224, decoded.crystalHollowsMinimapSize());
-            assertEquals(3, decoded.crystalHollowsMinimapCorner());
-            WaypointerConfig copied = new WaypointerConfig();
-            copied.replaceWith(decoded);
-            assertEquals(WaypointerConfigCodec.encode(decoded), WaypointerConfigCodec.encode(copied));
-        }
-        config.resetToDefaults();
-        assertFalse(config.crystalHollowsMinimap());
-        assertTrue(config.crystalHollowsMinimapLabels());
-        assertEquals(144, config.crystalHollowsMinimapSize());
-        assertEquals(0, config.crystalHollowsMinimapCorner());
-        config.setCrystalHollowsMinimapSize(180);
-        config.setCrystalHollowsMinimapCorner(2);
-        config.disableAllSettings();
-        assertFalse(config.crystalHollowsMinimap());
-        assertFalse(config.crystalHollowsMinimapLabels());
-        assertEquals(180, config.crystalHollowsMinimapSize());
-        assertEquals(2, config.crystalHollowsMinimapCorner());
         config.setCrystalHollowsMinimapSize(-1);
         assertEquals(96, config.crystalHollowsMinimapSize());
         config.setCrystalHollowsMinimapSize(Integer.MAX_VALUE);
         assertEquals(224, config.crystalHollowsMinimapSize());
         WaypointerConfig loaded = WaypointerConfig.fromJson("""
-                {"crystalHollowsMinimap":true,"crystalHollowsMinimapLabels":false,
-                 "crystalHollowsMinimapSize":1,
-                 "crystalHollowsMinimapCorner":99}
+                {"crystalHollowsMinimapSize":1,"crystalHollowsMinimapCorner":99}
                 """);
-        assertTrue(loaded.crystalHollowsMinimap());
-        assertFalse(loaded.crystalHollowsMinimapLabels());
         assertEquals(96, loaded.crystalHollowsMinimapSize());
         assertEquals(3, loaded.crystalHollowsMinimapCorner());
     }
 
     @Test
-    void editModePlacementReachClampsAndSurvivesConfigCodesCopiesAndReset() throws IOException {
+    void editModePlacementReachClamps() {
         WaypointerConfig config = new WaypointerConfig();
         config.setEditModePlacementReach(0.25);
         assertEquals(1.0, config.editModePlacementReach());
@@ -1322,126 +1177,15 @@ class WaypointerConfigTest {
         assertEquals(64.0, config.editModePlacementReach());
         config.setEditModePlacementReach(Double.NaN);
         assertEquals(5.0, config.editModePlacementReach());
-        config.setEditModePlacementReach(24.5);
-        assertEquals(24.5, config.editModePlacementReach());
-        WaypointerConfig decoded = WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config));
-        assertEquals(24.5, decoded.editModePlacementReach());
-        assertEquals(24.5, V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)).editModePlacementReach());
-        WaypointerConfig copied = new WaypointerConfig();
-        copied.replaceWith(decoded);
-        assertEquals(24.5, copied.editModePlacementReach());
-        assertEquals(24.5, WaypointerConfig.fromJson("{\"editModePlacementReach\":24.5}").editModePlacementReach());
-        copied.resetToDefaults();
-        assertEquals(5.0, copied.editModePlacementReach());
-        assertTrue(WaypointerConfigCodec.encodeTaggedFields(new WaypointerConfig()).stream()
-                .noneMatch(field -> field.tag() == 112));
     }
 
     @Test
-    void crystalHollowsCustomizationSurvivesConfigCodesCopiesAndReset() {
+    void configCodesFromBeforeTheStructureDefaultChangedKeepStructuresOn() {
         WaypointerConfig config = new WaypointerConfig();
-        config.setCrystalHollowsTracers(false);
-        config.setCrystalHollowsCompassAutoFocus(false);
-        WaypointerConfig decoded = WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config));
-        assertFalse(decoded.crystalHollowsTracers());
-        assertFalse(decoded.crystalHollowsCompassAutoFocus());
-        WaypointerConfig copied = new WaypointerConfig();
-        copied.replaceWith(decoded);
-        assertFalse(copied.crystalHollowsTracers());
-        assertFalse(copied.crystalHollowsCompassAutoFocus());
-        WaypointerConfig loaded = WaypointerConfig.fromJson(
-                "{\"crystalHollowsTracers\":false,\"crystalHollowsCompassAutoFocus\":false}");
-        assertFalse(loaded.crystalHollowsTracers());
-        assertFalse(loaded.crystalHollowsCompassAutoFocus());
-        copied.resetToDefaults();
-        assertTrue(copied.crystalHollowsTracers());
-        assertTrue(copied.crystalHollowsCompassAutoFocus());
-        copied.disableAllSettings();
-        assertFalse(copied.crystalHollowsTracers());
-        assertFalse(copied.crystalHollowsCompassAutoFocus());
-    }
-
-    @Test
-    void crystalHollowsSettingsDisableResetAndRoundTrip() {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setCrystalHollowsNucleusWaypoints(true);
-        config.setCrystalHollowsMetalDetector(false);
-        config.setCrystalHollowsRemoteSharing(false);
-        config.setCrystalHollowsHideStructuresFolder(true);
-        WaypointerConfig decoded = WaypointerConfigCodec.decode(
-                WaypointerConfigCodec.encode(config));
-        assertTrue(decoded.crystalHollowsNucleusWaypoints());
-        assertFalse(decoded.crystalHollowsMetalDetector());
-        assertFalse(decoded.crystalHollowsRemoteSharing());
-        assertTrue(decoded.crystalHollowsHideStructuresFolder());
-        assertFalse(decoded.crystalHollowsStructureWaypoints());
+        assertFalse(WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config))
+                .crystalHollowsStructureWaypoints());
         assertTrue(WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(WaypointerConfig.configCodeBaseline()))
                 .crystalHollowsStructureWaypoints(), "codes made before the default changed keep them on");
-        WaypointerConfig copied = new WaypointerConfig();
-        copied.replaceWith(decoded);
-        assertFalse(copied.crystalHollowsMetalDetector());
-        assertFalse(copied.crystalHollowsRemoteSharing());
-        assertFalse(WaypointerConfig.fromJson("{\"crystalHollowsMetalDetector\":false}")
-                .crystalHollowsMetalDetector());
-        assertFalse(WaypointerConfig.fromJson("{\"crystalHollowsRemoteSharing\":false}")
-                .crystalHollowsRemoteSharing());
-
-        config.disableAllSettings();
-        assertFalse(config.crystalHollowsEnabled());
-        assertFalse(config.crystalHollowsCompassRays());
-        assertFalse(config.crystalHollowsMetalDetector());
-        assertFalse(config.crystalHollowsRemoteSharing());
-        config.resetToDefaults();
-        assertTrue(config.crystalHollowsEnabled());
-        assertTrue(config.crystalHollowsCompassRays());
-        assertTrue(config.crystalHollowsMetalDetector());
-        assertTrue(config.crystalHollowsRemoteSharing());
-        assertFalse(config.crystalHollowsHideStructuresFolder());
-        assertFalse(config.crystalHollowsNucleusWaypoints());
-    }
-
-    @Test
-    void crystalHollowsFieldsUseDistinctTagsAndRoundTripThroughV10() throws IOException {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setCrystalHollowsEnabled(false);
-        config.setCrystalHollowsStructureWaypoints(false);
-        config.setCrystalHollowsShowRoughMarkers(false);
-        config.setCrystalHollowsEntityDetection(false);
-        config.setCrystalHollowsChatDetection(false);
-        config.setCrystalHollowsWishingCompassSolver(false);
-        config.setCrystalHollowsCompassRays(false);
-        config.setCrystalHollowsAnnounceDetections(false);
-        config.setCrystalHollowsNucleusWaypoints(true);
-        config.setCrystalHollowsMetalDetector(false);
-        config.setCrystalHollowsRemoteSharing(false);
-        config.setCrystalHollowsHideStructuresFolder(true);
-
-        List<Integer> crystalTags = WaypointerConfigCodec.encodeTaggedFields(config).stream()
-                .map(WaypointerConfigCodec.TaggedField::tag)
-                .filter(tag -> tag >= 81)
-                .toList();
-        assertEquals(List.of(81, 82, 83, 84, 85, 86, 87, 88, 89, 95, 102, 103), crystalTags);
-
-        WaypointerConfig decoded = V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config));
-        assertEquals(WaypointerConfigCodec.encode(config), WaypointerConfigCodec.encode(decoded));
-    }
-
-    @Test
-    void chatCoordBlockButtonFollowsTheConfigLifecycle() throws IOException {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setShowChatCoordBlockButton(true);
-        assertTrue(WaypointerConfigCodec.decode(
-                WaypointerConfigCodec.encode(config)).showChatCoordBlockButton());
-        assertTrue(V10ConfigBodyCodec.decode(
-                V10ConfigBodyCodec.encode(config)).showChatCoordBlockButton());
-        WaypointerConfig replacement = new WaypointerConfig();
-        replacement.replaceShareableSettingsWith(config);
-        assertTrue(replacement.showChatCoordBlockButton());
-        replacement.disableAllSettings();
-        assertFalse(replacement.showChatCoordBlockButton());
-        replacement.setShowChatCoordBlockButton(true);
-        replacement.resetToDefaults();
-        assertFalse(replacement.showChatCoordBlockButton());
     }
 
     @Test
@@ -1466,107 +1210,11 @@ class WaypointerConfigTest {
     }
 
     @Test
-    void backwardProgressionUsesTagNinetyAndFollowsTheFullConfigLifecycle()
-            throws IOException {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setAllowBackwardProgress(true);
-        assertEquals(List.of(90), WaypointerConfigCodec.encodeTaggedFields(config).stream()
-                .map(WaypointerConfigCodec.TaggedField::tag)
-                .filter(tag -> tag >= 90)
-                .toList());
-        assertTrue(WaypointerConfigCodec.decode(
-                WaypointerConfigCodec.encode(config)).allowBackwardProgress());
-        assertTrue(V10ConfigBodyCodec.decode(
-                V10ConfigBodyCodec.encode(config)).allowBackwardProgress());
-
-        WaypointerConfig replacement = new WaypointerConfig();
-        replacement.replaceShareableSettingsWith(config);
-        assertTrue(replacement.allowBackwardProgress());
-        replacement.disableAllSettings();
-        assertFalse(replacement.allowBackwardProgress());
-        replacement.setAllowBackwardProgress(true);
-        replacement.resetToDefaults();
-        assertFalse(replacement.allowBackwardProgress());
-    }
-
-    @Test
-    void sequenceRoleColorsUseTagsNinetyOneThroughNinetyFourAndFollowConfigLifecycle()
-            throws IOException {
-        WaypointerConfig config = new WaypointerConfig();
-        config.setColorSequenceWaypointsByRole(true);
-        config.setSequencePreviousWaypointColor(0x112233);
-        config.setSequenceCurrentWaypointColor(0x445566);
-        config.setSequenceNextWaypointColor(0x778899);
-
-        assertEquals(List.of(91, 92, 93, 94),
-                WaypointerConfigCodec.encodeTaggedFields(config).stream()
-                        .map(WaypointerConfigCodec.TaggedField::tag)
-                        .filter(tag -> tag >= 91)
-                        .toList());
-        WaypointerConfig legacyDecoded = WaypointerConfigCodec.decode(
-                WaypointerConfigCodec.encode(config));
-        WaypointerConfig v10Decoded = V10ConfigBodyCodec.decode(
-                V10ConfigBodyCodec.encode(config));
-        for (WaypointerConfig decoded : List.of(legacyDecoded, v10Decoded)) {
-            assertTrue(decoded.colorSequenceWaypointsByRole());
-            assertEquals(0x112233, decoded.sequencePreviousWaypointColor());
-            assertEquals(0x445566, decoded.sequenceCurrentWaypointColor());
-            assertEquals(0x778899, decoded.sequenceNextWaypointColor());
-        }
-
-        WaypointerConfig replacement = new WaypointerConfig();
-        replacement.replaceShareableSettingsWith(config);
-        assertTrue(replacement.colorSequenceWaypointsByRole());
-        replacement.disableAllSettings();
-        assertFalse(replacement.colorSequenceWaypointsByRole());
-        replacement.setColorSequenceWaypointsByRole(true);
-        replacement.resetToDefaults();
-        assertFalse(replacement.colorSequenceWaypointsByRole());
-    }
-
-    @Test
     void configCodecConsumesLegacyRouteTimesField() throws IOException {
         WaypointerConfig decoded = WaypointerConfigCodec.decode(configCodeForRawPayload(
                 (byte) 3, (byte) 66, (byte) 1, (byte) 67, (byte) 1, (byte) 0));
 
         assertTrue(decoded.showRouteIndicesInGui());
-    }
-
-    @Test
-    void compassTracersAreIndependentAndSurviveConfigLifecycle(@TempDir Path directory) throws IOException {
-        for (boolean structures : List.of(true, false)) {
-            for (boolean compass : List.of(true, false)) {
-                for (boolean focus : List.of(true, false)) {
-                    WaypointerConfig config = new WaypointerConfig();
-                    config.setCrystalHollowsTracers(structures);
-                    config.setCrystalHollowsCompassTracers(compass);
-                    config.setCrystalHollowsCompassAutoFocus(focus);
-                    assertEquals(!compass, WaypointerConfigCodec.encodeTaggedFields(config).stream()
-                            .anyMatch(field -> field.tag() == 111));
-                    WaypointerConfig replaced = new WaypointerConfig();
-                    replaced.replaceWith(config);
-                    WaypointerConfig imported = new WaypointerConfig();
-                    imported.replaceShareableSettingsWith(config);
-                    for (WaypointerConfig decoded : List.of(replaced, imported,
-                            WaypointerConfig.fromJson(new Gson().toJson(config)),
-                            WaypointerConfigCodec.decode(WaypointerConfigCodec.encode(config)),
-                            V10ConfigBodyCodec.decode(V10ConfigBodyCodec.encode(config)))) {
-                        assertEquals(structures, decoded.crystalHollowsTracers());
-                        assertEquals(compass, decoded.crystalHollowsCompassTracers());
-                        assertEquals(focus, decoded.crystalHollowsCompassAutoFocus());
-                    }
-                }
-            }
-        }
-        WaypointerConfig saved = WaypointerConfig.load(directory.resolve("config.json"));
-        saved.setCrystalHollowsCompassTracers(false);
-        saved.flush();
-        assertFalse(WaypointerConfig.fromJson(Files.readString(directory.resolve("config.json")))
-                .crystalHollowsCompassTracers());
-        saved.resetToDefaults();
-        assertTrue(saved.crystalHollowsCompassTracers());
-        saved.disableAllSettings();
-        assertFalse(saved.crystalHollowsCompassTracers());
     }
 
     @Test

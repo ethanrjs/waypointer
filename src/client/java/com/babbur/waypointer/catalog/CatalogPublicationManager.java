@@ -4,13 +4,15 @@ import com.babbur.waypointer.debug.DebugSignals;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 
 public final class CatalogPublicationManager {
     private CatalogPublicationManager() {
     }
 
-    /** Deletes once the Minecraft account is proven; {@code progress} may be null. */
+    /**
+     * Deletes once the Minecraft account is proven; {@code progress} may be null. Like every
+     * catalog call, invalid input fails the returned future rather than throwing.
+     */
     public static CompletableFuture<Void> delete(
             RouteCatalogClient client,
             MinecraftAccountLinker linker,
@@ -20,19 +22,21 @@ public final class CatalogPublicationManager {
             MinecraftAccountLinker.Progress progress) {
         if (client == null || linker == null || identity == null || registry == null
                 || publication == null) {
-            throw new IllegalArgumentException("Publication deletion dependencies are required");
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("Publication deletion dependencies are required"));
         }
-        requireSameService(client, publication);
+        if (!sameService(client, publication)) return differentService();
         return linker.write(identity, progress, signer -> {
                     requireOwner(signer, publication);
+                    // The record files lock and sync: on the catalog worker, not an HTTP thread.
                     return client.deleteRoute(publication.routeId(), signer)
-                            .handle((ignored, failure) -> {
+                            .handleAsync((ignored, failure) -> {
                                 if (failure != null && !routeAlreadyMissing(failure)) {
-                                    throw new CompletionException(unwrap(failure));
+                                    throw new CompletionException(CatalogErrors.unwrap(failure));
                                 }
                                 registry.remove(publication.routeId(), owners(signer, publication));
                                 return (Void) null;
-                            });
+                            }, CatalogWorker.executor());
                 });
     }
 
@@ -49,13 +53,14 @@ public final class CatalogPublicationManager {
             Runnable bodySent) {
         if (client == null || linker == null || identity == null || registry == null
                 || publication == null || update == null) {
-            throw new IllegalArgumentException("Publication update dependencies are required");
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("Publication update dependencies are required"));
         }
-        requireSameService(client, publication);
+        if (!sameService(client, publication)) return differentService();
         return linker.write(identity, progress, signer -> {
                     requireOwner(signer, publication);
                     return client.updateRoute(publication.routeId(), update, signer, bodySent)
-                            .thenApply(route -> {
+                            .thenApplyAsync(route -> {
                                 try {
                                     CatalogPublication updated = registry.recordUpdate(
                                             publication.routeId(), owners(signer, publication),
@@ -65,15 +70,35 @@ public final class CatalogPublicationManager {
                                     DebugSignals.recordCatalogFailure("PATCH", 200, "local_record_error");
                                     throw failure;
                                 }
-                            });
+                            }, CatalogWorker.executor());
                 });
     }
 
-    private static void requireSameService(RouteCatalogClient client, CatalogPublication publication) {
-        if (!client.apiRoot().equals(publication.apiRoot())) {
-            throw new IllegalArgumentException(
-                    "The publication belongs to a different catalog service");
+    /**
+     * An administrator's edit of someone else's route. Nothing is recorded locally: the route is
+     * not this publisher's and must not appear among their own publications.
+     */
+    public static CompletableFuture<CatalogRouteSummary> adminUpdate(
+            RouteCatalogClient client,
+            MinecraftAccountLinker linker,
+            PublisherIdentity identity,
+            String routeId,
+            CatalogRouteUpdate update,
+            MinecraftAccountLinker.Progress progress) {
+        if (client == null || linker == null || identity == null || routeId == null || update == null) {
+            return CompletableFuture.failedFuture(
+                    new IllegalArgumentException("Admin update dependencies are required"));
         }
+        return linker.write(identity, progress, signer -> client.updateRouteAsAdmin(routeId, update, signer, null));
+    }
+
+    private static boolean sameService(RouteCatalogClient client, CatalogPublication publication) {
+        return client.apiRoot().equals(publication.apiRoot());
+    }
+
+    private static <T> CompletableFuture<T> differentService() {
+        return CompletableFuture.failedFuture(new IllegalArgumentException(
+                "The publication belongs to a different catalog service"));
     }
 
     /** Checked after linking, against the account that will sign the request. */
@@ -90,19 +115,10 @@ public final class CatalogPublicationManager {
     }
 
     static boolean routeAlreadyMissing(Throwable failure) {
-        Throwable cause = unwrap(failure);
+        Throwable cause = CatalogErrors.unwrap(failure);
         return cause instanceof CatalogApiException api
                 && api.status() == 404
-                && "route_not_found".equals(api.code());
+                && api.kind() == CatalogApiException.Kind.NOT_FOUND;
     }
 
-    private static Throwable unwrap(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException
-                || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
-        return cause;
-    }
 }

@@ -3,6 +3,7 @@ package com.babbur.waypointer.debug;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -12,34 +13,17 @@ public final class DebugReportExport {
     private static final int MAX_EXPORTED_LINE_CHARS = 4_000;
 
     public enum Category {
-        CORE("", ""),
-        PC_SPECS("PC Specs",
-                "OS, Java, CPU, memory, GPU, and display."),
-        ACTIVE_MODS("Active Mods and Versions",
-                "Loaded mod names, IDs, and versions."),
-        SERVER_CONTEXT("Server, Player, and Location",
-                "Server, zone, position, and dungeon."),
-        ROUTES_AND_WAYPOINTS("Routes, Waypoints, and Coordinates",
-                "Routes, waypoints, coords, and clipboard."),
-        SETTINGS_AND_CHANGES("Settings and Recent Changes",
-                "All settings and this session's changes."),
-        RECENT_LOGS_AND_ACTIVITY("Recent Logs and Activity",
-                "Relevant logs and recent UI activity.");
+        CORE,
+        PC_SPECS,
+        ACTIVE_MODS,
+        SERVER_CONTEXT,
+        ROUTES_AND_WAYPOINTS,
+        SETTINGS_AND_CHANGES,
+        RECENT_LOGS_AND_ACTIVITY;
 
-        private final String label;
-        private final String description;
-
-        Category(String label, String description) {
-            this.label = label;
-            this.description = description;
-        }
-
-        public String label() {
-            return label;
-        }
-
-        public String description() {
-            return description;
+        /** Translation key for this category's {@code label} or {@code description} on the consent screen. */
+        public String translationKey(String suffix) {
+            return "waypointer.screen.debug_consent.category." + name().toLowerCase(Locale.ROOT) + "." + suffix;
         }
 
         public boolean userControlled() {
@@ -55,11 +39,20 @@ public final class DebugReportExport {
         }
     }
 
-    public record Section(String heading, Category category, List<String> lines) {
+    /**
+     * @param id      stable section id from {@link DebugReportIds}, used for redaction rules; never printed
+     * @param heading printed heading
+     */
+    public record Section(String id, String heading, Category category, List<String> lines) {
         public Section {
+            id = Objects.requireNonNullElse(id, "");
             heading = sanitizeLine(heading).trim();
             category = Objects.requireNonNullElse(category, Category.CORE);
             lines = lines == null ? List.of() : List.copyOf(lines);
+        }
+
+        public Section(String heading, Category category, List<String> lines) {
+            this("", heading, category, lines);
         }
     }
 

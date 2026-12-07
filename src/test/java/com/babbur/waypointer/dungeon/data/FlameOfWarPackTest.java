@@ -1,16 +1,13 @@
 package com.babbur.waypointer.dungeon.data;
 
+
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.dungeon.DungeonSecretCategory;
-import com.google.gson.GsonBuilder;
-import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
@@ -113,28 +110,6 @@ class FlameOfWarPackTest {
 
         assertEquals(routes.getFirst().waypoints(), decoded.getFirst().waypoints());
         assertEquals("FlameOfWar", decoded.getFirst().name());
-    }
-
-    @Test
-    @EnabledIfSystemProperty(named = "fow.routes", matches = ".+")
-    void writePack() throws Exception {
-        JsonObject routes = JsonParser.parseString(
-                Files.readString(Path.of(System.getProperty("fow.routes")))).getAsJsonObject();
-        FlameOfWarPack.Pack pack = FlameOfWarPack.build(routes,
-                FlameOfWarPack.readSecretTable(Path.of(System.getProperty("fow.secrets"))),
-                FlameOfWarPack.catalogSecretCounts(), Boolean.getBoolean("fow.snap"));
-        Path out = Files.createDirectories(Path.of(System.getProperty("fow.out")));
-        String share = com.babbur.waypointer.codec.UniversalShareCodec.encodeDungeon(pack.routes());
-        List<WaypointGroup> decoded = ((com.babbur.waypointer.codec.UniversalShareCodec.DungeonRoutes)
-                com.babbur.waypointer.codec.UniversalShareCodec.decode(share)).result().groups();
-        assertEquals(pack.routes().size(), decoded.size());
-        assertTrue(decoded.stream().flatMap(route -> route.waypoints().stream())
-                .noneMatch(w -> w.hasFlag(Waypoint.FLAG_DEPTH_CHECKED)), "pack must not use line-of-sight");
-        Files.writeString(out.resolve("flameofwar-routes.txt"), share);
-        Files.writeString(out.resolve("flameofwar-routes.json"),
-                new GsonBuilder().setPrettyPrinting().create().toJson(FlameOfWarPack.reviewJson(pack.routes())));
-        Files.write(out.resolve("flameofwar-report.txt"), pack.report());
-        pack.report().stream().limit(3).forEach(System.out::println);
     }
 
     private static FlameOfWarPack.Pack build() {

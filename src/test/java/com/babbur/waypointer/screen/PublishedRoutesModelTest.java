@@ -14,14 +14,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PublishedRoutesModelTest {
     @Test
-    void searchIncludesLaterPagesAndFriendlyZonesAndSurvivesReplacement() {
+    void searchMatchesFriendlyZonesAndSurvivesReplacement() {
         PublishedRoutesModel model = modelWithFiveRoutes();
-        model.setRowsPerPage(2);
-        model.changePage(1);
-        model.setQuery("TITLE 4");
-        assertEquals(0, model.page());
-        assertEquals(List.of(publication(4)), model.visiblePublications());
-        assertEquals("TITLE 4", model.query());
+        assertTrue(model.setQuery("TITLE 4"));
+        assertEquals(List.of(publication(4)), model.publications());
+        assertFalse(model.setQuery("TITLE 4"));
 
         model.replace(List.of(publication(0), publication(4)));
         assertEquals(List.of(publication(4)), model.publications());
@@ -29,6 +26,7 @@ class PublishedRoutesModelTest {
         assertEquals(2, model.publications().size());
         model.setQuery("missing");
         assertTrue(model.publications().isEmpty());
+        assertEquals(2, model.allPublications().size());
         model.setQuery("");
         assertEquals(2, model.publications().size());
     }
@@ -43,55 +41,39 @@ class PublishedRoutesModelTest {
                 "multiple", route.version(), route.codecVersion(), route.serverCreatedAt(),
                 "/r/unlisted-bundle", route.apiRoot(), route.payloadSha256(), route.recordedAt());
         PublishedRoutesModel model = new PublishedRoutesModel();
-        model.setRowsPerPage(1);
         model.replace(List.of(route, bundle));
         model.setQuery("bundle");
-        assertEquals(List.of(bundle), model.visiblePublications());
+        assertEquals(List.of(bundle), model.publications());
     }
 
     @Test
-    void pageChangeClearsSelectionAndHiddenIdsCannotBeSelected() {
+    void selectReportsChangesNotVisibility() {
         PublishedRoutesModel model = modelWithFiveRoutes();
-        model.setRowsPerPage(2);
+        assertEquals("route-0", model.selectedRouteId());
 
-        assertTrue(model.select("route-0"));
-        assertTrue(model.changePage(1));
-        assertNull(model.selected());
         assertFalse(model.select("route-0"));
+        assertTrue(model.select("route-3"));
+        assertEquals("route-3", model.selected().routeId());
+
+        model.setQuery("Title 1");
+        assertNull(model.selected());
+        assertFalse(model.select("route-3"));
         assertNull(model.selected());
     }
 
     @Test
-    void resizeClampsPageAndClearsHiddenSelection() {
+    void replacementKeepsListedSelectionAndFallsBackToFirst() {
         PublishedRoutesModel model = modelWithFiveRoutes();
-        model.setRowsPerPage(2);
-        model.changePage(2);
-        assertTrue(model.select("route-4"));
+        model.select("route-4");
 
-        model.setRowsPerPage(3);
-
-        assertEquals(1, model.page());
-        assertEquals(List.of("route-3", "route-4"), model.visiblePublications().stream()
-                .map(CatalogPublication::routeId).toList());
+        model.replace(List.of(publication(1), publication(4)));
         assertEquals("route-4", model.selected().routeId());
-
-        model.setRowsPerPage(5);
-        assertEquals(0, model.page());
-        assertEquals("route-4", model.selected().routeId());
-    }
-
-    @Test
-    void replacementClampsFinalPageAndDropsMissingSelection() {
-        PublishedRoutesModel model = modelWithFiveRoutes();
-        model.setRowsPerPage(2);
-        model.changePage(2);
-        assertTrue(model.select("route-4"));
 
         model.replace(List.of(publication(0), publication(1)));
+        assertEquals("route-0", model.selected().routeId());
 
-        assertEquals(0, model.page());
+        model.replace(List.of());
         assertNull(model.selected());
-        assertEquals(0, model.maximumPage());
     }
 
     private static PublishedRoutesModel modelWithFiveRoutes() {

@@ -19,6 +19,7 @@ public final class DungeonBossGate {
 
     public void install() {
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
+        tracker.addRunResetListener(() -> floor = 0);
     }
 
     private void onTick(Minecraft mc) {
@@ -28,8 +29,8 @@ public final class DungeonBossGate {
             manager.setInDungeonBoss(false);
             return;
         }
-        Zone zone = manager.currentZone();
-        int seen = DungeonBossArea.floorNumber(zone == null ? null : zone.id());
+        Zone zone = manager.locationZone();
+        int seen = Zone.catacombsFloorNumber(zone == null ? null : zone.id());
         if (seen > 0) floor = seen;
         manager.setInDungeonBoss(tracker.currentRoom() == null
                 && DungeonBossArea.contains(floor, player.getX(), player.getZ()));

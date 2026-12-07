@@ -2,10 +2,9 @@ package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.MinecraftLinkException;
+import com.babbur.waypointer.catalog.CatalogErrors;
 
 import java.util.Set;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 
 /**
  * Which page of the three-page publish flow is showing, and what its footer buttons do. The
@@ -113,11 +112,7 @@ final class RoutePublishFlow {
      * not retried: the route may already exist.
      */
     static Recovery recovery(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
+        Throwable cause = CatalogErrors.unwrap(failure);
         if (cause instanceof MinecraftLinkException link) {
             return link.reason() == MinecraftLinkException.Reason.WRONG_ACCOUNT ? Recovery.NONE : Recovery.RETRY;
         }

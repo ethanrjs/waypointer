@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
@@ -16,7 +17,7 @@ import java.util.List;
 final class V10CompactRouteCodec {
 
     static final int CONTENT_KIND = 1;
-    static final int SEMANTIC_HEADER = (CONTENT_KIND << 4) | WaypointCodec.V10_WIRE_VERSION;
+    static final int SEMANTIC_HEADER = (CONTENT_KIND << 4) | V9Wire.V10;
     static final int SUBTYPE_FULL = 0;
     static final int SUBTYPE_NO_NAMES = 1;
 
@@ -28,7 +29,11 @@ final class V10CompactRouteCodec {
     private static final int CONTROL_GRADIENT_SHIFT = 5;
     private static final int CONTROL_GROUP_COLORS_PRESENT = 1 << 7;
     private static final int MAX_INLINE_ZONE_BYTES = 1 << 20;
-    private static final long MAX_UINT32 = 0xFFFF_FFFFL;
+    private static final int IDENTIFIER_SYMBOL_BITS = 5;
+    private static final int IDENTIFIER_ALPHABET_SIZE = 28;
+
+    private static final String SECRET_ROUTE_PREFIX = "Secret Route — ";
+    private static final String SECRETS_SUFFIX = " secrets";
 
     private V10CompactRouteCodec() {}
 
@@ -60,9 +65,9 @@ final class V10CompactRouteCodec {
         List<Waypoint> points = group.waypoints().stream().map(waypoint -> {
             Waypoint point = waypoint.withName(options.includeNames ? waypoint.name() : "")
                     .withColor(options.includeColors ? waypoint.color() : Waypoint.DEFAULT_COLOR)
-                    .withRadius(0.0).withFlags(WaypointCodec.exportedWaypointFlags(waypoint, options))
-                    .withTemp(Waypoint.TEMP_NONE, 0L);
-            return WaypointCodec.shouldExportPrecisePosition(waypoint, options) ? point
+                    .withRadius(0.0).withFlags(GeneralBody.exportedWaypointFlags(waypoint, options))
+                    .withTemp(TempMode.NONE, 0L);
+            return GeneralBody.shouldExportPrecisePosition(waypoint, options) ? point
                     : point.withPreciseSixteenths(Waypoint.preciseBlockCenter(point.x()),
                             Waypoint.preciseBlockCenter(point.y()), Waypoint.preciseBlockCenter(point.z()));
         }).toList();
@@ -96,14 +101,14 @@ final class V10CompactRouteCodec {
         WaypointGroup normalized = group.exportSnapshot();
         normalized.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         normalized.setStaticColor(Waypoint.DEFAULT_COLOR);
-        normalized.setGradientStartColor(0x00BFFF);
-        normalized.setGradientEndColor(0xFF3040);
+        normalized.setGradientStartColor(WaypointCodec.DEFAULT_GRADIENT_START_COLOR);
+        normalized.setGradientEndColor(WaypointCodec.DEFAULT_GRADIENT_END_COLOR);
         normalized.setLoadMode(WaypointGroup.LoadMode.SEQUENCE);
         normalized.setDefaultRadius(Waypoint.DEFAULT_REACH_RADIUS);
         normalized.setSkipAheadEnabled(true);
         List<Waypoint> points = group.waypoints().stream()
                 .map(waypoint -> waypoint.withRadius(0.0).withFlags(0)
-                        .withTemp(Waypoint.TEMP_NONE, 0L).withPreciseSixteenths(
+                        .withTemp(TempMode.NONE, 0L).withPreciseSixteenths(
                         Waypoint.preciseBlockCenter(waypoint.x()),
                         Waypoint.preciseBlockCenter(waypoint.y()),
                         Waypoint.preciseBlockCenter(waypoint.z())))
@@ -113,12 +118,8 @@ final class V10CompactRouteCodec {
     }
 
     private static boolean hasEncodableZone(String zoneId) {
-        int length = WaypointCodec.strictUtf8Length(zoneId);
+        int length = WireIO.strictUtf8Length(zoneId);
         return length >= 0 && length <= MAX_INLINE_ZONE_BYTES;
-    }
-
-    static String encode(WaypointGroup group, WaypointCodec.Options options) throws IOException {
-        return encodeCandidate(group, options).transport();
     }
 
     static V10Transport.Outbound encodeCandidate(
@@ -149,15 +150,18 @@ final class V10CompactRouteCodec {
         int subtype = control & CONTROL_SUBTYPE_MASK;
         WaypointGroup group;
         byte[] canonical;
+        // The group's zone is canonicalised (Zone.canonicalId); the body is compared in the
+        // spelling it was written with, so a dictionary alias stays a valid share.
         if (subtype == SUBTYPE_FULL) {
-            group = decodeFull(semantic, control);
-            canonical = encodeFullSemantic(group, WaypointCodec.Options.FULL_FIDELITY);
+            FullBody body = decodeFull(semantic, control);
+            group = body.group();
+            canonical = encodeFullSemantic(group, WaypointCodec.Options.FULL_FIDELITY, body.wireZoneId());
         } else {
             NoNamesBody body = decodeNoNames(semantic, control);
             group = body.group();
             // The encoder picks Rice or quotient coordinates by deflated text length, which
             // differs between zlib builds (issue #199); the body is canonical within its own form.
-            canonical = encodeNoNamesSemantic(group, body.coordinates());
+            canonical = encodeNoNamesSemantic(group, body.coordinates(), body.wireZoneId());
         }
         if (!Arrays.equals(semantic, canonical)) {
             throw new IOException("non-canonical v10 kind-1 semantic body");
@@ -167,12 +171,17 @@ final class V10CompactRouteCodec {
 
     private static byte[] encodeFullSemantic(
             WaypointGroup group, WaypointCodec.Options options) throws IOException {
+        return encodeFullSemantic(group, options, group.zoneId());
+    }
+
+    private static byte[] encodeFullSemantic(
+            WaypointGroup group, WaypointCodec.Options options, String zoneId) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.write(SEMANTIC_HEADER);
         int control = control(group, options, SUBTYPE_FULL);
         output.write(control);
-        writeZone(output, group.zoneId(), false);
-        writeGroupName(output, group.name(), group.zoneId());
+        writeZone(output, zoneId, false);
+        writeGroupName(output, group.name(), zoneId);
         output.writeBytes(V9CompactCodec.encodeWaypointPayload(normalizedFull(group)));
         writeFlagStream(output, group, options, control);
         writeRadius(output, group, control);
@@ -183,12 +192,17 @@ final class V10CompactRouteCodec {
 
     static byte[] encodeNoNamesSemantic(
             WaypointGroup group, byte[] coordinates) throws IOException {
+        return encodeNoNamesSemantic(group, coordinates, group.zoneId());
+    }
+
+    private static byte[] encodeNoNamesSemantic(
+            WaypointGroup group, byte[] coordinates, String zoneId) throws IOException {
         ByteArrayOutputStream output = new ByteArrayOutputStream();
         output.write(SEMANTIC_HEADER);
         int control = control(group, WaypointCodec.Options.NO_NAMES, SUBTYPE_NO_NAMES);
         output.write(control);
-        writeZone(output, group.zoneId(), true);
-        writeUVarint(output, coordinates.length);
+        writeZone(output, zoneId, true);
+        WireIO.writeUVarint(output, coordinates.length);
         output.writeBytes(coordinates);
         writeFlagStream(output, group, WaypointCodec.Options.NO_NAMES, control);
         writeRadius(output, group, control);
@@ -212,15 +226,15 @@ final class V10CompactRouteCodec {
                 case MANUAL -> 2 << CONTROL_GRADIENT_SHIFT;
             };
             if (group.staticColor() != Waypoint.DEFAULT_COLOR
-                    || group.gradientStartColor() != 0x00BFFF
-                    || group.gradientEndColor() != 0xFF3040) {
+                    || group.gradientStartColor() != WaypointCodec.DEFAULT_GRADIENT_START_COLOR
+                    || group.gradientEndColor() != WaypointCodec.DEFAULT_GRADIENT_END_COLOR) {
                 control |= CONTROL_GROUP_COLORS_PRESENT;
             }
         } else {
             control |= 2 << CONTROL_GRADIENT_SHIFT;
         }
         for (Waypoint waypoint : group.waypoints()) {
-            if (WaypointCodec.exportedWaypointFlags(waypoint, options) != 0) {
+            if (GeneralBody.exportedWaypointFlags(waypoint, options) != 0) {
                 return control | CONTROL_FLAGS_PRESENT;
             }
         }
@@ -234,7 +248,7 @@ final class V10CompactRouteCodec {
         List<Integer> palette = new ArrayList<>();
         int[] indexes = new int[group.size()];
         for (int index = 0; index < group.size(); index++) {
-            int flags = WaypointCodec.exportedWaypointFlags(group.get(index), options);
+            int flags = GeneralBody.exportedWaypointFlags(group.get(index), options);
             int paletteIndex = palette.indexOf(flags);
             if (paletteIndex < 0) {
                 paletteIndex = palette.size();
@@ -242,10 +256,10 @@ final class V10CompactRouteCodec {
             }
             indexes[index] = paletteIndex;
         }
-        writeUVarint(output, palette.size());
-        for (int flags : palette) writeUVarint(output, Integer.toUnsignedLong(flags));
+        WireIO.writeUVarint(output, palette.size());
+        for (int flags : palette) WireIO.writeUVarint(output, Integer.toUnsignedLong(flags));
         int bitsPerIndex = 32 - Integer.numberOfLeadingZeros(palette.size() - 1);
-        writePackedIndexes(output, indexes, bitsPerIndex);
+        writePacked(output, indexes, bitsPerIndex);
     }
 
     private static void writeRadius(
@@ -258,21 +272,18 @@ final class V10CompactRouteCodec {
             ByteArrayOutputStream output, WaypointGroup group, WaypointCodec.Options options) {
         int count = 0;
         for (Waypoint waypoint : group.waypoints()) {
-            if (WaypointCodec.shouldExportPrecisePosition(waypoint, options)) count++;
+            if (GeneralBody.shouldExportPrecisePosition(waypoint, options)) count++;
         }
         if (count == 0) return;
-        writeUVarint(output, count);
+        WireIO.writeUVarint(output, count);
         int previousIndex = -1;
         for (int index = 0; index < group.size(); index++) {
             Waypoint waypoint = group.get(index);
-            if (!WaypointCodec.shouldExportPrecisePosition(waypoint, options)) continue;
-            writeUVarint(output, index - previousIndex - 1);
-            writeSVarint(output, (long) waypoint.preciseX()
-                    - Waypoint.preciseBlockCenter(waypoint.x()));
-            writeSVarint(output, (long) waypoint.preciseY()
-                    - Waypoint.preciseBlockCenter(waypoint.y()));
-            writeSVarint(output, (long) waypoint.preciseZ()
-                    - Waypoint.preciseBlockCenter(waypoint.z()));
+            if (!GeneralBody.shouldExportPrecisePosition(waypoint, options)) continue;
+            WireIO.writeUVarint(output, index - previousIndex - 1);
+            writeSVarint(output, (long) waypoint.preciseX() - Waypoint.preciseBlockCenter(waypoint.x()));
+            writeSVarint(output, (long) waypoint.preciseY() - Waypoint.preciseBlockCenter(waypoint.y()));
+            writeSVarint(output, (long) waypoint.preciseZ() - Waypoint.preciseBlockCenter(waypoint.z()));
             previousIndex = index;
         }
     }
@@ -281,31 +292,32 @@ final class V10CompactRouteCodec {
             ByteArrayOutputStream output, WaypointGroup group, int control) throws IOException {
         if ((control & CONTROL_GROUP_COLORS_PRESENT) == 0) return;
         DataOutputStream data = new DataOutputStream(output);
-        writeRgb(data, group.staticColor());
-        writeRgb(data, group.gradientStartColor());
-        writeRgb(data, group.gradientEndColor());
+        WireIO.writeRgb(data, group.staticColor());
+        WireIO.writeRgb(data, group.gradientStartColor());
+        WireIO.writeRgb(data, group.gradientEndColor());
     }
 
-    private static void writeRgb(DataOutputStream output, int color) throws IOException {
-        output.writeByte(color >>> 16);
-        output.writeByte(color >>> 8);
-        output.writeByte(color);
+    /** Packs values most-significant bit first, zero-padding the last byte. */
+    private static void writePacked(ByteArrayOutputStream output, int[] values, int bitsPerValue) {
+        BitIO.MsbWriter bits = new BitIO.MsbWriter(output);
+        for (int value : values) bits.write(value, bitsPerValue);
+        bits.flush();
     }
 
-    private static void writePackedIndexes(
-            ByteArrayOutputStream output, int[] indexes, int bitsPerIndex) {
-        int accumulator = 0;
-        int storedBits = 0;
-        for (int index : indexes) {
-            accumulator = (accumulator << bitsPerIndex) | index;
-            storedBits += bitsPerIndex;
-            while (storedBits >= 8) {
-                storedBits -= 8;
-                output.write(accumulator >>> storedBits);
-                accumulator &= (1 << storedBits) - 1;
-            }
+    /** Reads {@link #writePacked} output; every value must be below {@code limit}. */
+    private static int[] readPacked(DataInputStream input, int count, int bitsPerValue, int limit,
+                                    String what) throws IOException {
+        if ((long) count * bitsPerValue > (long) input.available() * Byte.SIZE) {
+            throw new IOException("truncated v10 kind-1 " + what);
         }
-        if (storedBits != 0) output.write(accumulator << (8 - storedBits));
+        int[] values = new int[count];
+        BitIO.MsbReader bits = new BitIO.MsbReader(input);
+        for (int index = 0; index < count; index++) {
+            values[index] = bits.read(bitsPerValue);
+            if (values[index] >= limit) throw new IOException("v10 kind-1 " + what + " is outside its range");
+        }
+        bits.alignToByteBoundary(true);
+        return values;
     }
 
     private static V10Transport.Outbound selectNoNamesCandidate(WaypointGroup group)
@@ -315,10 +327,17 @@ final class V10CompactRouteCodec {
                 encodeNoNamesSemantic(group,
                         stripKind2Header(V10BareRouteCodec.encodeRiceSemantic(points))));
         if (points.length > 1 && points.length <= V10BareEntropyCodec.MAX_QUOTIENT_WAYPOINTS) {
-            V10Transport.Outbound quotient = V10GeneralRouteCodec.selectCandidate(
-                    encodeNoNamesSemantic(group,
-                            stripKind2Header(V10BareEntropyCodec.encodeQuotient(points))));
-            if (quotient.compareTo(best) < 0) best = quotient;
+            byte[] coordinates = null;
+            try {
+                coordinates = stripKind2Header(V10BareEntropyCodec.encodeQuotient(points));
+            } catch (IOException overBudget) {
+                // The quotient form gave up on this route; the Rice form stands.
+            }
+            if (coordinates != null) {
+                V10Transport.Outbound quotient = V10GeneralRouteCodec.selectCandidate(
+                        encodeNoNamesSemantic(group, coordinates));
+                if (quotient.compareTo(best) < 0) best = quotient;
+            }
         }
         return best;
     }
@@ -330,7 +349,9 @@ final class V10CompactRouteCodec {
         return Arrays.copyOfRange(semantic, 1, semantic.length);
     }
 
-    private static WaypointGroup decodeFull(byte[] semantic, int control) throws IOException {
+    private record FullBody(WaypointGroup group, String wireZoneId) {}
+
+    private static FullBody decodeFull(byte[] semantic, int control) throws IOException {
         DataInputStream input = new DataInputStream(new ByteArrayInputStream(
                 semantic, 2, semantic.length - 2));
         String zoneId = readZone(input);
@@ -339,17 +360,16 @@ final class V10CompactRouteCodec {
         restoreMetadata(input, group, control);
         if (input.available() > 0) restorePrecisePositions(input, group);
         if (input.read() != -1) throw new IOException("trailing v10 kind-1 full bytes");
-        return group;
+        return new FullBody(group, zoneId);
     }
 
-    private record NoNamesBody(WaypointGroup group, byte[] coordinates) {}
+    private record NoNamesBody(WaypointGroup group, byte[] coordinates, String wireZoneId) {}
 
     private static NoNamesBody decodeNoNames(byte[] semantic, int control) throws IOException {
         DataInputStream input = new DataInputStream(new ByteArrayInputStream(
                 semantic, 2, semantic.length - 2));
         String zoneId = readZone(input);
-        int coordinateLength = (int) readUVarint(
-                input, V10Transport.MAX_FRAME_BYTES, 4);
+        int coordinateLength = (int) WireIO.readUVarint(input, V10Transport.MAX_FRAME_BYTES, 4);
         if (coordinateLength < 1 || coordinateLength > input.available()) {
             throw new IOException("v10 kind-1 coordinate body length is outside body bounds");
         }
@@ -364,23 +384,22 @@ final class V10CompactRouteCodec {
         restoreMetadata(input, group, control);
         if (input.available() > 0) restorePrecisePositions(input, group);
         if (input.read() != -1) throw new IOException("trailing v10 kind-1 no-names bytes");
-        return new NoNamesBody(group, coordinateBody);
+        return new NoNamesBody(group, coordinateBody, zoneId);
     }
 
     private static void restoreMetadata(
             DataInputStream input, WaypointGroup group, int control) throws IOException {
         if ((control & CONTROL_FLAGS_PRESENT) != 0) {
-            int paletteSize = (int) readUVarint(
-                    input, Math.max(1, group.size()), 3);
+            int paletteSize = (int) WireIO.readUVarint(input, Math.max(1, group.size()), 3);
             if (paletteSize < 1 || group.isEmpty()) {
                 throw new IOException("invalid v10 kind-1 flag palette size");
             }
             int[] palette = new int[paletteSize];
             for (int index = 0; index < paletteSize; index++) {
-                palette[index] = (int) readUVarint(input, MAX_UINT32, 5);
+                palette[index] = WireIO.readUnsignedVarint32(input);
             }
             int bitsPerIndex = 32 - Integer.numberOfLeadingZeros(paletteSize - 1);
-            int[] indexes = readPackedIndexes(input, group.size(), bitsPerIndex, paletteSize);
+            int[] indexes = readPacked(input, group.size(), bitsPerIndex, paletteSize, "flag palette index");
             List<Waypoint> points = new ArrayList<>(group.size());
             for (int index = 0; index < group.size(); index++) {
                 points.add(group.get(index).withFlags(palette[indexes[index]]));
@@ -404,27 +423,21 @@ final class V10CompactRouteCodec {
             default -> throw new IOException("reserved v10 kind-1 gradient id");
         });
         if ((control & CONTROL_GROUP_COLORS_PRESENT) != 0) {
-            group.setStaticColor(readRgb(input));
-            group.setGradientStartColor(readRgb(input));
-            group.setGradientEndColor(readRgb(input));
+            group.setStaticColor(WireIO.readRgb(input));
+            group.setGradientStartColor(WireIO.readRgb(input));
+            group.setGradientEndColor(WireIO.readRgb(input));
         }
-    }
-
-    private static int readRgb(DataInputStream input) throws IOException {
-        return input.readUnsignedByte() << 16
-                | input.readUnsignedByte() << 8
-                | input.readUnsignedByte();
     }
 
     private static void restorePrecisePositions(
             DataInputStream input, WaypointGroup group) throws IOException {
-        int count = (int) readUVarint(input, group.size(), 3);
+        int count = (int) WireIO.readUVarint(input, group.size(), 3);
         if (count == 0) return;
         List<Waypoint> points = new ArrayList<>(group.waypoints());
         int previousIndex = -1;
         for (int entry = 0; entry < count; entry++) {
             int index = previousIndex + 1
-                    + (int) readUVarint(input, group.size(), 3);
+                    + (int) WireIO.readUVarint(input, group.size(), 3);
             if (index >= group.size()) {
                 throw new IOException("v10 kind-1 precise waypoint index is outside the route");
             }
@@ -445,33 +458,6 @@ final class V10CompactRouteCodec {
         }
         return (int) value;
     }
-
-    private static int[] readPackedIndexes(
-            DataInputStream input, int count, int bitsPerIndex, int paletteSize)
-            throws IOException {
-        int[] indexes = new int[count];
-        int accumulator = 0;
-        int storedBits = 0;
-        for (int index = 0; index < count; index++) {
-            while (storedBits < bitsPerIndex) {
-                accumulator = (accumulator << 8) | input.readUnsignedByte();
-                storedBits += 8;
-            }
-            storedBits -= bitsPerIndex;
-            indexes[index] = accumulator >>> storedBits;
-            accumulator &= (1 << storedBits) - 1;
-            if (indexes[index] >= paletteSize) {
-                throw new IOException("v10 kind-1 flag palette index is outside the palette");
-            }
-        }
-        if (storedBits != 0 && accumulator != 0) {
-            throw new IOException("non-zero v10 kind-1 flag padding");
-        }
-        return indexes;
-    }
-
-    private static final String SECRET_ROUTE_PREFIX = "Secret Route — ";
-    private static final String SECRETS_SUFFIX = " secrets";
 
     private static void writeGroupName(
             ByteArrayOutputStream output, String name, String zoneId) throws IOException {
@@ -531,19 +517,17 @@ final class V10CompactRouteCodec {
     }
 
     private static void writeInlineString(ByteArrayOutputStream output, String value) throws IOException {
-        byte[] bytes = WaypointCodec.encodeUtf8Strict(value);
+        byte[] bytes = WireIO.encodeUtf8Strict(value);
         if (bytes.length > MAX_INLINE_ZONE_BYTES) {
             throw new IllegalArgumentException("v10 kind-1 inline string exceeds limit");
         }
-        writeUVarint(output, bytes.length);
+        WireIO.writeUVarint(output, bytes.length);
         output.writeBytes(bytes);
     }
 
     private static String readInlineString(DataInputStream input) throws IOException {
-        int length = (int) readUVarint(input, MAX_INLINE_ZONE_BYTES, 3);
-        byte[] bytes = input.readNBytes(length);
-        if (bytes.length != length) throw new IOException("truncated v10 kind-1 inline string");
-        return WaypointCodec.decodeUtf8Strict(bytes);
+        int length = (int) WireIO.readUVarint(input, MAX_INLINE_ZONE_BYTES, 3);
+        return WireIO.decodeUtf8Strict(WireIO.readExactly(input, length, "v10 kind-1 inline string"));
     }
 
     private static void writeZone(
@@ -553,9 +537,9 @@ final class V10CompactRouteCodec {
             output.write(dictionaryIndex + 1);
         } else if (allowPacked && isCompactIdentifier(zoneId)) {
             output.write(0);
-            writeUVarint(output, zoneId.length());
+            WireIO.writeUVarint(output, zoneId.length());
             int[] symbols = zoneId.chars().map(V10CompactRouteCodec::identifierSymbol).toArray();
-            writePackedIndexes(output, symbols, 5);
+            writePacked(output, symbols, IDENTIFIER_SYMBOL_BITS);
         } else {
             output.write(0xFF);
             writeInlineString(output, zoneId);
@@ -565,8 +549,9 @@ final class V10CompactRouteCodec {
     private static String readZone(DataInputStream input) throws IOException {
         int token = input.readUnsignedByte();
         if (token == 0) {
-            int length = (int) readUVarint(input, MAX_INLINE_ZONE_BYTES, 3);
-            int[] symbols = readPackedSymbols(input, length, 5, 28);
+            int length = (int) WireIO.readUVarint(input, MAX_INLINE_ZONE_BYTES, 3);
+            int[] symbols = readPacked(input, length, IDENTIFIER_SYMBOL_BITS, IDENTIFIER_ALPHABET_SIZE,
+                    "packed zone symbol");
             StringBuilder value = new StringBuilder(length);
             for (int symbol : symbols) {
                 value.append(symbol < 26 ? (char) ('a' + symbol) : symbol == 26 ? '-' : '_');
@@ -591,63 +576,11 @@ final class V10CompactRouteCodec {
         return character == '-' ? 26 : 27;
     }
 
-    private static int[] readPackedSymbols(
-            DataInputStream input, int count, int bitsPerSymbol, int alphabetSize)
-            throws IOException {
-        int[] symbols = new int[count];
-        int accumulator = 0;
-        int storedBits = 0;
-        for (int index = 0; index < count; index++) {
-            while (storedBits < bitsPerSymbol) {
-                accumulator = (accumulator << 8) | input.readUnsignedByte();
-                storedBits += 8;
-            }
-            storedBits -= bitsPerSymbol;
-            symbols[index] = accumulator >>> storedBits;
-            accumulator &= (1 << storedBits) - 1;
-            if (symbols[index] >= alphabetSize) {
-                throw new IOException("v10 kind-1 packed symbol is outside its alphabet");
-            }
-        }
-        if (storedBits != 0 && accumulator != 0) {
-            throw new IOException("non-zero v10 kind-1 packed-string padding");
-        }
-        return symbols;
-    }
-
     private static void writeSVarint(ByteArrayOutputStream output, long value) {
-        writeUVarint(output, value << 1 ^ value >> 63);
+        WireIO.writeUVarint(output, WireIO.zigzag(value));
     }
 
     private static long readSVarint(DataInputStream input) throws IOException {
-        long value = readUVarint(input, 0x1_FFFF_FFFEL, 5);
-        return value >>> 1 ^ -(value & 1);
-    }
-
-    private static void writeUVarint(ByteArrayOutputStream output, long value) {
-        do {
-            int next = (int) (value & 0x7F);
-            value >>>= 7;
-            output.write(value == 0 ? next : next | 0x80);
-        } while (value != 0);
-    }
-
-    private static long readUVarint(
-            DataInputStream input, long maximum, int maximumBytes) throws IOException {
-        long result = 0;
-        for (int byteIndex = 0; byteIndex < maximumBytes; byteIndex++) {
-            int next = input.readUnsignedByte();
-            result |= (long) (next & 0x7F) << (7 * byteIndex);
-            if ((next & 0x80) == 0) {
-                if (byteIndex > 0 && (next & 0x7F) == 0) {
-                    throw new IOException("non-canonical v10 kind-1 uvarint");
-                }
-                if (result > maximum) {
-                    throw new IOException("v10 kind-1 uvarint exceeds field limit");
-                }
-                return result;
-            }
-        }
-        throw new IOException("v10 kind-1 uvarint is too long");
+        return WireIO.unzigzag(WireIO.readUVarint(input, 0x1_FFFF_FFFEL, 5));
     }
 }

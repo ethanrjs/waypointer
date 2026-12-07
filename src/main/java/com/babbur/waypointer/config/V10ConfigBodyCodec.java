@@ -33,8 +33,16 @@ public final class V10ConfigBodyCodec {
     public static byte[] encode(WaypointerConfig config) throws IOException {
         // Settings loaded from disk skip the setters' clamping, which a receiver applies; send
         // the values it will end up with so receivers that still compare field by field accept them.
-        return writeBody(encodeWireFields(
-                WaypointerConfigCodec.decodeTaggedFields(toLegacyFields(encodeWireFields(config)))));
+        return encodeAsStored(
+                WaypointerConfigCodec.decodeTaggedFields(toLegacyFields(encodeWireFields(config))));
+    }
+
+    /**
+     * The body for {@code config}'s values exactly as they stand, without the clamping {@link #encode}
+     * applies first. A 1.15.0 receiver accepts a body only when it equals this for what it decoded.
+     */
+    static byte[] encodeAsStored(WaypointerConfig config) throws IOException {
+        return writeBody(encodeWireFields(config));
     }
 
     private static byte[] writeBody(List<WireField> fields) {

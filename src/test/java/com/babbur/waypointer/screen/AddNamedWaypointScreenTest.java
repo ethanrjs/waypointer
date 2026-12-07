@@ -14,7 +14,7 @@ class AddNamedWaypointScreenTest {
 
     @AfterEach
     void resetRememberedDungeonType() {
-        AddNamedWaypointScreen.resetRememberedSelectionForTests();
+        AddNamedWaypointScreen.rememberSelection(null, null);
     }
 
     @Test

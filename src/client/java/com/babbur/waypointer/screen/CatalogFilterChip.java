@@ -8,17 +8,17 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.InputWithModifiers;
 import net.minecraft.network.chat.Component;
 
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.HOVER;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.HOVER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
 
 final class CatalogFilterChip extends AbstractButton {
     static final int HEIGHT = 14;
     private static final int PAD = 6;
     private static final int ICON_W = 8;
 
-    private final boolean on;
+    private boolean on;
     private final int color;
     private final Icons.Icon icon;
     private final Runnable onToggle;
@@ -37,6 +37,10 @@ final class CatalogFilterChip extends AbstractButton {
 
     boolean on() {
         return on;
+    }
+
+    void setOn(boolean on) {
+        this.on = on;
     }
 
     @Override

@@ -16,7 +16,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import com.babbur.waypointer.compat.ResourceManagerCompat;
@@ -59,10 +58,14 @@ public final class RemoteLocaleResourceManager extends ResourceManagerCompat {
         List<Resource> original = delegate.getResourceStack(id);
         String locale = locale(id);
         if (locale == null) return original;
-        byte[] overlay = RemoteLocales.overlay(locale);
-        if (overlay == null) return original;
-        List<Resource> combined = new ArrayList<>(original.size() + 1);
-        combined.add(new Resource(SYNTHETIC_PACK, () -> new ByteArrayInputStream(overlay)));
+        // The loader applies the stack in order, so later entries win: a regional locale's parent file
+        // first, then its own file, then any resource-pack copies.
+        List<byte[]> overlays = RemoteLocales.overlays(locale);
+        if (overlays.isEmpty()) return original;
+        List<Resource> combined = new ArrayList<>(original.size() + overlays.size());
+        for (byte[] overlay : overlays) {
+            combined.add(new Resource(SYNTHETIC_PACK, () -> new ByteArrayInputStream(overlay)));
+        }
         combined.addAll(original);
         return List.copyOf(combined);
     }

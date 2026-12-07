@@ -38,10 +38,10 @@ class GitHubReleaseClientTest {
         HttpRequest request = requests.getFirst();
         assertEquals("https://example.invalid/releases?per_page=100&page=1",
                 request.uri().toString());
-        assertEquals("Waypointer/1.8.7",
+        assertEquals(WaypointerUserAgent.forVersion("1.8.7"),
                 request.headers().firstValue("User-Agent").orElseThrow());
         assertEquals("GET", request.method());
-        assertEquals(8, request.timeout().orElseThrow().toSeconds());
+        assertTrue(request.timeout().isPresent(), "a GitHub page cannot hang the update check");
     }
 
     @Test

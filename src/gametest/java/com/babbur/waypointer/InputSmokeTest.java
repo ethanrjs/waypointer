@@ -34,7 +34,6 @@ final class InputSmokeTest {
         context.getInput().pressKey(InputCompat.KEY_HOME);
         context.getInput().pressKey(InputCompat.KEY_DELETE);
         expectSearch(context, "uart");
-        context.takeScreenshot("route-search-keyboard-input");
         context.getInput().pressKey(InputCompat.KEY_ESCAPE);
         context.waitForScreen(null);
     }

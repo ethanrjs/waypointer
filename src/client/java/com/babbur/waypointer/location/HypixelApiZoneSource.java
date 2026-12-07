@@ -14,7 +14,7 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public final class HypixelApiZoneSource implements ZoneSource {
+public final class HypixelApiZoneSource {
 
     private static final int REFINE_POLL_TICKS = 2;
     private static volatile DebugSnapshot lastDebugSnapshot;
@@ -42,7 +42,6 @@ public final class HypixelApiZoneSource implements ZoneSource {
         this.listener = listener;
     }
 
-    @Override
     public void register(Consumer<Zone> listener) {
         this.listener = listener;
         HypixelModAPI api = HypixelModAPI.getInstance();
@@ -83,6 +82,11 @@ public final class HypixelApiZoneSource implements ZoneSource {
 
     void markPacketAwaitingLevel() {
         adoptNextWorld = true;
+    }
+
+    /** A location packet arrived before its world loaded; the zone it named holds until the world does. */
+    boolean isAwaitingWorld() {
+        return adoptNextWorld;
     }
 
     void updateWorld(Object world) {
@@ -178,6 +182,9 @@ public final class HypixelApiZoneSource implements ZoneSource {
         lastServerName = null;
         tickCounter = 0;
         lastDebugSnapshot = null;
+        // The cached sidebar and tab list lines belong to the world just left.
+        SidebarTexts.clearCache();
+        TabListTexts.clearCache();
         if (lastEmitted == null) return;
         lastEmitted = null;
         if (listener != null) listener.accept(null);

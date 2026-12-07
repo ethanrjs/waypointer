@@ -1,16 +1,16 @@
 package com.babbur.waypointer.core;
 
-import com.babbur.waypointer.color.GradientColorizer;
+
+import com.babbur.waypointer.util.MathUtil;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
 import java.util.function.IntPredicate;
 import java.util.function.Predicate;
@@ -18,8 +18,10 @@ import java.util.function.UnaryOperator;
 
 public final class WaypointGroup {
 
-    private static final int PROXIMITY_CELL_SIZE = 16;
-    private static final int MAX_PROXIMITY_CELL_VISITS = 4096;
+    private static final Object[] NO_ATTACHMENTS = new Object[0];
+
+    public static final int DEFAULT_GRADIENT_START_COLOR = 0x00BFFF;
+    public static final int DEFAULT_GRADIENT_END_COLOR = 0xFF3040;
 
     public enum GradientMode {
         STATIC,
@@ -46,8 +48,10 @@ public final class WaypointGroup {
     private final String id;
     private String name;
     private String zoneId;
-    private final VersionedList waypoints;
-    private final List<Integer> manualColors;
+    private final VersionedList<Waypoint> waypoints;
+    private final VersionedList<Integer> manualColors;
+    /** What {@link #waypoints()} hands out: reads settle colours a deferred recolour still owes. */
+    private final List<Waypoint> waypointsView = new SettledView();
     private int currentIndex;
     private boolean enabled;
     private GradientMode gradientMode;
@@ -59,8 +63,8 @@ public final class WaypointGroup {
     private boolean temp = false;
     private boolean runtimeOnly = false;
     private int staticColor = Waypoint.DEFAULT_COLOR;
-    private int gradientStartColor = 0x00BFFF;
-    private int gradientEndColor   = 0xFF3040;
+    private int gradientStartColor = DEFAULT_GRADIENT_START_COLOR;
+    private int gradientEndColor = DEFAULT_GRADIENT_END_COLOR;
     private String stylePresetId = "";
     private String icon = RouteIcon.NONE;
     private String grottoLayout = "";
@@ -70,34 +74,48 @@ public final class WaypointGroup {
     private CatalogRouteProvenance catalogProvenance;
     private RoutePack routePack;
     private int routeNumber;
-    private transient String routeNumberZoneId;
-    private transient boolean[] staticReached;
-    private transient boolean[] stepDone;
-    private transient boolean showAllWaypoints;
-    private transient Boolean floorSteps;
-    private transient int proximitySuppressedIndex = -1;
-    private transient boolean stepBackPaused;
+    private String routeNumberZoneId;
+    private boolean[] staticReached;
+    private final StepMarks stepMarks = new StepMarks();
+    private boolean showAllWaypoints;
+    private Boolean floorSteps;
+    private int proximitySuppressedIndex = -1;
+    private boolean stepBackPaused;
     /** With the suppression: no progress at all until the player leaves it (after a loop wraps). */
-    private transient boolean holdProgressUntilExit;
-    private transient Integer focusedVisibleIndex;
-    private transient int activeSubwaypointParentIndex = -1;
-    private transient int visibleMainSteps;
-    private transient String runtimeSourceGroupId;
-    private transient int standSkipHoldIndex = -1;
-    private transient long standSkipHoldStartedAtMillis;
-    private transient boolean staticCycleJustCompleted;
-    private transient ProximityIndex proximityIndex;
-    private transient MainIndex mainIndex;
-    private transient int reachedVersion;
-    private transient Object resolvedStyleCache;
-    private transient Object fadeState;
+    private boolean holdProgressUntilExit;
+    private Integer focusedVisibleIndex;
+    private int activeSubwaypointParentIndex = -1;
+    private int visibleMainSteps;
+    private String runtimeSourceGroupId;
+    private int standSkipHoldIndex = -1;
+    private long standSkipHoldStartedAtMillis;
+    private boolean staticCycleJustCompleted;
+    private WaypointProximityIndex proximityIndex;
+    private MainIndex mainIndex;
+    private int reachedVersion;
+    /** Slots other layers cache per-route state in; see {@link GroupAttachment}. */
+    private Object[] attachments = NO_ATTACHMENTS;
+    private long reachedCountVersion = -1;
+    private int reachedCount;
+    /** An append to a gradient route left the colours for the next read (see {@link #add}). */
+    private volatile boolean colorsStale;
+    /** The thread whose append left the colours stale; it may always settle them. */
+    private volatile Thread colorsStaleBy;
+    /**
+     * Whether the calling thread owns live groups, and so may settle colours another thread left
+     * stale. Every thread does until the client names its own: then a read on a background thread
+     * never writes to a group the client thread is using.
+     */
+    private static volatile BooleanSupplier ownerThread = () -> true;
+    /** Goes up whenever the zone, number, kind, or temp or runtime-only state changes. */
+    private int structureVersion;
 
-        public WaypointGroup(String id, String name, String zoneId) {
+    public WaypointGroup(String id, String name, String zoneId) {
         this.id = Objects.requireNonNull(id);
         this.name = name == null ? "" : name;
         this.zoneId = Zone.canonicalId(Objects.requireNonNull(zoneId));
-        this.waypoints = new VersionedList();
-        this.manualColors = new ArrayList<>();
+        this.waypoints = new VersionedList<>();
+        this.manualColors = new VersionedList<>();
         this.currentIndex = 0;
         this.enabled = true;
         this.gradientMode = GradientMode.AUTO;
@@ -116,7 +134,13 @@ public final class WaypointGroup {
         return group;
     }
 
+    /** Makes {@code isOwnerThread} the test for which thread may settle colours others left stale. */
+    public static void setOwnerThread(BooleanSupplier isOwnerThread) {
+        ownerThread = isOwnerThread == null ? () -> true : isOwnerThread;
+    }
+
     public WaypointGroup exportSnapshot() {
+        settleColors();
         WaypointGroup copy = new WaypointGroup(id, name, zoneId);
         copy.loadMode = loadMode;
         copy.routeKind = routeKind;
@@ -134,6 +158,8 @@ public final class WaypointGroup {
         copy.styleOverride = styleOverride;
         copy.waypoints.addAll(waypoints);
         copy.manualColors.addAll(manualColors);
+        // A background thread may not settle this group's colours, but the copy is its own.
+        if (colorsStale) copy.applyColorMode();
         return copy;
     }
 
@@ -161,7 +187,7 @@ public final class WaypointGroup {
     public RouteKind routeKind()  { return routeKind; }
     public double defaultRadius() { return defaultRadius; }
     public RadiusSource radiusSource() { return radiusSource; }
-        public int staticColor()      { return staticColor; }
+    public int staticColor()      { return staticColor; }
     public int gradientStartColor() { return gradientStartColor; }
     public int gradientEndColor()   { return gradientEndColor; }
     public WaypointPaint paint()    { return paint; }
@@ -178,6 +204,12 @@ public final class WaypointGroup {
         // A number no zone could reach comes from a damaged save; the route is numbered afresh.
         routeNumber = number > RouteIds.MAX_ROUTE_NUMBER ? 0 : Math.max(0, number);
         routeNumberZoneId = zoneId;
+        structureVersion++;
+    }
+
+    /** What route numbering and folder membership depend on; see {@link ActiveGroupManager}. */
+    int structureVersion() {
+        return structureVersion;
     }
 
     /** False once the route moved to another zone, where its number may mean another route. */
@@ -187,7 +219,7 @@ public final class WaypointGroup {
     public RoutePack routePack()    { return routePack; }
     public int visibleMainSteps()   { return visibleMainSteps; }
     public String runtimeSourceGroupId() { return runtimeSourceGroupId; }
-    public List<Waypoint> waypoints() { return Collections.unmodifiableList(waypoints); }
+    public List<Waypoint> waypoints() { return waypointsView; }
     public List<Integer> manualColorSnapshot() { return List.copyOf(manualColors); }
     public int size()             { return waypoints.size(); }
     public boolean isEmpty()      { return waypoints.isEmpty(); }
@@ -234,23 +266,27 @@ public final class WaypointGroup {
     }
 
     public long contentVersion() {
+        settleColors();
         return ((long) waypoints.version << 32) | (reachedVersion & 0xFFFFFFFFL);
     }
 
-    public Object resolvedStyleCache() {
-        return resolvedStyleCache;
+    /** Changes whenever the stored waypoint list or its manual colours change; progress does not move it. */
+    public long storedWaypointsVersion() {
+        settleColors();
+        return ((long) waypoints.version << 32) | (manualColors.version & 0xFFFFFFFFL);
     }
 
-    public void setResolvedStyleCache(Object cache) {
-        resolvedStyleCache = cache;
+    Object attachment(int slot) {
+        Object[] current = attachments;
+        return slot < current.length ? current[slot] : null;
     }
 
-    public Object fadeState() {
-        return fadeState;
-    }
-
-    public void setFadeState(Object state) {
-        fadeState = state;
+    void attach(int slot, Object value) {
+        if (slot >= attachments.length) {
+            if (value == null) return;
+            attachments = Arrays.copyOf(attachments, slot + 1);
+        }
+        attachments[slot] = value;
     }
 
     public int mainWaypointCount() {
@@ -267,9 +303,6 @@ public final class WaypointGroup {
         if (index <= 0 || through.length == 0) return 0;
         return through[Math.min(index, through.length) - 1];
     }
-
-    private long reachedCountVersion = -1;
-    private int reachedCount;
 
     /** Reached enabled main waypoints of a static route, kept until the route or its reach state changes. */
     int staticReachedMainCount() {
@@ -360,6 +393,16 @@ public final class WaypointGroup {
         return end;
     }
 
+    /** The stored parent index, before {@link #activeSubwaypointParentIndex()} checks it is still a parent. */
+    int rawActiveSubwaypointParentIndex() {
+        return activeSubwaypointParentIndex;
+    }
+
+    /** Which static waypoints count as reached this cycle, by index; null until one is. Not a copy. */
+    boolean[] staticReachedFlags() {
+        return staticReached;
+    }
+
     public int activeSubwaypointParentIndex() {
         return isActiveSubwaypointParent(activeSubwaypointParentIndex)
                 ? activeSubwaypointParentIndex
@@ -391,11 +434,15 @@ public final class WaypointGroup {
     }
 
     public void setName(String newName)                 { this.name = newName == null ? "" : newName; }
-        public void setZoneId(String newZoneId)             { this.zoneId = Zone.canonicalId(Objects.requireNonNull(newZoneId)); floorSteps = null; }
+    public void setZoneId(String newZoneId) {
+        this.zoneId = Zone.canonicalId(Objects.requireNonNull(newZoneId));
+        floorSteps = null;
+        structureVersion++;
+    }
     public void setEnabled(boolean on)                  {
         this.enabled = on;
     }
-    public void setDefaultRadius(double r)              { this.defaultRadius = Waypoint.normalizeDefaultRadius(r); invalidateProximityIndex(); }
+    public void setDefaultRadius(double r)              { this.defaultRadius = Waypoint.normalizeDefaultRadius(r); invalidateDerivedState(); }
     public void setRadiusSource(RadiusSource source)    { this.radiusSource = Objects.requireNonNull(source); }
     public void setCustomRadius(double r)               { setDefaultRadius(r); radiusSource = RadiusSource.CUSTOM; }
 
@@ -436,32 +483,41 @@ public final class WaypointGroup {
         return Double.compare(defaultRadius, Waypoint.DEFAULT_REACH_RADIUS) == 0;
     }
     public void setSkipAheadEnabled(boolean on)         { this.skipAheadEnabled = on; }
-    public void setTemp(boolean on)                     { this.temp = on; }
-    public void setRuntimeOnly(boolean on)              { this.runtimeOnly = on; }
+    public void setTemp(boolean on) {
+        this.temp = on;
+        structureVersion++;
+    }
+    public void setRuntimeOnly(boolean on) {
+        this.runtimeOnly = on;
+        structureVersion++;
+    }
     public void setVisibleMainSteps(int count)           { this.visibleMainSteps = Math.max(0, count); }
     public boolean showAllWaypoints()                    { return showAllWaypoints; }
     public void setShowAllWaypoints(boolean on)          { this.showAllWaypoints = on; }
     public void setRuntimeSourceGroupId(String id)       { this.runtimeSourceGroupId = id; }
-    public void setRouteKind(RouteKind kind)              { this.routeKind = Objects.requireNonNull(kind); }
+    public void setRouteKind(RouteKind kind) {
+        this.routeKind = Objects.requireNonNull(kind);
+        structureVersion++;
+    }
     public void setPaint(WaypointPaint paint)            { this.paint = paint; }
     public void setPaintEnabled(boolean on)               { this.paintEnabled = on; }
 
-        public void setGradientStartColor(int rgb) {
+    public void setGradientStartColor(int rgb) {
         this.gradientStartColor = rgb & 0xFFFFFF;
         applyColorMode();
     }
 
-        public void setGradientEndColor(int rgb) {
+    public void setGradientEndColor(int rgb) {
         this.gradientEndColor = rgb & 0xFFFFFF;
         applyColorMode();
     }
 
-        public void setStaticColor(int rgb) {
+    public void setStaticColor(int rgb) {
         this.staticColor = rgb & 0xFFFFFF;
         applyColorMode();
     }
 
-        public void setGradientMode(GradientMode mode) {
+    public void setGradientMode(GradientMode mode) {
         GradientMode next = Objects.requireNonNull(mode);
         if (next != gradientMode && gradientMode == GradientMode.MANUAL) {
             captureManualColors();
@@ -698,10 +754,12 @@ public final class WaypointGroup {
     }
 
     public Waypoint get(int index) {
+        settleColors();
         return waypoints.get(index);
     }
 
     public Waypoint current() {
+        settleColors();
         if (currentIndex < 0 || currentIndex >= waypoints.size()) return null;
         Waypoint current = waypoints.get(currentIndex);
         return current.isDisabled() ? null : current;
@@ -727,7 +785,7 @@ public final class WaypointGroup {
             proximitySuppressedIndex = -1;
         }
         clearStandSkipHold();
-        invalidateProximityIndex();
+        invalidateDerivedState();
         reconcileStaticReachState();
         return true;
     }
@@ -744,7 +802,6 @@ public final class WaypointGroup {
 
     public void lockWaypointColor(int index, int rgb) {
         if (gradientMode == GradientMode.STATIC) {
-
             List<Integer> current = new ArrayList<>(waypoints.size());
             for (Waypoint waypoint : waypoints) current.add(waypoint.color());
             gradientMode = GradientMode.MANUAL;
@@ -755,6 +812,8 @@ public final class WaypointGroup {
         Waypoint waypoint = waypoints.get(index);
         set(index, waypoint.withColor(color).withFlags(waypoint.flags() | Waypoint.FLAG_LOCKED_COLOR));
         if (manualColors.size() == waypoints.size()) manualColors.set(index, color);
+        // Unlocked subwaypoints of a gradient route follow their main waypoint now, not on the next reload.
+        applyColorMode();
     }
 
     public void unlockWaypointColor(int index) {
@@ -764,7 +823,7 @@ public final class WaypointGroup {
         applyColorMode();
     }
 
-        public void set(int index, Waypoint replacement) {
+    public void set(int index, Waypoint replacement) {
         Waypoint previous = waypoints.get(index);
         Waypoint normalized = normalizeWaypointForIndex(index, replacement);
         if (gradientMode == GradientMode.STATIC) {
@@ -774,15 +833,13 @@ public final class WaypointGroup {
         if (gradientMode == GradientMode.MANUAL) {
             manualColors.set(index, normalized.color() & 0xFFFFFF);
         }
+        // Locking a colour is appearance too: it must not cost the route its reach and step state.
+        int flagsApartFromColorLock = previous.flags() & ~Waypoint.FLAG_LOCKED_COLOR
+                | normalized.flags() & Waypoint.FLAG_LOCKED_COLOR;
         boolean onlyAppearanceChanged = previous.withName(normalized.name())
-                .withColor(normalized.color()).withStyleOverride(normalized.styleOverride()).equals(normalized);
+                .withColor(normalized.color()).withStyleOverride(normalized.styleOverride())
+                .withFlags(flagsApartFromColorLock).equals(normalized);
         if (!onlyAppearanceChanged) afterWaypointStructureChanged();
-    }
-
-    public void moveWaypointTo(int index, int x, int y, int z) {
-        waypoints.set(index, waypoints.get(index).withPos(x, y, z));
-        afterWaypointStructureChanged();
-        focusNewWaypoint(index);
     }
 
     public void moveWaypointToPrecise(int index, int preciseX, int preciseY, int preciseZ) {
@@ -792,7 +849,12 @@ public final class WaypointGroup {
         focusNewWaypoint(index);
     }
 
-        public void add(Waypoint w) {
+    /**
+     * Appends one waypoint. A gradient route's colours depend on its length, so they are
+     * recomputed once, on the next read, instead of after every append: importers that add
+     * waypoints one at a time stay linear.
+     */
+    public void add(Waypoint w) {
         int oldSize = waypoints.size();
         waypoints.add(w);
         manualColors.add(w.color() & 0xFFFFFF);
@@ -800,11 +862,17 @@ public final class WaypointGroup {
         resizeStaticReachAfterAppend(oldSize);
         growStepDone();
         normalizeCurrentIndexToMain();
-        invalidateProximityIndex();
-        applyColorMode();
+        invalidateDerivedState();
+        if (gradientMode == GradientMode.AUTO) {
+            colorsStaleBy = Thread.currentThread();
+            colorsStale = true;
+        } else if (gradientMode == GradientMode.STATIC) {
+            Waypoint added = waypoints.get(oldSize);
+            if (added.color() != staticColor) waypoints.set(oldSize, added.withColor(staticColor));
+        }
     }
 
-        public void addAll(Collection<Waypoint> additions) {
+    public void addAll(Collection<Waypoint> additions) {
         if (additions.isEmpty()) return;
         int oldSize = waypoints.size();
         waypoints.addAll(additions);
@@ -815,11 +883,11 @@ public final class WaypointGroup {
         resizeStaticReachAfterAppend(oldSize);
         growStepDone();
         normalizeCurrentIndexToMain();
-        invalidateProximityIndex();
+        invalidateDerivedState();
         applyColorMode();
     }
 
-        public void replaceWaypoints(Collection<Waypoint> replacements) {
+    public void replaceWaypoints(Collection<Waypoint> replacements) {
         waypoints.clear();
         waypoints.addAll(replacements);
         manualColors.clear();
@@ -836,28 +904,24 @@ public final class WaypointGroup {
         applyColorMode();
     }
 
-        public void insert(int index, Waypoint w) {
+    public void insert(int index, Waypoint w) {
         int oldSize = waypoints.size();
         waypoints.add(index, w);
         manualColors.add(index, w.color() & 0xFFFFFF);
         waypoints.set(index, normalizeWaypointForIndex(index, w));
-        if (index <= currentIndex) currentIndex++;
+        // The first waypoint of an empty route is its target, as when it is appended.
+        if (oldSize > 0 && index <= currentIndex) currentIndex++;
         if (proximitySuppressedIndex >= index) proximitySuppressedIndex++;
         if (standSkipHoldIndex >= index) standSkipHoldIndex++;
         if (activeSubwaypointParentIndex >= index) activeSubwaypointParentIndex++;
         if (focusedVisibleIndex != null && focusedVisibleIndex >= index) {
             focusedVisibleIndex++;
         }
-        if (stepDone != null && stepDone.length == oldSize) {
-            boolean[] shifted = new boolean[oldSize + 1];
-            System.arraycopy(stepDone, 0, shifted, 0, index);
-            System.arraycopy(stepDone, index, shifted, index + 1, oldSize - index);
-            stepDone = shifted;
-        }
+        stepMarks.insertAt(index, oldSize);
         resizeStaticReachAfterInsert(index, oldSize);
         normalizeSubwaypointStructure();
         normalizeCurrentIndexToMain();
-        invalidateProximityIndex();
+        invalidateDerivedState();
         applyColorMode();
     }
 
@@ -868,7 +932,7 @@ public final class WaypointGroup {
                 && previousMainIndexBefore(index) >= 0;
     }
 
-        public boolean toggleSubwaypoint(int index) {
+    public boolean toggleSubwaypoint(int index) {
         if (index < 0 || index >= waypoints.size()) return false;
         if (isSubwaypoint(index)) {
             waypoints.set(index, waypoints.get(index).withSubwaypoint(false));
@@ -884,7 +948,7 @@ public final class WaypointGroup {
         return true;
     }
 
-        public void remove(int index) {
+    public void remove(int index) {
         boolean removedSubwaypoint = isSubwaypoint(index);
         waypoints.remove(index);
         manualColors.remove(index);
@@ -899,18 +963,13 @@ public final class WaypointGroup {
             if (focusedVisibleIndex == index) focusedVisibleIndex = null;
             else if (focusedVisibleIndex > index) focusedVisibleIndex--;
         }
-        boolean[] keptStepDone = null;
-        if (stepDone != null && stepDone.length == waypoints.size() + 1) {
-            keptStepDone = new boolean[waypoints.size()];
-            System.arraycopy(stepDone, 0, keptStepDone, 0, index);
-            System.arraycopy(stepDone, index + 1, keptStepDone, index, waypoints.size() - index);
-        }
+        boolean[] keptStepDone = stepMarks.withoutIndex(index, waypoints.size());
         afterWaypointStructureChanged();
-        if (keptStepDone != null && removedSubwaypoint) stepDone = keptStepDone;
+        if (keptStepDone != null && removedSubwaypoint) stepMarks.restore(keptStepDone, waypoints.size());
         applyColorMode();
     }
 
-        public int move(int from, int to) {
+    public int move(int from, int to) {
         if (from == to || from < 0 || from >= waypoints.size() || to < 0 || to >= waypoints.size()) return from;
         Waypoint current = currentWaypointReference();
 
@@ -919,7 +978,7 @@ public final class WaypointGroup {
             int parent = parentMainIndex(from);
             int firstChild = parent + 1;
             int lastChild = childEndExclusive(parent) - 1;
-            int clamped = Math.max(firstChild, Math.min(lastChild, to));
+            int clamped = MathUtil.clampLowWins(to, firstChild, lastChild);
             if (clamped == from) return from;
             moveSingle(from, clamped);
             landed = clamped;
@@ -1026,35 +1085,30 @@ public final class WaypointGroup {
     }
 
     public boolean isStepMemberDone(int index) {
-        return stepDone != null && index >= 0 && index < stepDone.length && stepDone[index];
+        return stepMarks.isDone(index);
     }
 
     public boolean markStepMemberDone(int index) {
         if (index < 0 || index >= waypoints.size() || isStepMemberDone(index)) return false;
-        stepDone = stepDone == null ? new boolean[waypoints.size()]
-                : Arrays.copyOf(stepDone, waypoints.size());
-        stepDone[index] = true;
+        stepMarks.mark(index, waypoints.size());
         return true;
     }
 
     /** Appended waypoints start not done; marks on the existing ones stay put. */
     private void growStepDone() {
-        if (stepDone != null && stepDone.length < waypoints.size()) {
-            stepDone = Arrays.copyOf(stepDone, waypoints.size());
-        }
+        stepMarks.growTo(waypoints.size());
     }
 
     public boolean[] stepDoneSnapshot() {
-        return stepDone == null ? new boolean[0] : stepDone.clone();
+        return stepMarks.snapshot();
     }
 
     public void restoreStepDone(boolean[] snapshot) {
-        stepDone = snapshot == null || snapshot.length != waypoints.size()
-                ? null : snapshot.clone();
+        stepMarks.restore(snapshot, waypoints.size());
     }
 
     private void skipDoneDungeonTargets() {
-        if (stepDone == null || !usesDungeonSteps()) return;
+        if (stepMarks.isEmpty() || !usesDungeonSteps()) return;
         while (currentIndex >= 0 && currentIndex < waypoints.size()) {
             int before = currentIndex;
             if (isStepMemberDone(currentIndex)) {
@@ -1164,7 +1218,7 @@ public final class WaypointGroup {
         int firstMain = nextMainIndexAtOrAfter(0);
         currentIndex = firstMain >= 0 ? firstMain : waypoints.size();
         activeSubwaypointParentIndex = -1;
-        stepDone = null;
+        stepMarks.clear();
         resetStaticReachState();
         clearProximitySuppression();
     }
@@ -1327,8 +1381,7 @@ public final class WaypointGroup {
     }
 
     private void forgetStepDoneFrom(int index) {
-        if (stepDone == null) return;
-        for (int i = Math.max(0, index); i < stepDone.length; i++) stepDone[i] = false;
+        stepMarks.clearFrom(index);
     }
 
     private boolean isDisabledJumpTarget(int index) {
@@ -1367,7 +1420,7 @@ public final class WaypointGroup {
     }
 
     public double maxEffectiveRadius() {
-        return proximityIndex().maxEffectiveRadius;
+        return proximityIndex().maxEffectiveRadius();
     }
 
     public boolean forEachNearbyIndex(double x, double y, double z,
@@ -1401,12 +1454,28 @@ public final class WaypointGroup {
         if (standSkipHoldIndex == index) clearStandSkipHold();
     }
 
-        private void applyColorMode() {
+    private void applyColorMode() {
+        colorsStale = false;
+        colorsStaleBy = null;
         if (gradientMode == GradientMode.STATIC) {
             applyStaticColor();
         } else if (gradientMode == GradientMode.AUTO) {
-            GradientColorizer.apply(this);
+            applyGradientColors();
         }
+    }
+
+    /**
+     * Applies a recolour an append deferred; cheap when there is none. Only the thread that
+     * appended or the owner thread writes: other readers see the colours from before the append.
+     */
+    void settleColors() {
+        if (!colorsStale) return;
+        if (colorsStaleBy != Thread.currentThread() && !ownerThread.getAsBoolean()) return;
+        applyColorMode();
+    }
+
+    private void applyGradientColors() {
+        RouteColoring.applyGradient(waypoints, mainIndex().mainCount, gradientStartColor, gradientEndColor);
     }
 
     private void captureManualColors() {
@@ -1434,14 +1503,8 @@ public final class WaypointGroup {
         }
     }
 
-        private void applyStaticColor() {
-        int target = staticColor & 0xFFFFFF;
-        for (int i = 0; i < waypoints.size(); i++) {
-            Waypoint waypoint = waypoints.get(i);
-            if (waypoint.color() != target) {
-                waypoints.set(i, waypoint.withColor(target));
-            }
-        }
+    private void applyStaticColor() {
+        RouteColoring.applyStatic(waypoints, staticColor);
     }
 
     private void afterWaypointStructureChanged() {
@@ -1453,8 +1516,8 @@ public final class WaypointGroup {
         clearStandSkipHold();
         staticReached = null;
         reachedVersion++;
-        stepDone = null;
-        invalidateProximityIndex();
+        stepMarks.clear();
+        invalidateDerivedState();
     }
 
     private Waypoint normalizeWaypointForIndex(int index, Waypoint waypoint) {
@@ -1554,13 +1617,13 @@ public final class WaypointGroup {
         }
     }
 
-        private int moveSubwaypointBy(int index, int delta) {
+    private int moveSubwaypointBy(int index, int delta) {
         int parent = parentMainIndex(index);
         if (parent < 0) return index;
 
         int firstChild = parent + 1;
         int lastChild = childEndExclusive(parent) - 1;
-        int to = Math.max(firstChild, Math.min(lastChild, index + delta));
+        int to = MathUtil.clampLowWins(index + delta, firstChild, lastChild);
         if (to == index) return index;
 
         Waypoint current = currentWaypointReference();
@@ -1573,7 +1636,7 @@ public final class WaypointGroup {
         return to;
     }
 
-        private int moveMainBlockBy(int index, int delta) {
+    private int moveMainBlockBy(int index, int delta) {
         int blockEnd = childEndExclusive(index);
         int insertAt;
         if (delta < 0) {
@@ -1705,7 +1768,7 @@ public final class WaypointGroup {
             this.lastMainThrough = lastMainThrough;
         }
 
-        static MainIndex build(VersionedList waypoints) {
+        static MainIndex build(VersionedList<Waypoint> waypoints) {
             int size = waypoints.size();
             int[] mainsThrough = new int[size];
             int[] lastMainThrough = new int[size];
@@ -1738,35 +1801,53 @@ public final class WaypointGroup {
         }
     }
 
-    private static final class VersionedList extends ArrayList<Waypoint> {
+    /** An ArrayList that counts its structural and element changes, so caches can tell it changed. */
+    private static final class VersionedList<E> extends ArrayList<E> {
         int version;
 
-        @Override public Waypoint set(int index, Waypoint element) { version++; return super.set(index, element); }
-        @Override public boolean add(Waypoint element) { version++; return super.add(element); }
-        @Override public void add(int index, Waypoint element) { version++; super.add(index, element); }
-        @Override public boolean addAll(Collection<? extends Waypoint> elements) { version++; return super.addAll(elements); }
-        @Override public boolean addAll(int index, Collection<? extends Waypoint> elements) {
+        @Override public E set(int index, E element) { version++; return super.set(index, element); }
+        @Override public boolean add(E element) { version++; return super.add(element); }
+        @Override public void add(int index, E element) { version++; super.add(index, element); }
+        @Override public boolean addAll(Collection<? extends E> elements) { version++; return super.addAll(elements); }
+        @Override public boolean addAll(int index, Collection<? extends E> elements) {
             version++;
             return super.addAll(index, elements);
         }
-        @Override public Waypoint remove(int index) { version++; return super.remove(index); }
+        @Override public E remove(int index) { version++; return super.remove(index); }
         @Override public boolean remove(Object element) { version++; return super.remove(element); }
-        @Override public boolean removeIf(Predicate<? super Waypoint> filter) { version++; return super.removeIf(filter); }
+        @Override public boolean removeIf(Predicate<? super E> filter) { version++; return super.removeIf(filter); }
         @Override public boolean removeAll(Collection<?> elements) { version++; return super.removeAll(elements); }
         @Override public boolean retainAll(Collection<?> elements) { version++; return super.retainAll(elements); }
         @Override public void clear() { version++; super.clear(); }
         @Override protected void removeRange(int from, int to) { version++; super.removeRange(from, to); }
-        @Override public void replaceAll(UnaryOperator<Waypoint> operator) { version++; super.replaceAll(operator); }
-        @Override public void sort(Comparator<? super Waypoint> comparator) { version++; super.sort(comparator); }
+        @Override public void replaceAll(UnaryOperator<E> operator) { version++; super.replaceAll(operator); }
+        @Override public void sort(Comparator<? super E> comparator) { version++; super.sort(comparator); }
     }
 
-    private void invalidateProximityIndex() {
+    /** Read-only view of the waypoints that settles deferred colours before every read. */
+    private final class SettledView extends AbstractList<Waypoint> {
+        @Override
+        public Waypoint get(int index) {
+            settleColors();
+            return waypoints.get(index);
+        }
+
+        @Override
+        public int size() {
+            return waypoints.size();
+        }
+    }
+
+    /** Drops what is computed from the waypoints' positions, radii and flags: the spatial index and step mode. */
+    private void invalidateDerivedState() {
         proximityIndex = null;
         floorSteps = null;
     }
 
-    private ProximityIndex proximityIndex() {
-        if (proximityIndex == null) proximityIndex = ProximityIndex.build(this);
+    private WaypointProximityIndex proximityIndex() {
+        if (proximityIndex == null) {
+            proximityIndex = WaypointProximityIndex.build(waypoints, defaultRadius, this::effectiveRadius);
+        }
         return proximityIndex;
     }
 
@@ -1794,99 +1875,6 @@ public final class WaypointGroup {
         if (allStaticWaypointsReached()) {
             resetStaticReachState();
             staticCycleJustCompleted = true;
-        }
-    }
-
-    private static int cell(double value) {
-        return Math.floorDiv((int) Math.floor(value), PROXIMITY_CELL_SIZE);
-    }
-
-    private static long cellKey(int x, int y, int z) {
-        return ((long) (x & 0x1FFFFF) << 42)
-                | ((long) (y & 0x1FFFFF) << 21)
-                | (z & 0x1FFFFFL);
-    }
-
-    private static final class ProximityIndex {
-        private final Map<Long, IntBucket> buckets = new HashMap<>();
-        private final double maxEffectiveRadius;
-
-        static ProximityIndex build(WaypointGroup group) {
-            double maxRadius = group.defaultRadius();
-            Map<Long, IntBucket> buckets = new HashMap<>();
-
-            for (int i = 0; i < group.waypoints.size(); i++) {
-                Waypoint waypoint = group.waypoints.get(i);
-                if (waypoint.isSubwaypoint() || waypoint.isDisabled()) continue;
-
-                double radius = group.effectiveRadius(waypoint);
-                if (radius > maxRadius) maxRadius = radius;
-
-                long key = cellKey(
-                        cell(waypoint.x()),
-                        cell(waypoint.y()),
-                        cell(waypoint.z()));
-                buckets.computeIfAbsent(key, ignored -> new IntBucket()).add(i);
-            }
-
-            return new ProximityIndex(maxRadius, buckets);
-        }
-
-        private ProximityIndex(double maxEffectiveRadius, Map<Long, IntBucket> buckets) {
-            this.maxEffectiveRadius = maxEffectiveRadius;
-            this.buckets.putAll(buckets);
-        }
-
-        boolean forEachNearby(double x, double y, double z,
-                              double radius, IntPredicate action) {
-            int minX = cell(x - radius);
-            int minY = cell(y - radius);
-            int minZ = cell(z - radius);
-            int maxX = cell(x + radius);
-            int maxY = cell(y + radius);
-            int maxZ = cell(z + radius);
-
-            long cellsX = (long) maxX - minX + 1;
-            long cellsY = (long) maxY - minY + 1;
-            long cellsZ = (long) maxZ - minZ + 1;
-            if (cellsX <= 0 || cellsY <= 0 || cellsZ <= 0
-                    || cellsX > MAX_PROXIMITY_CELL_VISITS
-                    || cellsY > MAX_PROXIMITY_CELL_VISITS / cellsX
-                    || cellsZ > MAX_PROXIMITY_CELL_VISITS / (cellsX * cellsY)) {
-                for (IntBucket bucket : buckets.values()) {
-                    for (int i = 0; i < bucket.size; i++) {
-                        if (!action.test(bucket.values[i])) return false;
-                    }
-                }
-                return true;
-            }
-
-            for (int cx = minX; cx <= maxX; cx++) {
-                for (int cy = minY; cy <= maxY; cy++) {
-                    for (int cz = minZ; cz <= maxZ; cz++) {
-                        IntBucket bucket = buckets.get(cellKey(cx, cy, cz));
-                        if (bucket == null) continue;
-                        for (int i = 0; i < bucket.size; i++) {
-                            if (!action.test(bucket.values[i])) return false;
-                        }
-                    }
-                }
-            }
-            return true;
-        }
-    }
-
-    private static final class IntBucket {
-        private int[] values = new int[4];
-        private int size;
-
-        void add(int value) {
-            if (size == values.length) {
-                int[] next = new int[values.length * 2];
-                System.arraycopy(values, 0, next, 0, values.length);
-                values = next;
-            }
-            values[size++] = value;
         }
     }
 }

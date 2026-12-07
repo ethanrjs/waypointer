@@ -1,5 +1,7 @@
 package com.babbur.waypointer.chat;
 
+
+import com.babbur.waypointer.text.CoordScanner;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import net.minecraft.ChatFormatting;
@@ -9,7 +11,6 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -208,8 +209,6 @@ class ChatCoordinateInvariantTest {
     @Test
     void highlightingPreservesTheVisibleText() throws Exception {
         Random r = new Random(SEED + 5);
-        Method onMessage = ChatCoordDetector.class.getDeclaredMethod("onMessage", Component.class, boolean.class);
-        onMessage.setAccessible(true);
         int highlighted = 0;
         for (int i = 0; i < 3_000; i++) {
             MutableComponent msg = Component.empty();
@@ -235,7 +234,7 @@ class ChatCoordinateInvariantTest {
                 config.setAutoAddChatTempWaypoints(false);
                 config.setShowChatCoordBlockButton(button);
                 ChatCoordDetector detector = new ChatCoordDetector(config, new ActiveGroupManager());
-                Component out = (Component) onMessage.invoke(detector, msg, false);
+                Component out = detector.onMessage(msg, false);
                 Runs runs = runs(out);
                 assertEquals(flat, runs.withoutButtons.toString(), flat);
                 assertEquals(expectedChips.toString(), runs.chips.toString(), flat);
@@ -252,14 +251,17 @@ class ChatCoordinateInvariantTest {
         int buttons;
     }
 
-    /** Chips are underlined clickable runs; buttons are clickable runs that are not underlined. */
+    /**
+     * Chips are underlined clickable runs; buttons are clickable runs that are not underlined, the
+     * space before a button being part of it.
+     */
     private static Runs runs(Component component) {
         Runs out = new Runs();
         component.visit((FormattedText.StyledContentConsumer<Void>) (style, text) -> {
             if (text.isEmpty()) return Optional.empty();
             boolean clickable = style.getClickEvent() != null;
             if (clickable && !style.isUnderlined()) {
-                out.buttons++;
+                if (!text.isBlank()) out.buttons++;
                 return Optional.empty();
             }
             out.withoutButtons.append(text);

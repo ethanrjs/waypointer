@@ -12,6 +12,13 @@ final class DrawSchedule {
     private static final double BAND_RATIO = 2.0;
     private static final double MIN_BAND_FLOOR = 0.25;
 
+    private static final Comparator<Cursor<?>> FAR_TO_NEAR =
+            Comparator.comparingDouble((Cursor<?> cursor) -> cursor.distance()).reversed()
+                    .thenComparingInt(cursor -> cursor.tieOrder);
+    private static final Comparator<Cursor<?>> BAND_ORDER =
+            Comparator.comparingInt((Cursor<?> cursor) -> cursor.stream.bandOrder())
+                    .thenComparingInt(cursor -> cursor.tieOrder);
+
     interface Stream {
         int primitiveCount();
 
@@ -28,45 +35,85 @@ final class DrawSchedule {
     private DrawSchedule() {}
 
     static <S extends Stream> void plan(List<S> streams, BatchConsumer<S> out) {
-        double exactLimit = exactLimit(streams, EXACT_NEAREST_PRIMITIVES);
-        PriorityQueue<Cursor<S>> queue = new PriorityQueue<>(Math.max(1, streams.size()),
-                Comparator.comparingDouble((Cursor<S> cursor) -> cursor.distance()).reversed()
-                        .thenComparingInt(cursor -> cursor.tieOrder));
-        for (S stream : streams) {
-            if (stream.primitiveCount() > 0) queue.add(new Cursor<>(stream, queue.size()));
-        }
-        List<Cursor<S>> band = new ArrayList<>(streams.size());
-        Comparator<Cursor<S>> bandOrder = Comparator.comparingInt((Cursor<S> cursor) -> cursor.stream.bandOrder())
-                .thenComparingInt(cursor -> cursor.tieOrder);
-        while (!queue.isEmpty()) {
-            double head = queue.peek().distance();
-            if (head > exactLimit) {
-                double floor = bandFloor(head, exactLimit);
-                while (!queue.isEmpty() && queue.peek().distance() >= floor) band.add(queue.remove());
-                band.sort(bandOrder);
-                for (Cursor<S> cursor : band) {
-                    int end = batchEnd(cursor.stream, cursor.index, floor);
-                    out.draw(cursor.stream, cursor.index, end);
-                    cursor.index = end;
-                    if (end < cursor.stream.primitiveCount()) queue.add(cursor);
-                }
-                band.clear();
-                continue;
+        new Planner<S>().plan(streams, out);
+    }
+
+    /** Plans a frame's draws; kept across frames, it reuses its queue, cursors and scratch array. */
+    static final class Planner<S extends Stream> {
+        private final PriorityQueue<Cursor<S>> queue = new PriorityQueue<Cursor<S>>(11, FAR_TO_NEAR);
+        private final List<Cursor<S>> band = new ArrayList<>();
+        private final List<Cursor<S>> cursors = new ArrayList<>();
+        private double[] distances = new double[0];
+
+        void plan(List<S> streams, BatchConsumer<S> out) {
+            queue.clear();
+            band.clear();
+            int total = nearestTotal(streams, EXACT_NEAREST_PRIMITIVES);
+            double exactLimit = Double.POSITIVE_INFINITY;
+            if (total > EXACT_NEAREST_PRIMITIVES) {
+                if (distances.length < total) distances = new double[total];
+                exactLimit = exactLimit(streams, EXACT_NEAREST_PRIMITIVES, distances, total);
             }
-            Cursor<S> cursor = queue.remove();
-            double bound = queue.isEmpty() ? Double.NEGATIVE_INFINITY : queue.peek().distance();
-            int end = batchEnd(cursor.stream, cursor.index, bound);
-            out.draw(cursor.stream, cursor.index, end);
-            cursor.index = end;
-            if (end < cursor.stream.primitiveCount()) queue.add(cursor);
+            int used = 0;
+            try {
+                for (S stream : streams) {
+                    if (stream.primitiveCount() <= 0) continue;
+                    if (used == cursors.size()) cursors.add(new Cursor<>());
+                    Cursor<S> cursor = cursors.get(used);
+                    cursor.stream = stream;
+                    cursor.tieOrder = used++;
+                    cursor.index = 0;
+                    queue.add(cursor);
+                }
+                drain(exactLimit, out);
+            } finally {
+                queue.clear();
+                band.clear();
+                for (int i = 0; i < used; i++) cursors.get(i).stream = null;
+            }
+        }
+
+        private void drain(double exactLimit, BatchConsumer<S> out) {
+            while (!queue.isEmpty()) {
+                double head = queue.peek().distance();
+                if (head > exactLimit) {
+                    double floor = bandFloor(head, exactLimit);
+                    while (!queue.isEmpty() && queue.peek().distance() >= floor) band.add(queue.remove());
+                    band.sort(BAND_ORDER);
+                    for (Cursor<S> cursor : band) {
+                        int end = batchEnd(cursor.stream, cursor.index, floor);
+                        out.draw(cursor.stream, cursor.index, end);
+                        cursor.index = end;
+                        if (end < cursor.stream.primitiveCount()) queue.add(cursor);
+                    }
+                    band.clear();
+                    continue;
+                }
+                Cursor<S> cursor = queue.remove();
+                double bound = queue.isEmpty() ? Double.NEGATIVE_INFINITY : queue.peek().distance();
+                // At least its head, so a distance that compares with nothing (NaN) still drains.
+                int end = Math.max(cursor.index + 1, batchEnd(cursor.stream, cursor.index, bound));
+                out.draw(cursor.stream, cursor.index, end);
+                cursor.index = end;
+                if (end < cursor.stream.primitiveCount()) queue.add(cursor);
+            }
         }
     }
 
     static double exactLimit(List<? extends Stream> streams, int nearest) {
+        int total = nearestTotal(streams, nearest);
+        if (total <= nearest) return Double.POSITIVE_INFINITY;
+        return exactLimit(streams, nearest, new double[total], total);
+    }
+
+    private static int nearestTotal(List<? extends Stream> streams, int nearest) {
         int total = 0;
         for (Stream stream : streams) total += Math.min(nearest, stream.primitiveCount());
-        if (total <= nearest) return Double.POSITIVE_INFINITY;
-        double[] distances = new double[total];
+        return total;
+    }
+
+    /** {@code distances} holds at least {@code total} values; only that many are used. */
+    private static double exactLimit(List<? extends Stream> streams, int nearest, double[] distances, int total) {
         int next = 0;
         for (Stream stream : streams) {
             int count = stream.primitiveCount();
@@ -74,11 +121,13 @@ final class DrawSchedule {
                 distances[next++] = stream.primitiveDistance(index);
             }
         }
-        Arrays.sort(distances);
+        Arrays.sort(distances, 0, total);
         return distances[nearest - 1];
     }
 
     static double bandFloor(double distance, double exactLimit) {
+        // Doubling never reaches an infinite distance (a vertex whose position overflowed).
+        if (distance == Double.POSITIVE_INFINITY) return distance;
         double floor = Math.min(Math.max(exactLimit, MIN_BAND_FLOOR), distance);
         while (floor * BAND_RATIO <= distance) floor *= BAND_RATIO;
         return floor;
@@ -93,14 +142,9 @@ final class DrawSchedule {
     }
 
     private static final class Cursor<S extends Stream> {
-        final S stream;
-        final int tieOrder;
+        S stream;
+        int tieOrder;
         int index;
-
-        Cursor(S stream, int tieOrder) {
-            this.stream = stream;
-            this.tieOrder = tieOrder;
-        }
 
         double distance() {
             return stream.primitiveDistance(index);

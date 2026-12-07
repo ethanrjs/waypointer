@@ -1,5 +1,7 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
 import com.babbur.waypointer.core.RouteFolder;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointPaint;
@@ -64,7 +66,7 @@ public final class RouteLibraryCodec {
             WaypointImporter.enforceTextPayloadLimit(library);
             return library;
         } catch (V10ProfileLimitException profileLimit) {
-
+            // Over the V10 frame profile: the wrapped form below has no such limit.
         } catch (IOException failure) {
             throw new IllegalStateException("route library export failed", failure);
         }
@@ -121,6 +123,18 @@ public final class RouteLibraryCodec {
         if (payload != null && payload.trim().startsWith(WaypointCodec.MAGIC)) {
             return decodeUniversal(payload.trim());
         }
+        if (payload == null || !payload.startsWith(MAGIC)) return decodeWrapped(payload);
+        try {
+            return decodeWrapped(payload);
+        } catch (DamagedShareException | EmptyShareException typed) {
+            throw typed;
+        } catch (IllegalArgumentException damaged) {
+            // A WPL code that no longer reads: cut off or changed on the way.
+            throw new DamagedShareException("route library decode failed: " + damaged.getMessage(), damaged);
+        }
+    }
+
+    private static Decoded decodeWrapped(String payload) {
         Envelope envelope = readEnvelope(payload);
         JsonObject root = envelope.root();
         String inner = envelope.nativePayload();
@@ -137,8 +151,8 @@ public final class RouteLibraryCodec {
                 new RouteLibraryMetadata(manualColors, folders, paints);
 
         DecodeDebug nativePayload = WaypointCodec.debugDecode(inner);
-        if (nativePayload.version() != WaypointCodec.WIRE_VERSION
-                && nativePayload.version() != WaypointCodec.V10_WIRE_VERSION) {
+        if (nativePayload.version() != V9Wire.V9
+                && nativePayload.version() != V9Wire.V10) {
             throw new IllegalArgumentException(
                     "route library payload must contain a wire-v9 or wire-v10 native route");
         }
@@ -166,8 +180,7 @@ public final class RouteLibraryCodec {
         try {
             return V10RouteLibraryCodec.decode(frame);
         } catch (IOException failure) {
-            throw new IllegalArgumentException("route library decode failed: "
-                    + failure.getMessage(), failure);
+            throw new DamagedShareException("route library decode failed: " + failure.getMessage(), failure);
         }
     }
 
@@ -353,11 +366,11 @@ public final class RouteLibraryCodec {
             JsonObject entry = requireObject(element, "manual color entry");
             int group = requireInt(entry, "group");
             JsonArray colors = requireArray(entry, "colors");
-            if (colors.size() > WaypointImporter.MAX_WAYPOINTS_PER_GROUP) {
+            if (colors.size() > ShareLimits.MAX_WAYPOINTS_PER_ROUTE) {
                 throw new IllegalArgumentException("manual color list is too large");
             }
             totalColors += colors.size();
-            if (totalColors > WaypointImporter.MAX_TOTAL_WAYPOINTS_PER_IMPORT) {
+            if (totalColors > ShareLimits.MAX_TOTAL_WAYPOINTS) {
                 throw new IllegalArgumentException("route library has too many manual colors");
             }
             List<Integer> decodedColors = new ArrayList<>(colors.size());

@@ -1,7 +1,7 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.compat.SafeClipboard;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogProtocol;
 import com.babbur.waypointer.catalog.CatalogPublication;
@@ -9,10 +9,11 @@ import com.babbur.waypointer.catalog.CatalogPublicationManager;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
+import com.babbur.waypointer.catalog.CatalogRoutePreviewData;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.catalog.CatalogRouteUpdate;
-import com.babbur.waypointer.catalog.MinecraftAccountLinker;
 import com.babbur.waypointer.catalog.MinecraftAccountAutoLink;
+import com.babbur.waypointer.catalog.MinecraftAccountLinker;
 import com.babbur.waypointer.catalog.MinecraftClientSession;
 import com.babbur.waypointer.catalog.MinecraftLink;
 import com.babbur.waypointer.catalog.MinecraftLinkException;
@@ -23,23 +24,37 @@ import com.babbur.waypointer.catalog.PublisherIdentity;
 import com.babbur.waypointer.catalog.PublisherIdentityStore;
 import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.codec.UniversalShareCodec;
+import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.core.RouteIcon;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.catalog.CatalogErrors;
+import com.babbur.waypointer.catalog.CatalogWorker;
+import com.babbur.waypointer.screen.ui.RequestGate;
+import com.babbur.waypointer.screen.ui.ScrollState;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractButton;
+import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.InputWithModifiers;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -47,77 +62,115 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.DANGER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.HOVER;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.SELECTED;
+import static com.babbur.waypointer.screen.ui.Theme.SUCCESS;
+import static com.babbur.waypointer.screen.ui.Theme.SURFACE_SUBTLE;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.WARNING;
+import static com.babbur.waypointer.screen.GuiTokens.styledButton;
 
 public final class PublishedRoutesScreen extends Screen {
     private static final int PANEL_MARGIN = 12;
     private static final int ROW_H = CatalogRouteRowButton.HEIGHT;
     private static final int WIDE_BREAKPOINT = 420;
-    private static final int LINE_H = 11;
+    private static final int LINE_H = Theme.LINE_H_LOOSE;
     private static final int ICON_SLOT = CatalogRouteRowButton.ICON_SLOT;
     private static final int DETAIL_ICON = 36;
     private static final int TIGHT_FOOTER_ICON_W = BTN_H + 4;
+    /** Route detail requests in flight at once; the rest wait their turn. */
+    private static final int MAX_DETAIL_REQUESTS = 3;
+    private static final int TAB_LIST = 1;
+    private static final int TAB_FOOTER = 2;
+    private static final String FACT_SEPARATOR = "  ·  ";
 
     enum LinkState { UNKNOWN, NOT_LINKED, MISSING, SAME, CHANGED }
 
     private final Screen parent;
+    private final ClientServices services;
     private final RouteCatalogClient catalogClient;
     private final PublisherIdentityStore identityStore;
     private final CatalogPublicationRegistry publicationRegistry;
+    private final RequestGate gate = new RequestGate();
 
     private final PublishedRoutesModel model = new PublishedRoutesModel();
     private final Map<String, CatalogRouteSummary> summaries = new HashMap<>();
+    /** Previews and failures are keyed by route id and version, so a new version is fetched again. */
     private final Map<String, CatalogRoutePreview> previews = new HashMap<>();
     private final Set<String> previewFailures = new HashSet<>();
-    private final Set<String> requested = new HashSet<>();
+    private final Set<String> previewsRequested = new HashSet<>();
+    private final Set<String> detailsRequested = new HashSet<>();
+    private final ArrayDeque<CatalogPublication> detailQueue = new ArrayDeque<>();
     private final Map<String, LinkState> links = new HashMap<>();
+    /** The newest details request per route id; an answer to an older one is dropped. */
+    private final Map<String, Long> detailTickets = new HashMap<>();
+    private long detailTicket;
+    /** The newest records reload; an older one that finishes late does not replace its result. */
+    private long recordsTicket;
+    private final List<AbstractWidget> listWidgets = new ArrayList<>();
     private PublisherIdentity identity;
     private MinecraftAccountLinker linker;
+    private int detailsInFlight;
+    private boolean started;
     private boolean syncing;
-    private boolean syncedWhileHidden;
-    private boolean loading = true;
     private boolean recordsPending = true;
     private boolean loadFailed;
     private boolean showingDetail;
     private boolean wide;
+    private boolean detailOnly;
     private boolean busy;
-    private boolean screenActive;
     private Component status = Component.empty();
     private int statusColor = TEXT_DIM;
-    private int scroll;
+    /** The list's offset, in rows. */
+    private final ScrollState scroll = new ScrollState();
+    private RowLabels rowLabels;
+    private String header = "";
+    private DetailText detailText;
 
     private EditBox searchBox;
-    private Button copyButton;
-    private Button editButton;
-    private Button publishButton;
-    private Button deleteButton;
+    private GuiTokens.StyledButton copyButton;
+    private GuiTokens.StyledButton editButton;
+    private GuiTokens.StyledButton publishButton;
+    private GuiTokens.StyledButton deleteButton;
     private Button openRoutesButton;
+    private String publishLabelKey;
     private int panelX, panelY, panelW, panelH, contentX, contentW;
     private int listX, listY, listW, listH, detailX, detailY, detailW, detailH;
     private int statusY;
 
-    PublishedRoutesScreen(Screen parent, RouteCatalogClient catalogClient,
+    PublishedRoutesScreen(Screen parent, ClientServices services, RouteCatalogClient catalogClient,
                           PublisherIdentityStore identityStore, CatalogPublicationRegistry publicationRegistry) {
         super(Component.translatable("waypointer.screen.published_routes.title"));
         this.parent = parent;
+        this.services = services;
         this.catalogClient = catalogClient;
         this.identityStore = identityStore;
         this.publicationRegistry = publicationRegistry;
-        model.setRowsPerPage(1000);
     }
 
-    static void open(Screen parent, RouteCatalogClient catalogClient,
+    static void open(Screen parent, ClientServices services, RouteCatalogClient catalogClient,
                      PublisherIdentityStore identityStore, CatalogPublicationRegistry publicationRegistry) {
         MinecraftAccountAutoLink.onPublishingScreenOpened();
         MinecraftCompat.setScreen(Minecraft.getInstance(), new PublishedRoutesScreen(
-                parent, catalogClient, identityStore, publicationRegistry));
+                parent, services, catalogClient, identityStore, publicationRegistry));
     }
 
     @Override
     protected void init() {
-        screenActive = true;
+        gate.activate();
+        rowLabels = RowLabels.create();
+        detailText = null;
         boolean compact = height < 300;
         int margin = compact ? GAP_TIGHT : PANEL_MARGIN;
         panelX = width > margin * 2 ? margin : 0;
@@ -135,14 +188,11 @@ public final class PublishedRoutesScreen extends Screen {
         searchBox.setMaxLength(80);
         searchBox.setHint(Component.translatable("waypointer.screen.published_routes.search"));
         searchBox.setValue(model.query());
+        // Typing only swaps the rows; the box keeps its caret, selection and focus.
         searchBox.setResponder(query -> {
-            model.setQuery(query);
-            scroll = 0;
-            int caret = searchBox.getCursorPosition();
-            rebuildWidgets();
-            setFocused(searchBox);
-            searchBox.setCursorPosition(caret);
-            searchBox.setHighlightPos(caret);
+            if (!model.setQuery(query)) return;
+            scroll.reset();
+            listChanged();
         });
         addRenderableWidget(searchBox);
 
@@ -152,7 +202,7 @@ public final class PublishedRoutesScreen extends Screen {
         int bodyH = Math.max(40, statusY - GAP_TIGHT - bodyY);
         wide = contentW >= WIDE_BREAKPOINT;
         if (wide) showingDetail = false;
-        boolean detailOnly = !wide && showingDetail && model.selected() != null;
+        detailOnly = wantsDetailOnly();
         listX = contentX;
         listY = bodyY;
         listW = wide ? RouteCatalogScreen.catalogListWidth(contentW) : contentW;
@@ -164,23 +214,21 @@ public final class PublishedRoutesScreen extends Screen {
         searchBox.visible = !detailOnly;
 
         buildFooter(footerY);
+        listWidgets.clear();
         openRoutesButton = null;
-        if (listH > 0 && !recordsPending && !loadFailed && model.publications().isEmpty()
-                && model.query().isBlank()) {
-            Component label = Component.translatable("waypointer.screen.published_routes.action.open_routes");
-            int w = GuiTokens.iconButtonWidth(font, label, Icons.Icon.ROUTE);
-            openRoutesButton = styledButton(listX + (listW - w) / 2, emptyStateLayout()[2], w, BTN_H,
-                    label, button -> openRoutes(), null, Icons.Icon.ROUTE);
-            addRenderableWidget(openRoutesButton);
-        }
-
-        if (listH > 0) addRows();
+        addListWidgets();
+        refreshHeader();
         refreshButtons();
-        if (loading) loadRecords();
-        if (syncedWhileHidden) {
-            syncedWhileHidden = false;
-            reloadModel();
+        if (!started) {
+            started = true;
+            loadRecords();
         }
+        pumpDetails();
+        requestPreview(model.selected());
+    }
+
+    private boolean wantsDetailOnly() {
+        return !wide && showingDetail && model.selected() != null;
     }
 
     /**
@@ -188,15 +236,14 @@ public final class PublishedRoutesScreen extends Screen {
      * right; buttons drop their icons, then their labels, before anything is clipped.
      */
     private void buildFooter(int footerY) {
-        boolean detailOnly = !wide && showingDetail;
-        addRenderableWidget(styledButton(contentX, footerY, GuiTokens.iconButtonWidth(font,
-                        Component.translatable("gui.back"), Icons.Icon.ARROW_LEFT), BTN_H,
-                Component.translatable("gui.back"), button -> onBack(), null, Icons.Icon.ARROW_LEFT));
+        Component back = Component.translatable("gui.back");
         Component delete = Component.translatable("waypointer.screen.published_routes.action.delete");
         Component copy = Component.translatable("waypointer.screen.published_routes.action.copy_code");
         Component edit = Component.translatable("waypointer.screen.published_routes.action.edit");
         Component publish = publishLabel();
-        int backW = GuiTokens.iconButtonWidth(font, Component.translatable("gui.back"), Icons.Icon.ARROW_LEFT);
+        int backW = GuiTokens.iconButtonWidth(font, back, Icons.Icon.ARROW_LEFT);
+        GuiTokens.StyledButton backButton = styledButton(contentX, footerY, backW, BTN_H, back, button -> onBack(), null,
+                Icons.Icon.ARROW_LEFT);
         int[] widths = {
                 GuiTokens.iconButtonWidth(font, delete, Icons.Icon.TRASH),
                 GuiTokens.iconButtonWidth(font, copy, Icons.Icon.SHARE),
@@ -221,19 +268,18 @@ public final class PublishedRoutesScreen extends Screen {
         right = editButton.getX() - GAP;
         copyButton = styledButton(right - widths[1], footerY, widths[1], BTN_H, copy,
                 button -> copyCode(), null, Icons.Icon.SHARE);
-        for (Button button : new Button[]{deleteButton, copyButton, editButton}) {
-            if (iconOnly) {
-                ((GuiTokens.StyledButton) button).setIconOnly(true);
-                button.setTooltip(net.minecraft.client.gui.components.Tooltip.create(button.getMessage()));
+        publishLabelKey = null;
+        boolean actions = wide || detailOnly;
+        for (GuiTokens.StyledButton button : new GuiTokens.StyledButton[]{
+                backButton, deleteButton, copyButton, editButton, publishButton}) {
+            if (iconOnly && button != backButton && button != publishButton) {
+                button.setIconOnly(true);
+                button.setTooltip(Tooltip.create(button.getMessage()));
             }
+            if (button != backButton) button.visible = actions;
+            button.setTabOrderGroup(TAB_FOOTER);
             addRenderableWidget(button);
         }
-        addRenderableWidget(publishButton);
-        boolean actions = wide || detailOnly;
-        deleteButton.visible = actions;
-        copyButton.visible = actions;
-        editButton.visible = actions;
-        publishButton.visible = actions;
     }
 
     private void onBack() {
@@ -246,9 +292,7 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     private void openRoutes() {
-        var manager = WaypointerClient.manager();
-        if (manager == null) return;
-        MinecraftCompat.setScreen(minecraft, new WaypointerScreen(manager, WaypointerClient.config()));
+        MinecraftCompat.setScreen(minecraft, new WaypointerScreen(services));
     }
 
     /** Proves the Minecraft account before this screen's signed writes (and those it opens). */
@@ -262,10 +306,9 @@ public final class PublishedRoutesScreen extends Screen {
     /**
      * The records of the Minecraft account that is signed in now. Records from before the link
      * move to the account first; another account's records stay hidden (and untouched) until it
-     * is active again.
+     * is active again. Reads and may write the registry file: never call it on the client thread.
      */
-    private List<CatalogPublication> ownRecords(PublisherIdentity loaded) {
-        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
+    private List<CatalogPublication> ownRecords(PublisherIdentity loaded, MinecraftSession.Account account) {
         String owner = loaded.ownerIdFor(account == null ? null : account.profileId());
         if (owner == null) return List.of();
         MinecraftLink link = loaded.minecraftLink();
@@ -282,37 +325,76 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     private void loadRecords() {
-        loading = false;
+        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
         CompletableFuture.supplyAsync(() -> {
             if (!Files.isRegularFile(identityStore.file(), LinkOption.NOFOLLOW_LINKS)) {
                 return new Loaded(null, List.<CatalogPublication>of());
             }
             PublisherIdentity loadedIdentity = identityStore.load();
-            return new Loaded(loadedIdentity, ownRecords(loadedIdentity));
-        }).whenComplete((loaded, failure) -> runOnClient(() -> {
-            if (!screenActive) return;
+            return new Loaded(loadedIdentity, ownRecords(loadedIdentity, account));
+        }, CatalogWorker.executor()).whenComplete((loaded, failure) -> runOnClient(() -> {
             recordsPending = false;
             if (failure != null) {
                 loadFailed = true;
                 status = Component.translatable("waypointer.screen.published_routes.status.load_failed");
                 statusColor = DANGER;
-            } else {
-                identity = loaded.identity();
-                model.replace(loaded.publications());
-                if (model.selected() == null && !model.publications().isEmpty()) {
-                    model.select(model.publications().getFirst().routeId());
-                }
-                for (CatalogPublication publication : model.publications()) fetch(publication);
-                syncFromCatalog();
+                listChanged();
+                return;
             }
-            rebuildWidgets();
+            identity = loaded.identity();
+            applyRecords(loaded.publications());
+            syncFromCatalog();
         }));
+    }
+
+    /**
+     * Re-reads the records off the client thread. A null {@code message} keeps the status line;
+     * otherwise it replaces it.
+     */
+    private void reloadRecords(Component message, int color, boolean clearStatus, boolean syncAfter) {
+        if (identity == null) return;
+        PublisherIdentity current = linker().latest(identity);
+        identity = current;
+        MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
+        long ticket = ++recordsTicket;
+        CompletableFuture.supplyAsync(() -> ownRecords(current, account), CatalogWorker.executor())
+                .whenComplete((records, failure) -> runOnClient(() -> {
+                    // A newer reload started after this one: its records and status line win.
+                    if (ticket == recordsTicket) {
+                        applyReload(records, failure, message, color, clearStatus);
+                    }
+                    if (syncAfter) syncFromCatalog();
+                }));
+    }
+
+    private void applyReload(List<CatalogPublication> records, Throwable failure,
+                             Component message, int color, boolean clearStatus) {
+        if (failure != null) {
+            status = Component.translatable("waypointer.screen.published_routes.status.load_failed");
+            statusColor = DANGER;
+            return;
+        }
+        loadFailed = false;
+        if (message != null || clearStatus) {
+            status = message == null ? Component.empty() : message;
+            statusColor = color;
+        }
+        applyRecords(records);
+    }
+
+    /** Takes new records: keeps the selection, queues what is missing, and updates the rows if shown. */
+    private void applyRecords(List<CatalogPublication> publications) {
+        model.replace(publications);
+        for (CatalogPublication publication : model.allPublications()) queueDetails(publication);
+        requestPreview(model.selected());
+        listChanged();
     }
 
     /**
      * Asks the catalog for every route of the linked account, so routes published from another
      * computer show here too. Only for a link that belongs to the account signed in now; a failure
-     * keeps the local list and says so on the status line.
+     * keeps the local list and says so on the status line. A result that arrives while another
+     * screen is on top still updates the list, which shows when this screen returns.
      */
     private void syncFromCatalog() {
         PublisherIdentity current = identity;
@@ -328,11 +410,6 @@ public final class PublishedRoutesScreen extends Screen {
         }
         sync.whenComplete((changed, failure) -> runOnClient(() -> {
             syncing = false;
-            if (!screenActive) {
-                // A child screen is on top; the list is re-read when this one is shown again.
-                if (failure == null && changed != null && changed > 0) syncedWhileHidden = true;
-                return;
-            }
             if (failure != null) {
                 if (status.getString().isBlank()) {
                     status = Component.translatable("waypointer.screen.published_routes.status.sync_failed");
@@ -340,43 +417,88 @@ public final class PublishedRoutesScreen extends Screen {
                 }
                 return;
             }
-            if (changed != null && changed > 0) reloadModel();
+            if (changed != null && changed > 0) reloadRecords(null, statusColor, false, false);
         }));
     }
 
-    /** Re-reads the records after the catalog sync, keeping the selection and status line. */
-    private void reloadModel() {
-        identity = linker().latest(identity);
-        String selected = model.selectedRouteId();
+    private static String versionKey(CatalogPublication publication) {
+        return publication.routeId() + "@" + publication.version();
+    }
+
+    /** One details request per route version, a few at a time, and only while this screen is shown. */
+    private void queueDetails(CatalogPublication publication) {
+        if (!detailsRequested.add(versionKey(publication))) return;
+        detailQueue.add(publication);
+        pumpDetails();
+    }
+
+    private void pumpDetails() {
+        while (gate.active() && detailsInFlight < MAX_DETAIL_REQUESTS && !detailQueue.isEmpty()) {
+            CatalogPublication publication = detailQueue.poll();
+            String id = publication.routeId();
+            long ticket = ++detailTicket;
+            detailTickets.put(id, ticket);
+            detailsInFlight++;
+            CompletableFuture<CatalogRouteDetails> details;
+            try {
+                details = catalogClient.getRoute(id);
+            } catch (RuntimeException failure) {
+                details = CompletableFuture.failedFuture(failure);
+            }
+            details.whenComplete((loaded, failure) -> runOnClient(() -> {
+                detailsInFlight--;
+                if (failure == null && loaded != null && currentDetails(id, ticket)) {
+                    summaries.put(id, loaded.summary());
+                    detailText = null;
+                }
+                pumpDetails();
+            }));
+            checkLink(publication, details, ticket);
+        }
+    }
+
+    /** Whether {@code ticket} is still the newest details request for the route. */
+    private boolean currentDetails(String routeId, long ticket) {
+        Long newest = detailTickets.get(routeId);
+        return newest != null && newest == ticket;
+    }
+
+    /** The map preview is only fetched for the route on show; a failure is tried again when it is shown again. */
+    private void requestPreview(CatalogPublication publication) {
+        if (publication == null || !gate.active()) return;
+        String key = versionKey(publication);
+        if (previews.containsKey(key) || !previewsRequested.add(key)) return;
+        previewFailures.remove(key);
+        CompletableFuture<CatalogRoutePreviewData> preview;
         try {
-            model.replace(ownRecords(identity));
+            preview = catalogClient.getRoutePreview(publication.routeId());
         } catch (RuntimeException failure) {
-            return;
+            preview = CompletableFuture.failedFuture(failure);
         }
-        if (selected != null) model.select(selected);
-        if (model.selected() == null && !model.publications().isEmpty()) {
-            model.select(model.publications().getFirst().routeId());
-        }
-        for (CatalogPublication publication : model.publications()) fetch(publication);
-        rebuildWidgets();
-    }
-
-    private void fetch(CatalogPublication publication) {
-        String id = publication.routeId();
-        if (!requested.add(id)) return;
-        previewFailures.remove(id);
-        CompletableFuture<CatalogRouteDetails> details = catalogClient.getRoute(id);
-        details.whenComplete((loaded, failure) -> runOnClient(() -> {
-            if (failure == null && loaded != null) summaries.put(id, loaded.summary());
-        }));
-        catalogClient.getRoutePreview(id).whenComplete((data, failure) -> runOnClient(() -> {
+        preview.whenComplete((data, failure) -> runOnClient(() -> {
             if (failure == null && data != null) {
-                previews.put(id, CatalogRoutePreview.of(data));
+                previews.put(key, CatalogRoutePreview.of(data));
             } else {
-                previewFailures.add(id);
+                previewFailures.add(key);
+                previewsRequested.remove(key);
             }
         }));
-        checkLink(publication, details);
+    }
+
+    /** Forgets what was fetched for a route, so its next version or edit is fetched again. */
+    /** A new version was published from another screen: fetch its details again. */
+    void forgetPublished(String routeId) {
+        forgetFetched(routeId);
+    }
+
+    private void forgetFetched(String routeId) {
+        String prefix = routeId + "@";
+        detailsRequested.removeIf(key -> key.startsWith(prefix));
+        previewsRequested.removeIf(key -> key.startsWith(prefix));
+        previews.keySet().removeIf(key -> key.startsWith(prefix));
+        previewFailures.removeIf(key -> key.startsWith(prefix));
+        detailTickets.remove(routeId);
+        detailText = null;
     }
 
     /**
@@ -384,26 +506,32 @@ public final class PublishedRoutesScreen extends Screen {
      * it at once; otherwise the served payload is decoded and compared with the local routes, since
      * the same routes can encode to different bytes (style key order changes per launch).
      */
-    private void checkLink(CatalogPublication publication, CompletableFuture<CatalogRouteDetails> details) {
+    private void checkLink(CatalogPublication publication, CompletableFuture<CatalogRouteDetails> details,
+                           long ticket) {
         List<WaypointGroup> sources = sources(publication);
         if (sources == null) {
             links.put(publication.routeId(), linkedIds(publication).isEmpty() ? LinkState.NOT_LINKED : LinkState.MISSING);
             return;
         }
         links.put(publication.routeId(), LinkState.UNKNOWN);
+        // Routes are live client-thread objects: the worker compares copies taken here.
         List<WaypointGroup> snapshots = sources.stream().map(WaypointGroup::exportSnapshot).toList();
         CompletableFuture<String> served = details.handle((loaded, failure) ->
                 failure == null && loaded != null ? loaded.payload() : null);
-        CompletableFuture.supplyAsync(() -> CatalogProtocol.prepareCatalogPayload(snapshots))
+        CompletableFuture.supplyAsync(() -> CatalogProtocol.prepareCatalogPayload(snapshots),
+                        CatalogWorker.executor())
                 .thenCompose(prepared -> PublishedRouteComparison.sameBytes(
                         prepared.payloadSha256(), publication.payloadSha256())
                         ? CompletableFuture.completedFuture(LinkState.SAME)
                         : served.thenApplyAsync(payload -> linkState(
-                                PublishedRouteComparison.compare(prepared.payload(), payload)))
+                                PublishedRouteComparison.compare(prepared.payload(), payload)),
+                                CatalogWorker.executor())
                         .exceptionally(unverified -> LinkState.CHANGED))
                 .whenComplete((state, failure) -> runOnClient(() -> {
+                    if (!currentDetails(publication.routeId(), ticket)) return;
                     links.put(publication.routeId(), failure != null ? LinkState.NOT_LINKED : state);
-                    refreshButtons();
+                    detailText = null;
+                    if (gate.active()) refreshButtons();
                 }));
     }
 
@@ -417,10 +545,10 @@ public final class PublishedRoutesScreen extends Screen {
         return store == null ? List.of() : store.groups(publication.routeId());
     }
 
-    private static List<WaypointGroup> sources(CatalogPublication publication) {
+    private List<WaypointGroup> sources(CatalogPublication publication) {
         List<String> ids = linkedIds(publication);
-        var manager = WaypointerClient.manager();
-        if (ids.isEmpty() || manager == null) return null;
+        var manager = services.manager();
+        if (ids.isEmpty()) return null;
         List<WaypointGroup> groups = new ArrayList<>(ids.size());
         for (String id : ids) {
             WaypointGroup group = manager.get(id);
@@ -434,23 +562,82 @@ public final class PublishedRoutesScreen extends Screen {
         return publication == null ? LinkState.UNKNOWN : links.getOrDefault(publication.routeId(), LinkState.UNKNOWN);
     }
 
-
     private int visibleRows() {
         return Math.max(1, listH / ROW_H);
     }
 
-    private void addRows() {
+    /**
+     * The records or the search changed. Only the rows are swapped, so the search box keeps its
+     * caret and focus; the whole screen is rebuilt only when the layout itself changes.
+     */
+    private void listChanged() {
+        detailText = null;
+        if (!gate.active()) return;
+        if (wantsDetailOnly() != detailOnly) {
+            rebuildWidgets();
+            return;
+        }
+        String focusedRoute = getFocused() instanceof Row row ? row.publication.routeId() : null;
+        boolean openRoutesFocused = openRoutesButton != null && getFocused() == openRoutesButton;
+        for (AbstractWidget widget : listWidgets) removeWidget(widget);
+        listWidgets.clear();
+        openRoutesButton = null;
+        addListWidgets();
+        refreshHeader();
+        refreshButtons();
+        if (focusedRoute != null) {
+            for (AbstractWidget widget : listWidgets) {
+                if (widget instanceof Row row && row.publication.routeId().equals(focusedRoute)) {
+                    setFocused(row);
+                    break;
+                }
+            }
+        } else if (openRoutesFocused && openRoutesButton != null) {
+            setFocused(openRoutesButton);
+        }
+    }
+
+    private void addListWidgets() {
+        if (listH <= 0) return;
+        if (!recordsPending && !loadFailed && model.publications().isEmpty() && model.query().isBlank()) {
+            Component label = Component.translatable("waypointer.screen.published_routes.action.open_routes");
+            int w = GuiTokens.iconButtonWidth(font, label, Icons.Icon.ROUTE);
+            openRoutesButton = styledButton(listX + (listW - w) / 2, emptyStateLayout()[2], w, BTN_H,
+                    label, button -> openRoutes(), null, Icons.Icon.ROUTE);
+            addListWidget(openRoutesButton);
+        }
         List<CatalogPublication> rows = model.publications();
-        scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visibleRows())));
+        scroll.setBounds(visibleRows(), rows.size());
         for (int row = 0; row < visibleRows(); row++) {
-            int index = scroll + row;
+            int index = scroll.offset() + row;
             if (index >= rows.size()) break;
             CatalogPublication publication = rows.get(index);
             boolean selected = publication.routeId().equals(model.selectedRouteId());
             boolean nextSelected = index + 1 < rows.size()
                     && rows.get(index + 1).routeId().equals(model.selectedRouteId());
-            addRenderableWidget(new Row(listX, listY + row * ROW_H, listW, ROW_H, publication,
+            addListWidget(new Row(listX, listY + row * ROW_H, listW, ROW_H, publication,
                     selected, !selected && !nextSelected));
+        }
+    }
+
+    private void addListWidget(AbstractWidget widget) {
+        widget.setTabOrderGroup(TAB_LIST);
+        listWidgets.add(widget);
+        addRenderableWidget(widget);
+    }
+
+    /** Translated row text, built once per layout rather than once per row per frame. */
+    private record RowLabels(String otherDevice, String changed, String publicLabel, String unlistedLabel) {
+        static RowLabels create() {
+            return new RowLabels(
+                    Component.translatable("waypointer.screen.published_routes.other_device_short").getString(),
+                    Component.translatable("waypointer.screen.published_routes.link.changed_short").getString(),
+                    Component.translatable("waypointer.screen.route_publish.visibility.public").getString(),
+                    Component.translatable("waypointer.screen.route_publish.visibility.unlisted").getString());
+        }
+
+        String visibility(CatalogPublication publication) {
+            return publication.visibility() == CatalogPublishRequest.Visibility.PUBLIC ? publicLabel : unlistedLabel;
         }
     }
 
@@ -458,12 +645,17 @@ public final class PublishedRoutesScreen extends Screen {
         private final CatalogPublication publication;
         private final boolean selected;
         private final boolean divider;
+        private final String zone;
+        private final String version;
 
         Row(int x, int y, int w, int h, CatalogPublication publication, boolean selected, boolean divider) {
             super(x, y, w, h, Component.literal(publication.title()));
             this.publication = publication;
             this.selected = selected;
             this.divider = divider;
+            this.zone = Zone.fromId(publication.zoneId()).displayName();
+            this.version = Component.translatable("waypointer.screen.published_routes.version",
+                    publication.version()).getString();
         }
 
         @Override
@@ -483,35 +675,29 @@ public final class PublishedRoutesScreen extends Screen {
             int textX = x1 + GAP + ICON_SLOT + GAP, right = x2 - GAP;
 
             int chipsW = 0;
-            if (publication.fromAnotherDevice() && link(publication) != LinkState.CHANGED) {
-                String other = Component.translatable(
-                        "waypointer.screen.published_routes.other_device_short").getString();
-                chipsW = GuiTokens.chipWidth(font, other) + GAP;
-                GuiTokens.drawChip(g, font, other, right - chipsW + GAP, y1 + 4, TEXT_DIM);
+            LinkState link = link(publication);
+            if (link == LinkState.CHANGED) {
+                chipsW = GuiTokens.chipWidth(font, rowLabels.changed()) + GAP;
+                GuiTokens.drawChip(g, font, rowLabels.changed(), right - chipsW + GAP, y1 + 4, WARNING);
+            } else if (publication.fromAnotherDevice()) {
+                chipsW = GuiTokens.chipWidth(font, rowLabels.otherDevice()) + GAP;
+                GuiTokens.drawChip(g, font, rowLabels.otherDevice(), right - chipsW + GAP, y1 + 4, TEXT_DIM);
             }
-            if (link(publication) == LinkState.CHANGED) {
-                String changed = Component.translatable(
-                        "waypointer.screen.published_routes.link.changed_short").getString();
-                chipsW = GuiTokens.chipWidth(font, changed) + GAP;
-                GuiTokens.drawChip(g, font, changed, right - chipsW + GAP, y1 + 4, WARNING);
-            }
-            g.text(font, GuiTokens.ellipsize(font, publication.title(), Math.max(20, right - chipsW - textX)),
+            g.text(font, TextFit.ellipsize(font, publication.title(), Math.max(20, right - chipsW - textX)),
                     textX, y1 + 6, TEXT, false);
 
             CatalogRouteSummary live = summaries.get(publication.routeId());
-            String facts = Component.translatable("waypointer.screen.published_routes.version", publication.version())
-                    .getString() + (live == null ? "" : "  \u00b7  "
-                    + RouteCatalogScreen.installCount(live.downloads()).getString());
+            String facts = live == null ? version
+                    : version + FACT_SEPARATOR + RouteCatalogScreen.installCount(live.downloads()).getString();
             int factsW = font.width(facts);
             g.text(font, facts, right - factsW, y1 + 18, TEXT_MUTED, false);
-            String visibility = visibilityLabel(publication);
+            String visibility = rowLabels.visibility(publication);
             int chipW = GuiTokens.chipWidth(font, visibility);
             int zoneRoom = right - factsW - GAP - textX - chipW - GAP_TIGHT;
-            String zone = GuiTokens.ellipsize(font, Zone.fromId(publication.zoneId()).displayName(),
-                    Math.max(20, zoneRoom));
-            g.text(font, zone, textX, y1 + 18, ACCENT, false);
-            if (zoneRoom >= font.width(zone)) {
-                GuiTokens.drawChip(g, font, visibility, textX + font.width(zone) + GAP_TIGHT, y1 + 16,
+            String shownZone = TextFit.ellipsize(font, zone, Math.max(20, zoneRoom));
+            g.text(font, shownZone, textX, y1 + 18, ACCENT, false);
+            if (zoneRoom >= font.width(shownZone)) {
+                GuiTokens.drawChip(g, font, visibility, textX + font.width(shownZone) + GAP_TIGHT, y1 + 16,
                         visibilityColor(publication));
             }
         }
@@ -523,12 +709,17 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     private void select(String routeId) {
-        boolean changed = !routeId.equals(model.selectedRouteId());
-        model.select(routeId);
-        if (!wide) showingDetail = true;
-        if (!changed && wide) return;
+        boolean changed = model.select(routeId);
+        if (!wide) {
+            showingDetail = true;
+            if (changed) status = Component.empty();
+            rebuildWidgets();
+            return;
+        }
+        if (!changed) return;
         status = Component.empty();
-        rebuildWidgets();
+        requestPreview(model.selected());
+        listChanged();
     }
 
     private static String iconFor(CatalogPublication publication, CatalogRouteSummary live) {
@@ -539,41 +730,55 @@ public final class PublishedRoutesScreen extends Screen {
         return iconFor(publication, summaries.get(publication.routeId()));
     }
 
-    private static String visibilityLabel(CatalogPublication publication) {
-        return Component.translatable(publication.visibility() == CatalogPublishRequest.Visibility.PUBLIC
-                ? "waypointer.screen.route_publish.visibility.public"
-                : "waypointer.screen.route_publish.visibility.unlisted").getString();
-    }
-
     private static int visibilityColor(CatalogPublication publication) {
         return publication.visibility() == CatalogPublishRequest.Visibility.PUBLIC ? ACCENT : TEXT_DIM;
     }
 
+    private String publishLabelKey() {
+        LinkState state = link(model.selected());
+        return state == LinkState.NOT_LINKED || state == LinkState.MISSING
+                ? "waypointer.screen.published_routes.action.choose_routes"
+                : "waypointer.screen.published_routes.action.publish_changes";
+    }
 
     private Component publishLabel() {
-        LinkState state = link(model.selected());
-        return Component.translatable(state == LinkState.NOT_LINKED || state == LinkState.MISSING
-                ? "waypointer.screen.published_routes.action.choose_routes"
-                : "waypointer.screen.published_routes.action.publish_changes");
+        return Component.translatable(publishLabelKey());
     }
 
     private void refreshButtons() {
         CatalogPublication selected = model.selected();
         PublishedRoutesUiState.Actions actions = PublishedRoutesUiState.actions(
                 selected != null, identity != null, busy, link(selected));
-        if (copyButton != null) copyButton.active = actions.copy();
-        if (editButton != null) editButton.active = actions.edit();
-        if (deleteButton != null) deleteButton.active = actions.delete();
-        if (publishButton != null) {
-            publishButton.setMessage(GuiTokens.colored(publishLabel(), ACCENT));
-            publishButton.active = actions.publish();
+        if (copyButton == null) return;
+        copyButton.active = actions.copy();
+        editButton.active = actions.edit();
+        deleteButton.active = actions.delete();
+        String labelKey = publishLabelKey();
+        if (!labelKey.equals(publishLabelKey)) {
+            publishLabelKey = labelKey;
+            publishButton.setMessage(GuiTokens.colored(Component.translatable(labelKey), ACCENT));
         }
-        if (searchBox != null) searchBox.active = !busy;
+        publishButton.active = actions.publish();
+        searchBox.active = !busy;
+    }
+
+    /** Who these routes belong to, with the count when there is room for both. */
+    private void refreshHeader() {
+        int count = model.allPublications().size();
+        String countText = Component.translatable(count == 1
+                ? "waypointer.screen.published_routes.count.one"
+                : "waypointer.screen.published_routes.count.many", count).getString();
+        String account = RoutePublishScreen.accountLine(identity, MinecraftClientSession.INSTANCE.current())
+                .getString();
+        String text = count == 0 ? account : countText + FACT_SEPARATOR + account;
+        int headerRoom = Math.max(0, contentW - font.width(getTitle()) - GAP_SECTION);
+        if (font.width(text) > headerRoom) text = count == 0 ? account : countText;
+        header = TextFit.ellipsize(font, text, headerRoom);
     }
 
     private void copyCode() {
         CatalogPublication selected = model.selected();
-        if (selected == null || minecraft == null) return;
+        if (selected == null) return;
         boolean copied = SafeClipboard.set(UniversalShareCodec.encodeCatalogReference(selected.routeId()));
         status = Component.translatable(copied
                 ? "waypointer.screen.published_routes.status.copied_code"
@@ -585,7 +790,7 @@ public final class PublishedRoutesScreen extends Screen {
         CatalogPublication selected = model.selected();
         if (selected == null || identity == null || busy) return;
         MinecraftCompat.setScreen(minecraft, new PublishedRouteEditScreen(
-                this, catalogClient, identity, publicationRegistry, selected));
+                this, services, catalogClient, identity, publicationRegistry, selected));
     }
 
     private void publishOrChoose() {
@@ -594,15 +799,15 @@ public final class PublishedRoutesScreen extends Screen {
         LinkState state = link(selected);
         if (state == LinkState.NOT_LINKED || state == LinkState.MISSING) {
             PublishedRouteEditScreen edit = new PublishedRouteEditScreen(
-                    this, catalogClient, identity, publicationRegistry, selected);
-            new RouteReuploadScreen(edit, WaypointerClient.config(), catalogClient, identity,
+                    this, services, catalogClient, identity, publicationRegistry, selected);
+            new RouteReuploadScreen(edit, services, catalogClient, identity,
                     publicationRegistry, selected).openPicker(minecraft);
             return;
         }
         if (state != LinkState.CHANGED) return;
         List<WaypointGroup> sources = sources(selected);
         if (sources == null) return;
-        CatalogConfirmScreen.ask(this,
+        ConfirmDialogScreen.ask(this,
                 Component.translatable("waypointer.screen.published_routes.confirm_update.title"),
                 Component.translatable("waypointer.screen.published_routes.confirm_update.message",
                         selected.title(), selected.version() + 1),
@@ -619,18 +824,18 @@ public final class PublishedRoutesScreen extends Screen {
         MinecraftCompat.setScreen(minecraft, new CatalogUpdateProgressScreen(this, this, publication,
                 "publish changes",
                 (progress, bodySent) -> CompletableFuture.supplyAsync(
-                                () -> CatalogProtocol.prepareCatalogPayload(snapshots))
+                                () -> CatalogProtocol.prepareCatalogPayload(snapshots), CatalogWorker.executor())
                         .thenCompose(prepared -> CatalogPublicationManager.update(catalogClient,
                                 accountLinker, signer, publicationRegistry, publication,
                                 CatalogRouteUpdate.replacePayload(prepared.payload(), zoneId),
                                 prepared.payloadSha256(), progress, bodySent)),
-                updated -> requested.remove(publication.routeId())));
+                updated -> forgetFetched(publication.routeId())));
     }
 
     private void confirmDelete() {
         CatalogPublication selected = model.selected();
         if (selected == null || identity == null || busy) return;
-        CatalogConfirmScreen.ask(this,
+        ConfirmDialogScreen.ask(this,
                 Component.translatable("waypointer.screen.published_routes.confirm.title"),
                 Component.translatable("waypointer.screen.published_routes.confirm.message", selected.title()),
                 Component.translatable("waypointer.screen.published_routes.action.delete"),
@@ -654,68 +859,41 @@ public final class PublishedRoutesScreen extends Screen {
                     if (failure != null) {
                         status = friendlyDeleteFailure(failure);
                         statusColor = DANGER;
-                    } else {
-                        PublishedSources store = PublishedSources.active();
-                        if (store != null) store.forget(selected.routeId());
-                        refreshFromRegistry(Component.translatable(
-                                "waypointer.screen.published_routes.status.deleted"), SUCCESS);
+                        if (gate.active()) refreshButtons();
                         return;
                     }
-                    rebuildWidgets();
+                    PublishedSources store = PublishedSources.active();
+                    if (store != null) store.forget(selected.routeId());
+                    links.remove(selected.routeId());
+                    forgetFetched(selected.routeId());
+                    if (gate.active()) refreshButtons();
+                    refreshFromRegistry(Component.translatable(
+                            "waypointer.screen.published_routes.status.deleted"), SUCCESS);
                 }));
     }
 
+    /**
+     * Re-reads the records after a change made from this screen or one it opened, then asks the
+     * catalog for routes from other devices. A null message clears the status line.
+     */
     void refreshFromRegistry(Component message, int color) {
-        if (identity == null) return;
-        identity = linker().latest(identity);
-        String selected = model.selectedRouteId();
-        try {
-            model.replace(ownRecords(identity));
-        } catch (RuntimeException failure) {
-            loadFailed = true;
-            model.replace(List.of());
-        }
-        if (selected != null) model.select(selected);
-        if (model.selected() == null && !model.publications().isEmpty()) {
-            model.select(model.publications().getFirst().routeId());
-        }
-        for (CatalogPublication publication : model.publications()) {
-            requested.remove(publication.routeId());
-            fetch(publication);
-        }
-        status = message == null ? Component.empty() : message;
-        statusColor = color;
-        if (screenActive) rebuildWidgets();
-        syncFromCatalog();
+        reloadRecords(message, color, true, true);
     }
 
     private static Component friendlyDeleteFailure(Throwable failure) {
-        Throwable cause = failure;
-        while (cause instanceof CompletionException && cause.getCause() != null) cause = cause.getCause();
+        Throwable cause = CatalogErrors.unwrap(failure);
         if (cause instanceof MinecraftLinkException) return RoutePublishScreen.friendlyFailure(cause);
-        if (cause instanceof CatalogApiException api && api.status() == 429) {
+        if (cause instanceof CatalogApiException api && api.kind() == CatalogApiException.Kind.RATE_LIMITED) {
             return Component.translatable("waypointer.screen.published_routes.status.rate_limited");
         }
         return Component.translatable("waypointer.screen.published_routes.status.delete_failed");
     }
 
-
     @Override
     public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
-        g.fill(0, 0, width, height, 0x80000000);
-        g.fill(panelX, panelY, panelX + panelW, panelY + panelH, GuiTokens.panel(SURFACE));
-        int titleY = searchBox == null ? panelY + PAD_OUTER : searchBox.getY() - BTN_H - GAP;
+        Surfaces.dialog(g, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
+        int titleY = searchBox.getY() - BTN_H - GAP;
         g.text(font, getTitle(), contentX, GuiTokens.opticalTextY(titleY, BTN_H), TEXT, false);
-        String count = Component.translatable(model.publications().size() == 1
-                ? "waypointer.screen.published_routes.count.one" : "waypointer.screen.published_routes.count.many",
-                model.publications().size()).getString();
-        // Who these routes belong to, with the count when there is room for both.
-        String account = RoutePublishScreen.accountLine(identity, MinecraftClientSession.INSTANCE.current())
-                .getString();
-        String header = model.publications().isEmpty() ? account : count + "  \u00b7  " + account;
-        int headerRoom = Math.max(0, contentW - font.width(getTitle()) - GAP_SECTION);
-        if (font.width(header) > headerRoom) header = model.publications().isEmpty() ? account : count;
-        header = GuiTokens.ellipsize(font, header, headerRoom);
         g.text(font, header, contentX + contentW - font.width(header), GuiTokens.opticalTextY(titleY, BTN_H),
                 TEXT_MUTED, false);
 
@@ -729,11 +907,13 @@ public final class PublishedRoutesScreen extends Screen {
             hovered = renderDetails(g, model.selected(), mouseX, mouseY);
         }
         if (!status.getString().isBlank()) {
-            int statusX = deleteButton != null && deleteButton.visible
-                    ? contentX : contentX;
-            g.text(font, GuiTokens.ellipsize(font, status.getString(), contentW), statusX, statusY, statusColor, false);
+            g.text(font, TextFit.ellipsize(font, status.getString(), contentW), contentX, statusY, statusColor, false);
         }
         super.extractRenderState(g, mouseX, mouseY, partial);
+        // Over the rows: they are widgets, and their text stops short of the bar.
+        if (listH > 0) {
+            scroll.drawBar(g, listX + listW - 1, listY + 2, listH - 4, scroll.overBar(mouseX, mouseY));
+        }
         if (hovered != null) {
             g.setTooltipForNextFrame(font, CatalogRoutePreview.tooltip(hovered).stream()
                     .map(Component::getVisualOrderText).toList(), mouseX, mouseY);
@@ -758,7 +938,7 @@ public final class PublishedRoutesScreen extends Screen {
             int scale = block[3];
             if (block[0] >= 0) {
                 Icons.drawScaled(g, Icons.Icon.UPLOAD, listX + (listW - Icons.SIZE * scale) / 2, block[0], scale,
-                        GuiTokens.withAlpha(TEXT_DIM, 0xC0));
+                        Theme.withAlpha(TEXT_DIM, 0xC0));
             }
             drawCenteredLine(g, Component.translatable("waypointer.screen.published_routes.status.none_yet"),
                     block[1], TEXT_DIM);
@@ -778,8 +958,49 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     private void drawCenteredLine(GuiGraphicsExtractor g, Component text, int y, int color) {
-        String shown = GuiTokens.ellipsize(font, text.getString(), listW - GAP * 2);
+        String shown = TextFit.ellipsize(font, text.getString(), listW - GAP * 2);
         g.text(font, shown, listX + (listW - font.width(shown)) / 2, y, color, false);
+    }
+
+    /** The detail pane's text for one route at one width, rebuilt only when its inputs change. */
+    private record DetailText(String routeId, int version, int width, CatalogRouteSummary live, LinkState link,
+                              String zone, String visibility, String versionLabel, String factLine,
+                              int ageStart, String exactTime, Notice notice,
+                              List<FormattedCharSequence> descriptionLines, boolean descriptionEmpty) {
+        boolean matches(CatalogPublication publication, int width, CatalogRouteSummary live, LinkState link) {
+            return routeId.equals(publication.routeId()) && version == publication.version()
+                    && this.width == width && this.live == live && this.link == link;
+        }
+    }
+
+    private DetailText detailText(CatalogPublication publication, int width, int available) {
+        CatalogRouteSummary live = summaries.get(publication.routeId());
+        LinkState state = link(publication);
+        if (detailText != null && detailText.matches(publication, width, live, state)) return detailText;
+
+        String zone = TextFit.ellipsize(font, Zone.fromId(publication.zoneId()).displayName(), available / 2);
+        String versionLabel = Component.translatable("waypointer.screen.published_routes.version",
+                publication.version()).getString();
+        List<String> facts = new ArrayList<>();
+        if (live != null) {
+            facts.add(RouteCatalogScreen.waypointCount(live.waypointCount()).getString());
+            facts.add(RouteCatalogScreen.installCount(live.downloads()).getString());
+        }
+        String when = live != null && !live.updatedAt().isBlank() ? live.updatedAt() : publication.serverCreatedAt();
+        Component age = RouteCatalogScreen.ageLabel(when);
+        if (age != null) facts.add(age.getString());
+        String factLine = String.join(FACT_SEPARATOR, facts);
+        int ageStart = age == null || font.width(factLine) > available ? -1
+                : font.width(factLine) - font.width(age.getString());
+        String description = publication.description().strip();
+        List<FormattedCharSequence> lines = font.split(Component.literal(description.isEmpty()
+                ? Component.translatable("waypointer.screen.route_catalog.description.empty").getString()
+                : description), width);
+        detailText = new DetailText(publication.routeId(), publication.version(), width, live, state, zone,
+                rowLabels.visibility(publication), versionLabel, factLine, ageStart,
+                ageStart < 0 ? null : RouteCatalogScreen.exactTime(when), notice(publication, state),
+                lines, description.isEmpty());
+        return detailText;
     }
 
     private CatalogRoutePreview.Point renderDetails(GuiGraphicsExtractor g, CatalogPublication publication,
@@ -796,63 +1017,46 @@ public final class PublishedRoutesScreen extends Screen {
             return null;
         }
         int y = detailY + pad;
-        CatalogRouteSummary live = summaries.get(publication.routeId());
-        RouteIcons.slotted(g, iconFor(publication, live), left, y - 1, DETAIL_ICON, 32);
         int x = left + DETAIL_ICON + GAP;
         int available = Math.max(20, right - x);
-        g.text(font, GuiTokens.boldEllipsized(font, publication.title(), available), x, y, TEXT, false);
+        int width = right - left;
+        DetailText text = detailText(publication, width, available);
+        RouteIcons.slotted(g, iconFor(publication, text.live()), left, y - 1, DETAIL_ICON, 32);
+        g.text(font, TextFit.boldEllipsized(font, publication.title(), available), x, y, TEXT, false);
         y += LINE_H + 2;
 
-        String zone = GuiTokens.ellipsize(font, Zone.fromId(publication.zoneId()).displayName(), available / 2);
-        g.text(font, zone, x, y + 2, ACCENT, false);
-        int chipX = x + font.width(zone) + GAP;
-        chipX += GuiTokens.drawChip(g, font, visibilityLabel(publication), chipX, y, visibilityColor(publication)) + GAP_TIGHT;
-        String version = Component.translatable("waypointer.screen.published_routes.version",
-                publication.version()).getString();
-        if (chipX + GuiTokens.chipWidth(font, version) <= right) {
-            GuiTokens.drawChip(g, font, version, chipX, y, TEXT_MUTED);
+        g.text(font, text.zone(), x, y + 2, ACCENT, false);
+        int chipX = x + font.width(text.zone()) + GAP;
+        chipX += GuiTokens.drawChip(g, font, text.visibility(), chipX, y, visibilityColor(publication)) + GAP_TIGHT;
+        if (chipX + GuiTokens.chipWidth(font, text.versionLabel()) <= right) {
+            GuiTokens.drawChip(g, font, text.versionLabel(), chipX, y, TEXT_MUTED);
         }
         y += LINE_H + 2;
 
-        List<String> facts = new ArrayList<>();
-        if (live != null) {
-            facts.add(RouteCatalogScreen.waypointCount(live.waypointCount()).getString());
-            facts.add(RouteCatalogScreen.installCount(live.downloads()).getString());
-        }
-        String when = live != null && !live.updatedAt().isBlank() ? live.updatedAt() : publication.serverCreatedAt();
-        Component age = RouteCatalogScreen.ageLabel(when);
-        if (age != null) facts.add(age.getString());
-        String factLine = String.join("  \u00b7  ", facts);
-        g.text(font, GuiTokens.ellipsize(font, factLine, available), x, y + 1, TEXT_MUTED, false);
-        if (age != null && font.width(factLine) <= available && mouseY >= y && mouseY < y + 10
-                && mouseX >= x + font.width(factLine) - font.width(age) && mouseX < x + font.width(factLine)) {
-            String exact = RouteCatalogScreen.exactTime(when);
-            if (exact != null) g.setTooltipForNextFrame(font, Component.translatable(
-                    "waypointer.screen.route_catalog.updated_at", exact), mouseX, mouseY);
+        g.text(font, TextFit.ellipsize(font, text.factLine(), available), x, y + 1, TEXT_MUTED, false);
+        if (text.exactTime() != null && mouseY >= y && mouseY < y + Theme.LINE_H
+                && mouseX >= x + text.ageStart() && mouseX < x + font.width(text.factLine())) {
+            g.setTooltipForNextFrame(font, Component.translatable(
+                    "waypointer.screen.route_catalog.updated_at", text.exactTime()), mouseX, mouseY);
         }
         y = Math.max(y + LINE_H, detailY + pad + DETAIL_ICON) + GAP;
 
-        int width = right - left;
-        Notice notice = notice(publication);
-        int noticeH = notice == null ? 0 : notice.height(font, width) + GAP;
-        String description = publication.description().strip();
-        List<net.minecraft.util.FormattedCharSequence> lines = font.split(Component.literal(
-                description.isEmpty() ? Component.translatable(
-                        "waypointer.screen.route_catalog.description.empty").getString() : description), width);
-        int descriptionH = LINE_H + 2 + Math.min(lines.size(), 6) * LINE_H;
-        int mapH = Math.max(0, Math.min(260, bottom - y - noticeH - descriptionH - GAP));
+        Notice notice = text.notice();
+        int noticeH = notice.height() + GAP;
+        int descriptionH = LINE_H + 2 + Math.min(text.descriptionLines().size(), 6) * LINE_H;
+        int mapH = MathUtil.clamp(bottom - y - noticeH - descriptionH - GAP, 0, 260);
         CatalogRoutePreview.Point hovered = null;
         if (mapH >= 48) {
-            CatalogRoutePreview preview = previews.get(publication.routeId());
+            String key = versionKey(publication);
+            CatalogRoutePreview preview = previews.get(key);
             if (preview != null) {
                 hovered = preview.render(g, font, left, y, right, y + mapH, mouseX, mouseY);
             } else {
-                CatalogRoutePreview.drawPlaceholder(g, font, left, y, right, y + mapH,
-                        previewFailures.contains(publication.routeId()));
+                CatalogRoutePreview.drawPlaceholder(g, font, left, y, right, y + mapH, previewFailures.contains(key));
             }
             y += mapH + GAP;
         }
-        if (notice != null && y + noticeH - GAP <= bottom) {
+        if (y + noticeH - GAP <= bottom) {
             notice.draw(g, font, left, y, width);
             y += noticeH;
         }
@@ -860,9 +1064,10 @@ public final class PublishedRoutesScreen extends Screen {
             g.text(font, Component.translatable("waypointer.screen.route_publish.field.description"),
                     left, y, TEXT_MUTED, false);
             y += LINE_H + 2;
-            for (var line : lines) {
+            int color = text.descriptionEmpty() ? TEXT_MUTED : TEXT_DIM;
+            for (FormattedCharSequence line : text.descriptionLines()) {
                 if (y + LINE_H > bottom) break;
-                g.text(font, line, left, y, description.isEmpty() ? TEXT_MUTED : TEXT_DIM, false);
+                g.text(font, line, left, y, color, false);
                 y += LINE_H;
             }
         }
@@ -870,11 +1075,11 @@ public final class PublishedRoutesScreen extends Screen {
     }
 
     /** The link between the published route and the player's copy, with what it means for Publish changes. */
-    private record Notice(Icons.Icon icon, Component text, int color) {
-        int height(Font font, int width) {
-            return Math.max(Icons.SIZE + GAP_TIGHT * 2,
-                    Math.min(3, font.split(text, Math.max(10, width - GAP * 2 - Icons.SIZE - GAP_TIGHT)).size())
-                            * 10 + GAP_TIGHT * 2 + 1);
+    private record Notice(Icons.Icon icon, Component text, int color, int height) {
+        static Notice of(Font font, int width, Icons.Icon icon, Component text, int color) {
+            int lines = Math.min(3, font.split(text, Math.max(10, width - GAP * 2 - Icons.SIZE - GAP_TIGHT)).size());
+            return new Notice(icon, text, color,
+                    Math.max(Icons.SIZE + GAP_TIGHT * 2, lines * Theme.LINE_H + GAP_TIGHT * 2 + 1));
         }
 
         void draw(GuiGraphicsExtractor g, Font font, int x, int y, int width) {
@@ -882,44 +1087,64 @@ public final class PublishedRoutesScreen extends Screen {
         }
     }
 
-    private Notice notice(CatalogPublication publication) {
+    private Notice notice(CatalogPublication publication, LinkState state) {
+        int width = detailW - (GAP + 2) * 2;
         List<WaypointGroup> sources = sources(publication);
         String names = sources == null ? "" : String.join(", ", sources.stream().map(WaypointGroup::name).toList());
-        return switch (PublishedRoutesUiState.notice(link(publication))) {
-            case CHECKING -> new Notice(Icons.Icon.CLOCK, Component.translatable(
+        return switch (PublishedRoutesUiState.notice(state)) {
+            case CHECKING -> Notice.of(font, width, Icons.Icon.CLOCK, Component.translatable(
                     "waypointer.screen.published_routes.link.checking"), TEXT_MUTED);
-            case SAME -> new Notice(Icons.Icon.CHECK,
+            case SAME -> Notice.of(font, width, Icons.Icon.CHECK,
                     Component.translatable("waypointer.screen.published_routes.link.same", names), SUCCESS);
-            case CHANGED -> new Notice(Icons.Icon.WARNING, names.isEmpty()
+            case CHANGED -> Notice.of(font, width, Icons.Icon.WARNING, names.isEmpty()
                     ? Component.translatable("waypointer.screen.published_routes.link.changed_notice")
                     : Component.translatable("waypointer.screen.published_routes.link.changed_notice_from", names),
                     WARNING);
-            case MISSING -> new Notice(Icons.Icon.INFO,
+            case MISSING -> Notice.of(font, width, Icons.Icon.INFO,
                     Component.translatable("waypointer.screen.published_routes.link.missing"), TEXT_DIM);
-            case NOT_LINKED -> new Notice(Icons.Icon.INFO, Component.translatable(publication.fromAnotherDevice()
-                    ? "waypointer.screen.published_routes.link.other_device"
-                    : "waypointer.screen.published_routes.link.none"), TEXT_DIM);
+            case NOT_LINKED -> Notice.of(font, width, Icons.Icon.INFO, Component.translatable(
+                    publication.fromAnotherDevice()
+                            ? "waypointer.screen.published_routes.link.other_device"
+                            : "waypointer.screen.published_routes.link.none"), TEXT_DIM);
         };
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (listH > 0 && event.button() == InputCompat.MOUSE_BUTTON_LEFT) {
+            int before = scroll.offset();
+            if (scroll.pressBar(event.x(), event.y())) {
+                if (scroll.offset() != before) listChanged();
+                return true;
+            }
+        }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        int before = scroll.offset();
+        if (scroll.dragBar(event.y())) {
+            // The rows are widgets for the rows in view, so a new offset swaps them, as the wheel does.
+            if (scroll.offset() != before) listChanged();
+            return true;
+        }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (scroll.releaseBar()) return true;
+        return super.mouseReleased(event);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double horizontal, double vertical) {
         if (mouseX >= listX && mouseX < listX + listW && mouseY >= listY && mouseY < listY + listH) {
-            int max = Math.max(0, model.publications().size() - visibleRows());
-            int next = Math.max(0, Math.min(max, scroll - (int) Math.signum(vertical)));
-            if (next != scroll) {
-                scroll = next;
-                rebuildWidgets();
-            }
+            if (scroll.scroll(vertical, 1)) listChanged();
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, horizontal, vertical);
-    }
-
-    @Override
-    public void tick() {
-        super.tick();
-        refreshButtons();
     }
 
     @Override
@@ -930,7 +1155,7 @@ public final class PublishedRoutesScreen extends Screen {
 
     @Override
     public void removed() {
-        screenActive = false;
+        gate.deactivate();
         super.removed();
     }
 
@@ -939,9 +1164,8 @@ public final class PublishedRoutesScreen extends Screen {
         return false;
     }
 
-    private void runOnClient(Runnable action) {
-        Minecraft client = minecraft == null ? Minecraft.getInstance() : minecraft;
-        client.execute(action);
+    private static void runOnClient(Runnable action) {
+        Minecraft.getInstance().execute(action);
     }
 
     private record Loaded(PublisherIdentity identity, List<CatalogPublication> publications) {}

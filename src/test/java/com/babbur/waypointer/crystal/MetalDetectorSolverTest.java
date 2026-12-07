@@ -2,6 +2,8 @@ package com.babbur.waypointer.crystal;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,6 +19,20 @@ class MetalDetectorSolverTest {
         assertTrue(solver.candidates().isEmpty());
         solver.accept(CENTRE, 663, 79, 426, 1, List.of(), position.stableAt(663, 79, 426));
         assertEquals(List.of(new CrystalHollowsPosition(662, 78, 426)), solver.candidates());
+    }
+
+    @Test
+    void visibleChestsAreOnlyLookedUpForAReadingThatIsUsed() {
+        var solver = new MetalDetectorSolver();
+        var lookups = new AtomicInteger();
+        Supplier<List<CrystalHollowsPosition>> chests = () -> {
+            lookups.incrementAndGet();
+            return List.of();
+        };
+        solver.accept(CENTRE, 663, 79, 426, 1, chests, false);
+        assertEquals(0, lookups.get(), "a reading taken while moving is dropped");
+        solver.accept(CENTRE, 663, 79, 426, 1, chests, false);
+        assertEquals(1, lookups.get());
     }
 
     @Test

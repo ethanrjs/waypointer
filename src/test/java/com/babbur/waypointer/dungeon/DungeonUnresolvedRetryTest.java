@@ -55,6 +55,23 @@ class DungeonUnresolvedRetryTest {
         assertTrue(lookup.calls > firstAttemptCalls);
     }
 
+    @Test
+    void onlyAChunkHoldingOneOfTheRoomsCornersRetriesEarly() {
+        DungeonRoomResolver resolver = resolverWithQueuedRoom();
+        CountingLookup lookup = new CountingLookup();
+
+        resolver.retry(lookup, 0);
+        int firstAttemptCalls = lookup.calls;
+
+        resolver.requestRetryForChunk(5, 5);
+        resolver.retry(lookup, 1);
+        assertEquals(firstAttemptCalls, lookup.calls);
+
+        resolver.requestRetryForChunk(1, 0);
+        resolver.retry(lookup, 1);
+        assertTrue(lookup.calls > firstAttemptCalls);
+    }
+
     private static DungeonRoomResolver resolverWithQueuedRoom() {
         DungeonRoomResolver resolver = new DungeonRoomResolver();
         DungeonRoomCatalogEntry definition = new DungeonRoomCatalogEntry(

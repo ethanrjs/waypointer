@@ -57,6 +57,9 @@ public final class CompassTrail {
             finishAfterTimeout();
             return;
         }
+        // A particle without a real position would otherwise become the trail's first point.
+        if (!Double.isFinite(particle.x()) || !Double.isFinite(particle.y())
+                || !Double.isFinite(particle.z())) return;
         if (state == State.WAITING_FIRST) {
             if (particle.distanceTo(usePosition) > MAX_FIRST_DISTANCE) return;
             first = particle;

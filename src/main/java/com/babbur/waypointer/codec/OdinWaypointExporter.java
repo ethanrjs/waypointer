@@ -8,16 +8,13 @@ import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.zip.GZIPOutputStream;
+import java.util.regex.Pattern;
 
 final class OdinWaypointExporter {
 
@@ -29,6 +26,7 @@ final class OdinWaypointExporter {
     private static final List<String> F7_PHASES = List.of(
             "F7_MAXOR", "F7_STORM", "F7_TERMINALS", "F7_GOLDOR", "F7_NECRON", "F7_CLEARED");
     private static final double MAX_RADIUS = 10.0;
+    private static final Pattern AMPERSAND_CODE = Pattern.compile("&(?=[0-9a-fk-orA-FK-OR])");
 
     static {
         OdinWaypointImporter.ISLANDS.forEach((island, zone) -> AREA_BY_ZONE.put(zone, "ISLAND_" + island));
@@ -83,7 +81,7 @@ final class OdinWaypointExporter {
         }
         JsonObject root = new JsonObject();
         rooms.forEach(root::add);
-        return Base64.getEncoder().encodeToString(gzip(root.toString()));
+        return Base64.getEncoder().encodeToString(Compression.gzip(root.toString()));
     }
 
     private static String roomName(WaypointGroup group) {
@@ -146,9 +144,9 @@ final class OdinWaypointExporter {
         if (island != null) return List.of(island);
         if (zone.startsWith("mineshaft")) return List.of("ISLAND_Mineshaft");
         if (zone.equals("kuudra")) return KUUDRA_TIERS;
-        if (zone.length() == "dungeon_f1".length() && (zone.startsWith("dungeon_f") || zone.startsWith("dungeon_m"))) {
-            int floor = zone.charAt(zone.length() - 1) - '0';
-            if (floor >= 1 && floor <= 5) return List.of("FLOOR_" + floor);
+        int floor = Zone.catacombsFloorNumber(zone);
+        if (floor > 0) {
+            if (floor <= 5) return List.of("FLOOR_" + floor);
             if (floor == 6) return F6_PHASES;
             if (floor == 7) return F7_PHASES;
         }
@@ -165,21 +163,11 @@ final class OdinWaypointExporter {
 
     private static String label(Waypoint waypoint, WaypointCodec.Options opts) {
         if (!opts.includeNames || !waypoint.hasName()) return "";
-        return waypoint.name().replaceAll("&(?=[0-9a-fk-orA-FK-OR])", "§");
+        return AMPERSAND_CODE.matcher(waypoint.name()).replaceAll("§");
     }
 
     private static String color(Waypoint waypoint, WaypointCodec.Options opts) {
         int rgb = opts.includeColors ? waypoint.color() & 0xFFFFFF : Waypoint.DEFAULT_COLOR & 0xFFFFFF;
         return String.format(Locale.ROOT, "#%06XFF", rgb);
-    }
-
-    private static byte[] gzip(String text) {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (GZIPOutputStream gz = new GZIPOutputStream(out)) {
-            gz.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new IllegalStateException("Odin export failed", e);
-        }
-        return out.toByteArray();
     }
 }

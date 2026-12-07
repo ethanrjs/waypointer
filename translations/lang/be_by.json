@@ -60,7 +60,6 @@
   "waypointer.screen.appearance.inherit": "Успадкаваць",
   "waypointer.screen.appearance.inherit.tooltip": "Зададзена тут. Націсніце, каб выкарыстаць %1$s з %2$s.",
   "waypointer.screen.appearance.reset": "Скінуць выгляд",
-  "waypointer.screen.appearance.reset.confirm": "Націсніце яшчэ раз, каб скінуць",
   "waypointer.screen.appearance.editing": "Рэдагаванне: %s",
   "waypointer.screen.appearance.everywhere": "Усюды",
   "waypointer.screen.appearance.set_count": "зададзена: %s",

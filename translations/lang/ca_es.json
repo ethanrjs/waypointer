@@ -58,7 +58,6 @@
   "waypointer.screen.appearance.inherit": "Hereta",
   "waypointer.screen.appearance.inherit.tooltip": "Definit aquí. Fes clic per usar %1$s de %2$s.",
   "waypointer.screen.appearance.reset": "Restableix l'aparença",
-  "waypointer.screen.appearance.reset.confirm": "Torna a fer clic per restablir",
   "waypointer.screen.appearance.editing": "Editant: %s",
   "waypointer.screen.appearance.everywhere": "Arreu",
   "waypointer.screen.appearance.set_count": "%s definits",

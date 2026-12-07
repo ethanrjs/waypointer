@@ -52,7 +52,6 @@
   "waypointer.screen.appearance.inherit": "Inherit the Booty",
   "waypointer.screen.appearance.inherit.tooltip": "Set here. Click to take %1$s from %2$s.",
   "waypointer.screen.appearance.reset": "Strip the Rig",
-  "waypointer.screen.appearance.reset.confirm": "Click again to strip it",
   "waypointer.screen.appearance.editing": "Scribblin': %s",
   "waypointer.screen.appearance.everywhere": "All Seas",
   "waypointer.screen.appearance.zones_override": "%s waters change this",

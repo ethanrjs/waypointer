@@ -16,9 +16,7 @@
       "crypts": 34,
       "coreHashes": [
         518379920
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "altar",
@@ -31,9 +29,7 @@
         1591923028,
         1958840063,
         -1927723170
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "andesite",
@@ -43,9 +39,7 @@
       "secrets": 2,
       "coreHashes": [
         -1701988142
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "archway",
@@ -57,9 +51,7 @@
       "coreHashes": [
         259768244,
         1440685825
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "arrow-trap",
@@ -70,9 +62,7 @@
       "crypts": 1,
       "coreHashes": [
         313879976
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "atlas",
@@ -86,9 +76,7 @@
         1910997131,
         740650704,
         -2080722918
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "balcony",
@@ -99,9 +87,7 @@
       "coreHashes": [
         1765345183,
         2133731337
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "banners",
@@ -112,9 +98,7 @@
       "crypts": 1,
       "coreHashes": [
         -1092023380
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "basement",
@@ -124,9 +108,7 @@
       "secrets": 1,
       "coreHashes": [
         1491050733
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "beams",
@@ -137,9 +119,7 @@
       "crypts": 2,
       "coreHashes": [
         -1764045332
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "big-red-flag",
@@ -150,9 +130,7 @@
       "crypts": 1,
       "coreHashes": [
         -807913351
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "black-flag",
@@ -163,9 +141,7 @@
       "crypts": 1,
       "coreHashes": [
         -1779299819
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "blood",
@@ -176,9 +152,7 @@
       "coreHashes": [
         1898104308,
         698844034
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "blue-skulls",
@@ -189,9 +163,7 @@
       "crypts": 4,
       "coreHashes": [
         -1410316771
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "boulder",
@@ -204,9 +176,7 @@
         1047612794,
         1280589896,
         -609854937
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "bridges",
@@ -218,9 +188,7 @@
       "coreHashes": [
         1024359556,
         454887921
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "buttons",
@@ -235,9 +203,7 @@
         -1578136054,
         1033549564,
         112871973
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "cage",
@@ -247,9 +213,7 @@
       "secrets": 1,
       "coreHashes": [
         -407233803
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "cages",
@@ -259,9 +223,7 @@
       "secrets": 2,
       "coreHashes": [
         -1164795630
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "carpets",
@@ -273,9 +235,7 @@
       "coreHashes": [
         238642395,
         -76292695
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "cathedral",
@@ -289,9 +249,7 @@
         -1999467696,
         950592972,
         -508170344
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "catwalk",
@@ -304,9 +262,7 @@
         -1556782371,
         -2024953154,
         1179970013
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "cell",
@@ -316,9 +272,7 @@
       "secrets": 1,
       "coreHashes": [
         1560740373
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "chains",
@@ -328,9 +282,7 @@
       "secrets": 2,
       "coreHashes": [
         -448181487
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "chambers",
@@ -343,9 +295,7 @@
         -27291325,
         -2119802509,
         -546080393
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "cobble-wall-pillar",
@@ -356,9 +306,7 @@
       "crypts": 1,
       "coreHashes": [
         -170648742
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "creeper-beams",
@@ -370,9 +318,7 @@
         1264110624,
         866773091,
         -1655263707
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "criss-cross",
@@ -383,9 +329,7 @@
       "crypts": 6,
       "coreHashes": [
         -1879625096
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "crypt",
@@ -397,9 +341,7 @@
       "coreHashes": [
         1113194131,
         1376295224
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "deathmite",
@@ -412,9 +354,7 @@
         706341009,
         2089865315,
         -414187054
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "default",
@@ -425,9 +365,7 @@
       "coreHashes": [
         -1637527174,
         -1199831932
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "diagonal",
@@ -440,9 +378,7 @@
         516895741,
         476976104,
         -959823640
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "dino-site",
@@ -455,9 +391,7 @@
         -678116754,
         -970680134,
         1735273877
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "dip",
@@ -468,9 +402,7 @@
       "crypts": 3,
       "coreHashes": [
         -1373895553
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "dome",
@@ -482,9 +414,7 @@
       "coreHashes": [
         -1468156116,
         291108944
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "doors",
@@ -496,9 +426,7 @@
       "coreHashes": [
         -811830702,
         551939185
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "double-diamond",
@@ -508,9 +436,7 @@
       "secrets": 3,
       "coreHashes": [
         1857926981
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "dragon",
@@ -520,9 +446,7 @@
       "secrets": 0,
       "coreHashes": [
         -1334473473
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "drop",
@@ -533,9 +457,7 @@
       "crypts": 6,
       "coreHashes": [
         -1779237820
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "dueces",
@@ -547,9 +469,7 @@
       "trappedChests": 1,
       "coreHashes": [
         -697416341
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "duncan",
@@ -559,9 +479,7 @@
       "secrets": 1,
       "coreHashes": [
         -1999038851
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "end",
@@ -572,9 +490,7 @@
       "crypts": 1,
       "coreHashes": [
         -531914593
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "entrance",
@@ -586,9 +502,7 @@
         -16485885,
         -47045487,
         77375583
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "fairy",
@@ -598,9 +512,7 @@
       "secrets": 0,
       "coreHashes": [
         -645035252
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "flags",
@@ -614,9 +526,7 @@
         -611463932,
         -2069105515,
         908422074
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "gold",
@@ -627,9 +537,7 @@
       "coreHashes": [
         992885012,
         35550104
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "golden-oasis",
@@ -640,9 +548,7 @@
       "crypts": 1,
       "coreHashes": [
         178277726
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "grand-library",
@@ -654,9 +560,7 @@
       "coreHashes": [
         -1142842273,
         648931278
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "granite",
@@ -666,9 +570,7 @@
       "secrets": 2,
       "coreHashes": [
         -41110951
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "grass-ruin",
@@ -682,9 +584,7 @@
         438605094,
         2015882449,
         -1847986179
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "gravel",
@@ -698,9 +598,7 @@
         -558347945,
         1422441247,
         244770880
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "hall",
@@ -710,9 +608,7 @@
       "secrets": 0,
       "coreHashes": [
         -442394410
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "hallway",
@@ -726,9 +622,7 @@
         1051405699,
         -1454277723,
         1020848351
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "higher-blaze",
@@ -739,9 +633,7 @@
       "coreHashes": [
         -1752027278,
         -1477567187
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "ice-fill",
@@ -753,9 +645,7 @@
         -1871216735,
         72131612,
         -1404774853
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "ice-path",
@@ -765,9 +655,7 @@
       "secrets": 0,
       "coreHashes": [
         -145184586
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "jumping-skulls",
@@ -777,9 +665,7 @@
       "secrets": 1,
       "coreHashes": [
         205151025
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "king-midas",
@@ -790,9 +676,7 @@
       "crypts": 1,
       "coreHashes": [
         -1916395486
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "knight",
@@ -802,9 +686,7 @@
       "secrets": 3,
       "coreHashes": [
         -1519890056
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "lava-pit",
@@ -814,9 +696,7 @@
       "secrets": 3,
       "coreHashes": [
         -695235565
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "lava-ravine",
@@ -829,9 +709,7 @@
         1131013667,
         2036450719,
         -854539536
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "layers",
@@ -844,9 +722,7 @@
         -923498250,
         161195688,
         -91111782
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "leaves",
@@ -857,9 +733,7 @@
       "crypts": 1,
       "coreHashes": [
         643669164
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "locked-away",
@@ -870,9 +744,7 @@
       "crypts": 1,
       "coreHashes": [
         706748439
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "logs",
@@ -882,9 +754,7 @@
       "secrets": 4,
       "coreHashes": [
         1783642819
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "long-hall",
@@ -895,9 +765,7 @@
       "crypts": 3,
       "coreHashes": [
         587195362
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "lots-of-floors",
@@ -908,9 +776,7 @@
       "crypts": 1,
       "coreHashes": [
         -1112550874
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "lower-blaze",
@@ -921,9 +787,7 @@
       "coreHashes": [
         -441650545,
         911747293
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mage",
@@ -934,9 +798,7 @@
       "coreHashes": [
         1475692888,
         925853313
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "market",
@@ -949,9 +811,7 @@
         945592478,
         -1882970229,
         300771790
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "melon",
@@ -964,9 +824,7 @@
         -1164821574,
         578838281,
         -1740446783
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mines",
@@ -980,9 +838,7 @@
         1905421134,
         -1565557409,
         -892257050
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "trinity",
@@ -993,9 +849,7 @@
       "crypts": 3,
       "coreHashes": [
         302128578
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mirror",
@@ -1005,9 +859,7 @@
       "secrets": 1,
       "coreHashes": [
         76347246
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mossy",
@@ -1021,9 +873,7 @@
         705890228,
         1402530236,
         -408036566
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "multicolored",
@@ -1033,9 +883,7 @@
       "secrets": 1,
       "coreHashes": [
         -543960045
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mural",
@@ -1045,9 +893,7 @@
       "secrets": 1,
       "coreHashes": [
         -743021993
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "museum",
@@ -1061,9 +907,7 @@
         1250712883,
         898168212,
         -95130049
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "mushroom",
@@ -1073,9 +917,7 @@
       "secrets": 1,
       "coreHashes": [
         1461632797
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "new-trap",
@@ -1090,9 +932,7 @@
         1043953833,
         -686376510,
         1851993785
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "old-trap",
@@ -1104,9 +944,7 @@
       "coreHashes": [
         1590699551,
         -85564220
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "overgrown",
@@ -1116,9 +954,7 @@
       "secrets": 3,
       "coreHashes": [
         -726297434
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "overgrown-chains",
@@ -1129,9 +965,7 @@
       "crypts": 1,
       "coreHashes": [
         95969553
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "painting",
@@ -1141,9 +975,7 @@
       "secrets": 2,
       "coreHashes": [
         -725718835
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "pedestal",
@@ -1155,9 +987,7 @@
       "coreHashes": [
         -1792508076,
         1549240174
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "perch",
@@ -1168,9 +998,7 @@
       "crypts": 1,
       "coreHashes": [
         -444976906
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "pipes",
@@ -1184,9 +1012,7 @@
         1942538809,
         -1208278490,
         1917735700
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "pirate",
@@ -1199,9 +1025,7 @@
         884966227,
         252263088,
         2061161472
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "pit",
@@ -1216,9 +1040,7 @@
         419868305,
         968300381,
         634229450
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "pressure-plates",
@@ -1231,9 +1053,7 @@
         763731417,
         -2105744124,
         2023286596
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "prison-cell",
@@ -1244,9 +1064,7 @@
       "crypts": 1,
       "coreHashes": [
         845343581
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "purple-flags",
@@ -1258,9 +1076,7 @@
       "coreHashes": [
         1500789482,
         664490773
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "quad-lava",
@@ -1270,9 +1086,7 @@
       "secrets": 2,
       "coreHashes": [
         1865354448
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "quartz-knight",
@@ -1286,9 +1100,7 @@
         -22728251,
         -1420471034,
         -215394360
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "quiz",
@@ -1299,9 +1111,7 @@
       "coreHashes": [
         -1517679865,
         127714189
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "raccoon",
@@ -1312,9 +1122,7 @@
       "crypts": 2,
       "coreHashes": [
         -1723880923
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "rail-track",
@@ -1325,9 +1133,7 @@
       "crypts": 3,
       "coreHashes": [
         -1362847550
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "rails",
@@ -1341,9 +1147,7 @@
         497837740,
         -1272603595,
         -1882412922
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "rare-carpets",
@@ -1353,9 +1157,7 @@
       "secrets": 1,
       "coreHashes": [
         1613728006
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "rare-overgrown",
@@ -1365,9 +1167,7 @@
       "secrets": 3,
       "coreHashes": [
         -1907291752
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "rare-pillars",
@@ -1377,9 +1177,7 @@
       "secrets": 1,
       "coreHashes": [
         -609209015
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "red-blue",
@@ -1393,9 +1191,7 @@
         -443330283,
         -362002608,
         -608091458
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "red-green",
@@ -1406,9 +1202,7 @@
       "crypts": 2,
       "coreHashes": [
         -1800029469
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "redstone-crypt",
@@ -1421,9 +1215,7 @@
         1446016334,
         -889320918,
         -1978791555
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "redstone-key",
@@ -1436,9 +1228,7 @@
       "coreHashes": [
         684588480,
         -1986945620
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "redstone-warrior",
@@ -1450,9 +1240,7 @@
       "coreHashes": [
         217300640,
         -380862700
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "ritual",
@@ -1463,9 +1251,7 @@
       "crypts": 1,
       "coreHashes": [
         -610787478
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "sand-dragon",
@@ -1476,9 +1262,7 @@
       "crypts": 1,
       "coreHashes": [
         1781758146
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "sarcophagus",
@@ -1490,9 +1274,7 @@
       "coreHashes": [
         -1167774036,
         -771559429
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "scaffolding",
@@ -1503,9 +1285,7 @@
       "coreHashes": [
         -2146618657,
         -2091078305
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "shadow-assassin",
@@ -1516,9 +1296,7 @@
       "crypts": 2,
       "coreHashes": [
         397211721
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "silver-sword",
@@ -1528,9 +1306,7 @@
       "secrets": 1,
       "coreHashes": [
         -1899702429
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "skull",
@@ -1541,9 +1317,7 @@
       "coreHashes": [
         -1554372511,
         80464378
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "slabs",
@@ -1554,9 +1328,7 @@
       "crypts": 2,
       "coreHashes": [
         568922940
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "slime",
@@ -1570,9 +1342,7 @@
         419670099,
         136252599,
         878407749
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "sloth",
@@ -1583,9 +1353,7 @@
       "crypts": 1,
       "coreHashes": [
         -566399217
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "small-stairs",
@@ -1596,9 +1364,7 @@
       "crypts": 1,
       "coreHashes": [
         -998001944
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "small-waterfall",
@@ -1609,9 +1375,7 @@
       "crypts": 5,
       "coreHashes": [
         -1188349447
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "spider",
@@ -1624,9 +1388,7 @@
         -716030238,
         -1647063650,
         -40178107
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "spikes",
@@ -1637,9 +1399,7 @@
       "crypts": 2,
       "coreHashes": [
         1484939648
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "staircase",
@@ -1650,9 +1410,7 @@
       "crypts": 2,
       "coreHashes": [
         -151940807
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "stairs",
@@ -1666,9 +1424,7 @@
         1758646790,
         -265444784,
         -2033694003
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "steps",
@@ -1680,9 +1436,7 @@
       "coreHashes": [
         755816704,
         -340486787
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "stone-window",
@@ -1693,9 +1447,7 @@
       "crypts": 1,
       "coreHashes": [
         -1740718028
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "supertall",
@@ -1709,9 +1461,7 @@
         1395242314,
         -1760780706,
         -1867603567
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "teleport-maze",
@@ -1721,9 +1471,7 @@
       "secrets": 0,
       "coreHashes": [
         799715466
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "temple",
@@ -1733,9 +1481,7 @@
       "secrets": 3,
       "coreHashes": [
         1575914755
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "three-floors",
@@ -1745,9 +1491,7 @@
       "secrets": 1,
       "coreHashes": [
         -1444508608
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "three-weirdos",
@@ -1757,9 +1501,7 @@
       "secrets": 0,
       "coreHashes": [
         -2056613688
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "tic-tac-toe",
@@ -1770,9 +1512,7 @@
       "coreHashes": [
         -738945309,
         29612250
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "tombstone",
@@ -1782,9 +1522,7 @@
       "secrets": 2,
       "coreHashes": [
         535698739
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "tomioka",
@@ -1794,9 +1532,7 @@
       "secrets": 0,
       "coreHashes": [
         -1191537425
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "vinny-8-ball",
@@ -1806,9 +1542,7 @@
       "secrets": 1,
       "coreHashes": [
         872815555
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "water",
@@ -1818,9 +1552,7 @@
       "secrets": 2,
       "coreHashes": [
         -333637832
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "water-board",
@@ -1832,9 +1564,7 @@
         379499781,
         -1229365170,
         -589525429
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "waterfall",
@@ -1848,9 +1578,7 @@
         228212335,
         -1682661340,
         520419865
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "well",
@@ -1863,9 +1591,7 @@
         629394370,
         1261773246,
         1276013917
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "withermancer",
@@ -1878,9 +1604,7 @@
         902780459,
         1963543962,
         1140917779
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "wizard",
@@ -1893,9 +1617,7 @@
         -1164862049,
         222124420,
         926568393
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     },
     {
       "id": "zodd",
@@ -1906,9 +1628,7 @@
       "crypts": 1,
       "coreHashes": [
         -1403940419
-      ],
-      "fingerprints": [],
-      "waypoints": []
+      ]
     }
   ]
 }

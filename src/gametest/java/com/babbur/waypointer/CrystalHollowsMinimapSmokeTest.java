@@ -3,7 +3,13 @@ package com.babbur.waypointer;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.core.ActiveGroupManager;
-import com.babbur.waypointer.crystal.*;
+import com.babbur.waypointer.crystal.CrystalHollowsGeometry;
+import com.babbur.waypointer.crystal.CrystalHollowsMinimap;
+import com.babbur.waypointer.crystal.CrystalHollowsMinimapLayout;
+import com.babbur.waypointer.crystal.CrystalHollowsStructure;
+import com.babbur.waypointer.crystal.CrystalHollowsTracker;
+import com.babbur.waypointer.crystal.SightingConfidence;
+import com.babbur.waypointer.crystal.StructureSighting;
 import com.babbur.waypointer.screen.CrystalHollowsMinimapEditorScreen;
 import java.util.List;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
@@ -116,7 +122,7 @@ final class CrystalHollowsMinimapSmokeTest {
                 MinecraftCompat.setScreen(client, chat);
             });
             context.waitTicks(2);
-            context.takeScreenshot("synthetic-minimap-chat-open");
+            SmokeChecks.screenshot(context, "synthetic-minimap-chat-open");
         } finally {
             context.runOnClient(client -> {
                 gameplayMinimap = null;
@@ -143,7 +149,7 @@ final class CrystalHollowsMinimapSmokeTest {
                     client.font.width(net.minecraft.network.chat.Component.translatable("waypointer.crystal.minimap.title")));
             return frames;
         });
-        context.takeScreenshot(name);
+        SmokeChecks.screenshot(context, name);
         if (context.computeOnClient(client -> frames) <= before) {
             throw new AssertionError("Synthetic minimap screenshot never ran the gameplay HUD callback");
         }
@@ -158,7 +164,7 @@ final class CrystalHollowsMinimapSmokeTest {
                 scene = null;
                 client.options.guiScale().set(2);
                 client.resizeGui();
-                var editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config);
+                var editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config, GameTestServices.live().crystalHollowsTracker());
                 MinecraftCompat.setScreen(client, editor);
                 scrollEditor(editor, 1);
                 assertDraft(editor, "scale", 1.05);
@@ -167,7 +173,7 @@ final class CrystalHollowsMinimapSmokeTest {
                 assertPlacement(config, 1, 0, 0, false);
                 if (MinecraftCompat.screen(client) != previousScreen) throw new AssertionError("Cancel did not return to parent");
 
-                editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config);
+                editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config, GameTestServices.live().crystalHollowsTracker());
                 MinecraftCompat.setScreen(client, editor);
                 scrollEditor(editor, 1);
                 var layout = editorLayout(editor);
@@ -184,7 +190,7 @@ final class CrystalHollowsMinimapSmokeTest {
                 assertPlacement(config, 1, 0, 0, false);
             });
             context.waitTicks(2);
-            context.takeScreenshot("minimap-editor-snapped-guides-gui2");
+            SmokeChecks.screenshot(context, "minimap-editor-snapped-guides-gui2");
             context.runOnClient(client -> {
                 var editor = (CrystalHollowsMinimapEditorScreen) MinecraftCompat.screen(client);
                 var layout = editorLayout(editor);
@@ -197,7 +203,7 @@ final class CrystalHollowsMinimapSmokeTest {
 
                 client.options.guiScale().set(4);
                 client.resizeGui();
-                editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config);
+                editor = new CrystalHollowsMinimapEditorScreen(previousScreen, config, GameTestServices.live().crystalHollowsTracker());
                 MinecraftCompat.setScreen(client, editor);
                 for (int step = 0; step < 11; step++) scrollEditor(editor, -1);
                 assertDraft(editor, "scale", 0.5);
@@ -206,7 +212,7 @@ final class CrystalHollowsMinimapSmokeTest {
                 assertPlacement(config, 1.05, 0.5, 0.5, true);
             });
             context.waitTicks(2);
-            context.takeScreenshot("minimap-editor-half-scale-gui4");
+            SmokeChecks.screenshot(context, "minimap-editor-half-scale-gui4");
             context.runOnClient(client -> {
                 var editor = (CrystalHollowsMinimapEditorScreen) MinecraftCompat.screen(client);
                 clickEditorButton(editor, "waypointer.minimap.editor.reset");

@@ -1,5 +1,8 @@
 package com.babbur.waypointer.codec;
 
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.config.V10ConfigBodyCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.config.WaypointerConfigCodec;
@@ -271,7 +274,22 @@ class V10ConfigCodecTest {
 
     private static WaypointerConfig heavyConfig() {
         WaypointerConfig config = codeBaseline();
+        WaypointerConfig before = codeBaseline();
         config.disableAllSettings();
+        // The vector is shared with other implementations and predates Disable All turning these off.
+        config.setShowLabels(before.showLabels());
+        config.setNumberUnnamedWaypoints(before.numberUnnamedWaypoints());
+        config.setLabelColorForAllText(before.labelColorForAllText());
+        config.setInWorldLabels(before.inWorldLabels());
+        config.setInWorldTracers(before.inWorldTracers());
+        config.setShareCodesWithoutAngleBrackets(before.shareCodesWithoutAngleBrackets());
+        config.setShowRouteIdsInMenus(before.showRouteIdsInMenus());
+        config.setRoutesFollowDefaultReachRadius(before.routesFollowDefaultReachRadius());
+        config.setDetectHudCaching(before.detectHudCaching());
+        for (var structure : com.babbur.waypointer.crystal.CrystalHollowsStructure.values()) {
+            config.setCrystalHollowsDetectionEnabled(structure.id(),
+                    before.crystalHollowsDetectionEnabled(structure.id()));
+        }
 
         config.setCoordinateShareHelper(true);
         config.setCrystalHollowsMinimapLabels(true);
@@ -314,7 +332,7 @@ class V10ConfigCodecTest {
         config.setImportedRouteDefaultColor(0x334455);
         config.setSequencePreviousWaypointCount(11);
         config.setSequenceNextWaypointCount(13);
-        config.setTempDefaultMode(Waypoint.TEMP_TIME);
+        config.setTempDefaultMode(TempMode.TIME.code());
         config.setTempDefaultDurationSec(43_210);
         config.setShowRouteProgress(true);
         config.setShowRouteLines(true);

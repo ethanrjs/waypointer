@@ -1,7 +1,6 @@
 package com.babbur.waypointer.core;
 
 import com.babbur.waypointer.crystal.CrystalHollowsStructureFolder;
-import com.babbur.waypointer.dungeon.data.DungeonRoomData;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -17,18 +16,26 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.function.Predicate;
 
 public final class ActiveGroupManager {
+
+    /** Starts the ID of each zone's temporary route, which holds that zone's temporary waypoints. */
+    private static final String TEMP_GROUP_PREFIX = "temp::";
 
     private final Map<String, WaypointGroup> byId = new LinkedHashMap<>();
     private final Map<String, Integer> routeNumberHighWatermarks = new LinkedHashMap<>();
     private final Collection<WaypointGroup> allGroupsView = Collections.unmodifiableCollection(byId.values());
     private final Map<String, RouteFolder> foldersById = new LinkedHashMap<>();
     private final Map<String, String> folderIdByGroupId = new LinkedHashMap<>();
+    /** Where the player is, as the location sources report it. */
+    private Zone locationZone;
+    /** The dungeon room the player stands in, laid over {@link #locationZone}; null outside a room. */
+    private Zone dungeonRoom;
+    /** {@link #dungeonRoom} when there is one, else {@link #locationZone}: the zone routes show for. */
     private Zone currentZone;
     private final List<Consumer<Zone>> zoneListeners = new ArrayList<>();
+    private final List<Consumer<Zone>> dungeonRoomListeners = new ArrayList<>();
     private String focusedTempGroupId;
     private String focusedAuthoringGroupId;
     private String isolatedEditingGroupId;
@@ -38,15 +45,58 @@ public final class ActiveGroupManager {
 
     private final List<Runnable> dataListeners = new ArrayList<>();
     private final List<Runnable> persistentDataListeners = new ArrayList<>();
-    private static final Pattern USERNAME_TOKEN = Pattern.compile("\\b[A-Za-z0-9_]{3,16}\\b");
-    private static final Pattern BRACKETED_PREFIX = Pattern.compile("\\[[^\\]]*\\]");
 
     private List<WaypointGroup> cachedActive;
     private boolean inDungeonBoss;
     private boolean waypointsHidden;
+    private RouteNamer routeNamer = RouteNamer.ENGLISH;
+    private Predicate<String> dungeonRoomZone = zoneId -> false;
+    /** Groups or folders were added, removed or reordered since route numbers and folders were last checked. */
+    private boolean membershipChanged = true;
+    /** Sum of the groups' structure versions when they were last checked; versions only grow. */
+    private long checkedStructureVersions = Long.MIN_VALUE;
 
+    /** Names for the routes the manager creates itself; the client supplies translated ones. */
+    public interface RouteNamer {
+        RouteNamer ENGLISH = new RouteNamer() {
+            @Override
+            public String newRoute(Zone zone) {
+                return "Route -- " + zone.displayName().toLowerCase(Locale.ROOT);
+            }
+
+            @Override
+            public String temporary() {
+                return "Temporary";
+            }
+        };
+
+        String newRoute(Zone zone);
+
+        String temporary();
+    }
+
+    public void setRouteNamer(RouteNamer namer) {
+        routeNamer = namer == null ? RouteNamer.ENGLISH : namer;
+    }
+
+    /** Which zone ids are dungeon rooms; routes the manager creates there are dungeon routes. */
+    public void setDungeonRoomZones(Predicate<String> isDungeonRoom) {
+        dungeonRoomZone = isDungeonRoom == null ? zoneId -> false : isDungeonRoom;
+    }
+
+    /** The zone whose routes show: the current dungeon room inside one, else the location. */
     public Zone currentZone() {
         return currentZone;
+    }
+
+    /** Where the player is, without the dungeon room laid over it. */
+    public Zone locationZone() {
+        return locationZone;
+    }
+
+    /** The dungeon room the player stands in, or null. */
+    public Zone dungeonRoom() {
+        return dungeonRoom;
     }
 
     public void setInDungeonBoss(boolean inBoss) {
@@ -69,11 +119,36 @@ public final class ActiveGroupManager {
         fireTransientDataChanged();
     }
 
+    /**
+     * The player moved to {@code newZone}. A dungeon room belongs to the place it was found in, so
+     * it is dropped; zone listeners hear about it, room listeners do not.
+     */
     public void onZoneChanged(Zone newZone) {
-        if (Objects.equals(newZone, currentZone)) return;
-        currentZone = newZone;
-        cachedActive = null;
+        if (Objects.equals(newZone, locationZone)) return;
+        locationZone = newZone;
+        dungeonRoom = null;
+        updateCurrentZone();
         for (Consumer<Zone> l : List.copyOf(zoneListeners)) l.accept(newZone);
+    }
+
+    /**
+     * The dungeon room the player stands in, or null between rooms. Its routes show while it is
+     * set; only dungeon room listeners hear about it, so a room change costs zone listeners nothing.
+     */
+    public void setDungeonRoom(Zone room) {
+        if (Objects.equals(room, dungeonRoom)) return;
+        dungeonRoom = room;
+        updateCurrentZone();
+        for (Consumer<Zone> l : List.copyOf(dungeonRoomListeners)) l.accept(room);
+    }
+
+    private void updateCurrentZone() {
+        currentZone = dungeonRoom != null ? dungeonRoom : locationZone;
+        cachedActive = null;
+        WaypointGroup focusedTemp = focusedTempGroupId == null ? null : byId.get(focusedTempGroupId);
+        if (focusedTemp != null && currentZone != null && !currentZone.id().equals(focusedTemp.zoneId())) {
+            clearTempWaypointFocus();
+        }
     }
 
     public List<WaypointGroup> activeGroups() {
@@ -160,8 +235,14 @@ public final class ActiveGroupManager {
         return reasons.isEmpty() ? List.of("unknown") : List.copyOf(reasons);
     }
 
+    /**
+     * A route that only shows in a Catacombs boss room: one stepped like a dungeon route, or any
+     * saved route of a Catacombs floor zone (room routes cover the rest of the floor).
+     */
     private static boolean isBossRoute(WaypointGroup group) {
-        return group.routeKind() == WaypointGroup.RouteKind.REGULAR && group.usesDungeonSteps();
+        if (group.routeKind() != WaypointGroup.RouteKind.REGULAR) return false;
+        if (group.usesDungeonSteps()) return true;
+        return !group.temp() && !group.runtimeOnly() && Zone.isCatacombsFloor(group.zoneId());
     }
 
     private static boolean isStoredDungeonRoomGroup(WaypointGroup group) {
@@ -281,6 +362,7 @@ public final class ActiveGroupManager {
         for (String groupId : members) validateFolderMember(folder, groupId);
         foldersById.put(folder.id(), folder);
         for (String groupId : members) folderIdByGroupId.put(groupId, folder.id());
+        membershipChanged = true;
         fireDataChanged(isPersistent(folder));
     }
 
@@ -321,6 +403,7 @@ public final class ActiveGroupManager {
         RouteFolder removed = foldersById.remove(folderId);
         if (removed == null) return false;
         folderIdByGroupId.values().removeIf(folderId::equals);
+        membershipChanged = true;
         fireDataChanged(isPersistent(removed));
         return true;
     }
@@ -332,6 +415,7 @@ public final class ActiveGroupManager {
         validateFolderMember(folder, group, groupId);
         if (folderId.equals(folderIdByGroupId.get(groupId))) return false;
         folderIdByGroupId.put(groupId, folderId);
+        membershipChanged = true;
         fireDataChanged(isPersistent(folder) || isPersistent(group));
         return true;
     }
@@ -342,6 +426,7 @@ public final class ActiveGroupManager {
         RouteFolder folder = foldersById.get(folderId);
         WaypointGroup group = byId.get(groupId);
         folderIdByGroupId.remove(groupId);
+        membershipChanged = true;
         fireDataChanged(isPersistent(folder) || isPersistent(group));
         return true;
     }
@@ -372,11 +457,11 @@ public final class ActiveGroupManager {
         }
         reordered.add(insertIndex, destination.source());
 
-        boolean membershipChanged = destination.source().routeKind()
+        boolean folderChanged = destination.source().routeKind()
                 == WaypointGroup.RouteKind.REGULAR
                 && !Objects.equals(folderIdByGroupId.get(groupId), destinationFolderId);
         boolean orderChanged = !sameGroupOrder(original, reordered);
-        if (!membershipChanged && !orderChanged) return false;
+        if (!folderChanged && !orderChanged) return false;
 
         byId.clear();
         for (WaypointGroup group : reordered) byId.put(group.id(), group);
@@ -387,6 +472,7 @@ public final class ActiveGroupManager {
                 folderIdByGroupId.put(groupId, destinationFolderId);
             }
         }
+        membershipChanged = true;
         fireDataChanged(true);
         return true;
     }
@@ -471,6 +557,7 @@ public final class ActiveGroupManager {
         Collections.swap(ordered, from, to);
         byId.clear();
         for (WaypointGroup group : ordered) byId.put(group.id(), group);
+        membershipChanged = true;
         fireDataChanged(true);
         return true;
     }
@@ -534,11 +621,6 @@ public final class ActiveGroupManager {
         return group != null && !group.temp() && !group.runtimeOnly();
     }
 
-    public WaypointGroup firstActiveGroup() {
-        List<WaypointGroup> active = activeGroups();
-        return active.isEmpty() ? null : active.get(0);
-    }
-
     public void focusRouteForAuthoring(WaypointGroup group) {
         String nextId = group != null
                 && byId.get(group.id()) == group
@@ -558,7 +640,6 @@ public final class ActiveGroupManager {
         isolatedEditingGroupId = nextId;
         cachedActive = null;
         if (group != null && isStoredDungeonRoomGroup(group)) {
-
             noteRouteEdited(group);
             fireTransientDataChanged();
         }
@@ -578,13 +659,9 @@ public final class ActiveGroupManager {
     }
 
     private WaypointGroup focusedAuthoringGroup() {
-        if (focusedAuthoringGroupId == null) return null;
-        WaypointGroup group = byId.get(focusedAuthoringGroupId);
-        if (group == null || group.temp() || group.runtimeOnly() || !shouldSurfaceActiveGroup(group)) {
-            focusedAuthoringGroupId = null;
-            return null;
-        }
-        return group;
+        WaypointGroup group = focusedAuthoringGroupId == null ? null : byId.get(focusedAuthoringGroupId);
+        return group == null || group.temp() || group.runtimeOnly() || !shouldSurfaceActiveGroup(group)
+                ? null : group;
     }
 
     public WaypointGroup getOrCreateActiveGroup() {
@@ -595,12 +672,9 @@ public final class ActiveGroupManager {
         WaypointGroup existing = firstActiveRouteGroup();
         if (existing != null) return existing;
         Zone zone = currentZone == null ? Zone.UNKNOWN : currentZone;
-        WaypointGroup g = WaypointGroup.create(
-                "Route -- " + zone.displayName().toLowerCase(Locale.ROOT),
-                zone.id(),
-                skipAheadDefault);
+        WaypointGroup g = WaypointGroup.create(routeNamer.newRoute(zone), zone.id(), skipAheadDefault);
 
-        if (DungeonRoomData.entry(zone.id()) != null) {
+        if (dungeonRoomZone.test(zone.id())) {
             g.setRouteKind(WaypointGroup.RouteKind.DUNGEON);
         }
         add(g);
@@ -620,15 +694,11 @@ public final class ActiveGroupManager {
         if (zoneId == null) return null;
         String id = lastEditedGroupIdByZone.get(zoneId);
         WaypointGroup group = id == null ? null : byId.get(id);
-        if (group == null || group.temp() || group.runtimeOnly() || !zoneId.equals(group.zoneId())) {
-            if (id != null) lastEditedGroupIdByZone.remove(zoneId);
-            return null;
-        }
-        return group;
+        return isLiveEditedRoute(group, zoneId) ? group : null;
     }
 
-    public WaypointGroup activeRouteGroupOrNull() {
-        return firstActiveRouteGroup();
+    private static boolean isLiveEditedRoute(WaypointGroup group, String zoneId) {
+        return group != null && !group.temp() && !group.runtimeOnly() && zoneId.equals(group.zoneId());
     }
 
     public WaypointGroup targetRoute() {
@@ -641,13 +711,8 @@ public final class ActiveGroupManager {
     }
 
     public WaypointGroup recordingTarget() {
-        if (recordingTargetGroupId == null) return null;
-        WaypointGroup group = byId.get(recordingTargetGroupId);
-        if (group == null || group.temp() || group.runtimeOnly()) {
-            recordingTargetGroupId = null;
-            return null;
-        }
-        return group;
+        WaypointGroup group = recordingTargetGroupId == null ? null : byId.get(recordingTargetGroupId);
+        return group == null || group.temp() || group.runtimeOnly() ? null : group;
     }
 
     private WaypointGroup firstActiveRouteGroup() {
@@ -683,16 +748,21 @@ public final class ActiveGroupManager {
         return null;
     }
 
+    private static boolean isTempBucket(WaypointGroup group) {
+        return group.temp() && group.id().startsWith(TEMP_GROUP_PREFIX);
+    }
+
     public WaypointGroup getOrCreateTempGroup() {
         Zone zone = currentZone == null ? Zone.UNKNOWN : currentZone;
-        String tempId = "temp::" + zone.id();
+        String tempId = TEMP_GROUP_PREFIX + zone.id();
         WaypointGroup existing = byId.get(tempId);
         if (existing != null && existing.temp()) {
-            existing.setName("Temporary");
+            // The name follows the language, which can change while the group lives.
+            existing.setName(routeNamer.temporary());
             return existing;
         }
 
-        WaypointGroup g = new WaypointGroup(tempId, "Temporary", zone.id());
+        WaypointGroup g = new WaypointGroup(tempId, routeNamer.temporary(), zone.id());
         g.setLoadMode(WaypointGroup.LoadMode.STATIC);
         g.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         g.setTemp(true);
@@ -704,27 +774,25 @@ public final class ActiveGroupManager {
         return addTempWaypoint(x, y, z, "");
     }
 
-    public WaypointGroup addTempWaypoint(int x, int y, int z, String sourceName) {
-        return addTempWaypoint(x, y, z, sourceName, Waypoint.TEMP_UNTIL_LEAVE, 0L);
+    public WaypointGroup addTempWaypoint(int x, int y, int z, String label) {
+        return addTempWaypoint(x, y, z, label, "", TempMode.UNTIL_LEAVE, 0L, Waypoint.DEFAULT_COLOR);
     }
 
-    public WaypointGroup addTempWaypoint(int x, int y, int z, String sourceName,
-                                         int tempMode, long expiresAtMillis) {
-        return addTempWaypoint(x, y, z, sourceName, tempMode, expiresAtMillis,
-                Waypoint.DEFAULT_COLOR);
-    }
-
-    public WaypointGroup addTempWaypoint(int x, int y, int z, String sourceName,
-                                         int tempMode, long expiresAtMillis,
-                                         int color) {
-        String source = sanitizeTempSourceName(sourceName);
+    /**
+     * Adds a temporary waypoint labelled {@code label}; {@code senderName} is the player it came
+     * from in chat (empty when none), which blocking that player and finding it again match on.
+     */
+    public WaypointGroup addTempWaypoint(int x, int y, int z, String label, String senderName,
+                                         TempMode tempMode, long expiresAtMillis, int color) {
+        String source = sanitizeTempSourceName(label);
         WaypointGroup target = getOrCreateTempGroup();
-        int mode = Waypoint.normalizeTempMode(tempMode);
-        long expiresAt = mode == Waypoint.TEMP_TIME ? Math.max(0L, expiresAtMillis) : 0L;
+        TempMode mode = TempMode.temporaryOrDefault(tempMode);
+        long expiresAt = mode == TempMode.TIME ? Math.max(0L, expiresAtMillis) : 0L;
         Waypoint waypoint = Waypoint.at(x, y, z)
                 .withColor(color & 0xFFFFFF)
                 .withName(source)
-                .withTemp(mode, expiresAt);
+                .withTemp(mode, expiresAt)
+                .withSender(normalizeSenderName(senderName));
         target.add(waypoint);
         fireTransientDataChanged();
         return target;
@@ -756,12 +824,16 @@ public final class ActiveGroupManager {
         cachedActive = null;
     }
 
+    /**
+     * Empties the temporary routes this manager keeps per zone. A temporary route somebody else
+     * added (an API overlay) belongs to whoever holds its handle, and stays until they remove it.
+     */
     public int clearTemporaryWaypoints() {
         clearTempWaypointFocus();
 
         int removed = 0;
         for (WaypointGroup group : byId.values()) {
-            if (group.temp()) removed += group.removeAllTemp();
+            if (isTempBucket(group)) removed += group.removeAllTemp();
         }
         if (removed > 0) fireTransientDataChanged();
         return removed;
@@ -784,7 +856,7 @@ public final class ActiveGroupManager {
                 TempWaypointSelection selection = new TempWaypointSelection(group, i);
                 if (fallback == null) fallback = selection;
                 if (!wantedSender.isEmpty()
-                        && wantedSender.equalsIgnoreCase(senderNameForTempWaypoint(waypoint))) {
+                        && wantedSender.equalsIgnoreCase(waypoint.sender())) {
                     return selection;
                 }
             }
@@ -801,7 +873,7 @@ public final class ActiveGroupManager {
         for (WaypointGroup group : byId.values()) {
             if (!group.temp()) continue;
             for (int i = group.size() - 1; i >= 0; i--) {
-                if (wantedSender.equalsIgnoreCase(senderNameForTempWaypoint(group.get(i)))) {
+                if (wantedSender.equalsIgnoreCase(group.get(i).sender())) {
                     group.remove(i);
                     removed++;
                 }
@@ -824,30 +896,6 @@ public final class ActiveGroupManager {
         int len = out.length();
         if (len > 0 && out.charAt(len - 1) == '\u00A7') out.setLength(len - 1);
         return out.toString().trim();
-    }
-
-    private static String senderNameForTempWaypoint(Waypoint waypoint) {
-        if (waypoint == null || !waypoint.hasName()) return "";
-        String plain = stripLegacyFormatting(waypoint.name());
-        if (plain.startsWith("From ")) plain = plain.substring(5);
-        plain = BRACKETED_PREFIX.matcher(plain).replaceAll(" ");
-        Matcher matcher = USERNAME_TOKEN.matcher(plain);
-        String last = "";
-        while (matcher.find()) last = matcher.group();
-        return last;
-    }
-
-    private static String stripLegacyFormatting(String text) {
-        StringBuilder out = new StringBuilder(text.length());
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c == '\u00A7' && i + 1 < text.length()) {
-                i++;
-                continue;
-            }
-            out.append(c);
-        }
-        return out.toString();
     }
 
     private static String normalizeSenderName(String senderName) {
@@ -877,6 +925,7 @@ public final class ActiveGroupManager {
 
     public void add(WaypointGroup group) {
         WaypointGroup previous = byId.put(group.id(), group);
+        membershipChanged = true;
         fireDataChanged(isPersistent(previous) || isPersistent(group));
     }
 
@@ -887,6 +936,7 @@ public final class ActiveGroupManager {
             WaypointGroup previous = byId.put(group.id(), group);
             persistent |= isPersistent(previous) || isPersistent(group);
         }
+        membershipChanged = true;
         fireDataChanged(persistent);
     }
 
@@ -1006,6 +1056,7 @@ public final class ActiveGroupManager {
             byId.putAll(nextGroups);
         }
         folderIdByGroupId.putAll(folderTransfers);
+        membershipChanged = true;
         fireDataChanged(persistent);
     }
 
@@ -1048,13 +1099,16 @@ public final class ActiveGroupManager {
         foldersById.putAll(nextFolders);
         folderIdByGroupId.clear();
         folderIdByGroupId.putAll(nextMemberships);
+        membershipChanged = true;
         fireDataChanged(persistent);
     }
 
     public void remove(String id) {
         WaypointGroup removed = byId.remove(id);
         folderIdByGroupId.remove(id);
-        if (removed != null) fireDataChanged(isPersistent(removed));
+        if (removed == null) return;
+        membershipChanged = true;
+        fireDataChanged(isPersistent(removed));
     }
 
     public void removeAll(Collection<String> ids) {
@@ -1067,7 +1121,9 @@ public final class ActiveGroupManager {
             changed = true;
             persistent |= isPersistent(removed);
         }
-        if (changed) fireDataChanged(persistent);
+        if (!changed) return;
+        membershipChanged = true;
+        fireDataChanged(persistent);
     }
 
     public void clear() {
@@ -1077,6 +1133,7 @@ public final class ActiveGroupManager {
         byId.clear();
         foldersById.clear();
         folderIdByGroupId.clear();
+        membershipChanged = true;
         fireDataChanged(persistent);
     }
 
@@ -1100,12 +1157,43 @@ public final class ActiveGroupManager {
     }
 
     private void fireDataChanged(boolean persistent) {
-        if (assignRouteNumbers()) persistent = true;
-        reconcileFolderMemberships();
+        long structure = structureVersions();
+        if (membershipChanged || structure != checkedStructureVersions) {
+            if (assignRouteNumbers()) persistent = true;
+            reconcileFolderMemberships();
+            membershipChanged = false;
+            checkedStructureVersions = structureVersions();
+        }
+        forgetStaleReferences();
         cachedActive = null;
         for (Runnable l : List.copyOf(dataListeners)) l.run();
         if (persistent) {
             for (Runnable l : List.copyOf(persistentDataListeners)) l.run();
+        }
+    }
+
+    /** Sum of every group's structure version, and settles colours an append left for later. */
+    private long structureVersions() {
+        long sum = 0;
+        for (WaypointGroup group : byId.values()) {
+            group.settleColors();
+            sum += group.structureVersion();
+        }
+        return sum;
+    }
+
+    /** Drops focus, recording and last-edited references to routes that are gone or no longer eligible. */
+    private void forgetStaleReferences() {
+        // A route edited alone that was deleted or replaced would otherwise hide every other route.
+        if (isolatedEditingGroupId != null && !byId.containsKey(isolatedEditingGroupId)) {
+            isolatedEditingGroupId = null;
+        }
+        if (focusedAuthoringGroupId != null && focusedAuthoringGroup() == null) focusedAuthoringGroupId = null;
+        if (recordingTargetGroupId != null && recordingTarget() == null) recordingTargetGroupId = null;
+        lastEditedGroupIdByZone.entrySet().removeIf(
+                entry -> !isLiveEditedRoute(byId.get(entry.getValue()), entry.getKey()));
+        if (focusedTempGroupId != null && !isFocusableTempGroup(byId.get(focusedTempGroupId))) {
+            clearTempWaypointFocus();
         }
     }
 
@@ -1184,32 +1272,24 @@ public final class ActiveGroupManager {
     }
 
     private WaypointGroup focusedTempGroupForZone(String zoneId) {
-        if (focusedTempGroupId == null) return null;
+        WaypointGroup group = focusedTempGroupId == null ? null : byId.get(focusedTempGroupId);
+        return isFocusableTempGroup(group) && zoneId.equals(group.zoneId()) ? group : null;
+    }
 
-        WaypointGroup group = byId.get(focusedTempGroupId);
-        if (group == null
-                || !group.temp()
-                || !group.enabled()
-                || !zoneId.equals(group.zoneId())) {
-            clearTempWaypointFocus();
-            return null;
-        }
-
+    private static boolean isFocusableTempGroup(WaypointGroup group) {
+        if (group == null || !group.temp() || !group.enabled()) return false;
         int index = group.focusedVisibleIndex();
-        if (index < 0 || index >= group.size() || !group.get(index).isTemp()) {
-            clearTempWaypointFocus();
-            return null;
-        }
-        return group;
+        return index >= 0 && index < group.size() && group.get(index).isTemp();
     }
 
     public void addZoneListener(Consumer<Zone> listener) { zoneListeners.add(listener); }
     public void removeZoneListener(Consumer<Zone> listener) { zoneListeners.remove(listener); }
+    public void addDungeonRoomListener(Consumer<Zone> listener) { dungeonRoomListeners.add(listener); }
+    public void removeDungeonRoomListener(Consumer<Zone> listener) { dungeonRoomListeners.remove(listener); }
 
     public void addDataListener(Runnable listener)        { dataListeners.add(listener); }
     public void removeDataListener(Runnable listener)     { dataListeners.remove(listener); }
     public void addPersistentDataListener(Runnable listener) { persistentDataListeners.add(listener); }
-    public void removePersistentDataListener(Runnable listener) { persistentDataListeners.remove(listener); }
 
     public record TempWaypointSelection(WaypointGroup group, int index) {}
 

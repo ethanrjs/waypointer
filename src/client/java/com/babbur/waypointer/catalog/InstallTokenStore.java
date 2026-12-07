@@ -7,20 +7,20 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.HexFormat;
 import java.util.Objects;
 
 public final class InstallTokenStore {
 
     private static final int SECRET_BYTES = 32;
     private static final int SCHEMA = 1;
-
-    private static volatile InstallTokenStore shared;
 
     private final Path file;
     private volatile byte[] secret;
@@ -30,15 +30,16 @@ public final class InstallTokenStore {
     }
 
     public static InstallTokenStore shared() {
-        InstallTokenStore store = shared;
-        if (store == null) {
-            store = new InstallTokenStore(FabricLoader.getInstance().getConfigDir()
-                    .resolve(Waypointer.MOD_ID)
-                    .resolve("publisher")
-                    .resolve("install-token.json"));
-            shared = store;
-        }
-        return store;
+        return Shared.STORE;
+    }
+
+    /** Created on first use, once: class initialisation is the lock. */
+    private static final class Shared {
+        private static final InstallTokenStore STORE = new InstallTokenStore(
+                FabricLoader.getInstance().getConfigDir()
+                        .resolve(Waypointer.MOD_ID)
+                        .resolve("publisher")
+                        .resolve("install-token.json"));
     }
 
     public String tokenFor(String routeId) {
@@ -46,10 +47,7 @@ public final class InstallTokenStore {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(loadOrCreateSecret(), "HmacSHA256"));
-            byte[] digest = mac.doFinal(routeId.getBytes(StandardCharsets.UTF_8));
-            StringBuilder hex = new StringBuilder(digest.length * 2);
-            for (byte value : digest) hex.append(String.format("%02x", value));
-            return hex.toString();
+            return HexFormat.of().formatHex(mac.doFinal(routeId.getBytes(StandardCharsets.UTF_8)));
         } catch (Exception failure) {
             Waypointer.LOGGER.warn("Could not mint an install token", failure);
             return null;
@@ -69,10 +67,19 @@ public final class InstallTokenStore {
             if (parent != null) Files.createDirectories(parent);
             CatalogAtomicFile.replace(file,
                     (root + System.lineSeparator()).getBytes(StandardCharsets.UTF_8),
-                    "install-token-");
+                    "install-token-", InstallTokenStore::ownerOnlyIfPossible);
         }
         secret = loaded;
         return loaded;
+    }
+
+    /** The secret only dedupes install counts, so a filesystem without permissions still gets one. */
+    private static void ownerOnlyIfPossible(Path path) {
+        try {
+            PublisherIdentityStore.setOwnerOnlyPermissions(path);
+        } catch (IOException | RuntimeException unsupported) {
+            Waypointer.LOGGER.debug("Could not restrict {} to its owner", path, unsupported);
+        }
     }
 
     private byte[] readSecret() {

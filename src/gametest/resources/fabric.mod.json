@@ -5,7 +5,12 @@
   "name": "Waypointer Launch Test",
   "environment": "client",
   "entrypoints": {
-    "fabric-client-gametest": ["com.babbur.waypointer.LaunchSmokeTest"]
+    "fabric-client-gametest": [
+      "com.babbur.waypointer.LaunchSmokeTest",
+      "com.babbur.waypointer.screen.ScreenGallery",
+      "com.babbur.waypointer.PerfProbe",
+      "com.babbur.waypointer.RenderBench"
+    ]
   },
   "depends": {
     "waypointer": "*"

@@ -2,12 +2,14 @@ package com.babbur.waypointer.render.gpu;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DrawScheduleTest {
@@ -49,6 +51,39 @@ class DrawScheduleTest {
         List<Double> sorted = new ArrayList<>(near);
         sorted.sort((left, right) -> Double.compare(right, left));
         assertEquals(sorted, near, "the nearest primitives keep exact far-to-near order");
+    }
+
+    @Test
+    void distancesThatAreNotNumbersStillDrawEverythingOnce() {
+        double infinite = Double.POSITIVE_INFINITY;
+        List<ArrayStream> streams = new ArrayList<>();
+        streams.add(new ArrayStream(infinite, infinite, 9, 1));
+        streams.add(new ArrayStream(Double.NaN, 4, 0.5));
+        Random random = new Random(3);
+        for (int stream = 0; stream < 4; stream++) streams.add(ArrayStream.random(random, 200, 50));
+
+        List<Double> drawn = assertTimeoutPreemptively(Duration.ofSeconds(10),
+                () -> drawnDistances(streams, new int[1]));
+
+        assertEquals(807, drawn.size(), "every primitive is drawn exactly once");
+        assertEquals(infinite, DrawSchedule.bandFloor(infinite, 16.0));
+    }
+
+    @Test
+    void aReusedPlannerPlansEachFrameAfresh() {
+        DrawSchedule.Planner<ArrayStream> planner = new DrawSchedule.Planner<>();
+        Random random = new Random(11);
+        for (int frame = 0; frame < 3; frame++) {
+            List<ArrayStream> streams = new ArrayList<>();
+            for (int stream = 0; stream < 5 - frame; stream++) streams.add(ArrayStream.random(random, 300, 120));
+            streams.add(new ArrayStream());
+            List<Double> reused = new ArrayList<>();
+            planner.plan(streams, (stream, start, end) -> {
+                for (int index = start; index < end; index++) reused.add(stream.primitiveDistance(index));
+            });
+
+            assertEquals(drawnDistances(streams, new int[1]), reused);
+        }
     }
 
     private static List<Double> drawnDistances(List<ArrayStream> streams, int[] draws) {

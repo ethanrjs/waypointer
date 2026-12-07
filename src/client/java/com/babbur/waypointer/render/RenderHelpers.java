@@ -1,5 +1,6 @@
 package com.babbur.waypointer.render;
 
+import com.babbur.waypointer.util.MathUtil;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.babbur.waypointer.core.WaypointPaint;
@@ -10,17 +11,24 @@ public final class RenderHelpers {
 
     private static final float DEFAULT_LINE_WIDTH = 3.0f;
     static final float LINE_BOX_JOIN_OVERLAP = 1.0f / 512.0f;
-    private static final int FULL_BRIGHT_LIGHT = 0x00F000F0;
-    private static final int HUD_LINE_CULL_MARGIN = 64;
+    /** Packed light for geometry that ignores world lighting. */
+    static final int FULL_BRIGHT_LIGHT = 0x00F000F0;
+    /** How far outside the screen (in pixels) HUD geometry and labels still count as visible. */
+    static final int SCREEN_CULL_MARGIN = 64;
 
     private RenderHelpers() {}
+
+    /** A 0..1 opacity as a colour byte; values past either end clamp instead of wrapping. */
+    static int alphaByte(float alpha) {
+        return (int) (Math.clamp(alpha, 0.0f, 1.0f) * 255f);
+    }
 
     private static int red(int rgb)   { return (rgb >> 16) & 0xFF; }
     private static int green(int rgb) { return (rgb >>  8) & 0xFF; }
     private static int blue(int rgb)  { return  rgb        & 0xFF; }
 
     public static int withAlpha(int argb, float alphaScale) {
-        float clamped = Math.max(0.0f, Math.min(1.0f, alphaScale));
+        float clamped = MathUtil.clampLowWins(alphaScale, 0.0f, 1.0f);
         int alpha = Math.round(((argb >>> 24) & 0xFF) * clamped);
         return (alpha << 24) | (argb & 0x00FFFFFF);
     }
@@ -37,7 +45,7 @@ public final class RenderHelpers {
                                    float x2, float y2, float z2,
                                    int rgb, float alpha, float outlineWidth) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
-        int a = (int) (alpha * 255f) & 0xFF;
+        int a = alphaByte(alpha);
         PoseStack.Pose pose = ps.last();
 
         // The shader joins the corners itself; plain line shaders need the edges to overlap.
@@ -45,13 +53,16 @@ public final class RenderHelpers {
         float alongX = WaypointerRenderPipelines.packBoxEdge(outlineWidth, x2 - x1);
         float alongY = WaypointerRenderPipelines.packBoxEdge(outlineWidth, y2 - y1);
         float alongZ = WaypointerRenderPipelines.packBoxEdge(outlineWidth, z2 - z1);
-        for (float y : new float[]{y1, y2}) {
+        // Bottom ring, top ring, then the four uprights (x1 pair, x2 pair).
+        for (int ring = 0; ring < 2; ring++) {
+            float y = ring == 0 ? y1 : y2;
             seg(consumer, pose, x1 - join, y, z1, x2 + join, y, z1, r, g, b, a, 1, 0, 0, alongX);
             seg(consumer, pose, x1 - join, y, z2, x2 + join, y, z2, r, g, b, a, 1, 0, 0, alongX);
             seg(consumer, pose, x1, y, z1 - join, x1, y, z2 + join, r, g, b, a, 0, 0, 1, alongZ);
             seg(consumer, pose, x2, y, z1 - join, x2, y, z2 + join, r, g, b, a, 0, 0, 1, alongZ);
         }
-        for (float x : new float[]{x1, x2}) {
+        for (int side = 0; side < 2; side++) {
+            float x = side == 0 ? x1 : x2;
             seg(consumer, pose, x, y1 - join, z1, x, y2 + join, z1, r, g, b, a, 0, 1, 0, alongY);
             seg(consumer, pose, x, y1 - join, z2, x, y2 + join, z2, r, g, b, a, 0, 1, 0, alongY);
         }
@@ -62,7 +73,7 @@ public final class RenderHelpers {
                                      float x2, float y2, float z2,
                                      int rgb, float alpha) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
-        int a = (int) (alpha * 255f) & 0xFF;
+        int a = alphaByte(alpha);
         PoseStack.Pose pose = ps.last();
 
         quad(consumer, pose, x1, y1, z1, x2, y1, z1, x2, y1, z2, x1, y1, z2, r, g, b, a);
@@ -80,7 +91,7 @@ public final class RenderHelpers {
                                       float x4, float y4, float z4,
                                       int rgb, float alpha) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
-        int a = (int) (Math.max(0.0f, Math.min(1.0f, alpha)) * 255f) & 0xFF;
+        int a = alphaByte(alpha);
         quad(consumer, ps.last(), x1, y1, z1, x2, y2, z2,
                 x3, y3, z3, x4, y4, z4, r, g, b, a);
     }
@@ -123,7 +134,7 @@ public final class RenderHelpers {
                                              float x2, float y2, float z2,
                                              float alpha, int visible,
                                              int atlasWidth, int atlasHeight, int padding) {
-        int a = Math.round(Math.max(0.0f, Math.min(1.0f, alpha)) * 255.0f);
+        int a = Math.round(MathUtil.clampLowWins(alpha, 0.0f, 1.0f) * 255.0f);
         PoseStack.Pose pose = ps.last();
 
         if ((visible & 1 << WaypointPaint.Face.DOWN.ordinal()) != 0) texturedQuad(consumer, pose, WaypointPaint.Face.DOWN,
@@ -164,7 +175,7 @@ public final class RenderHelpers {
                                           float y2, float halfWidth,
                                           int rgb, float alpha) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
-        int a = (int) (alpha * 255f) & 0xFF;
+        int a = alphaByte(alpha);
         PoseStack.Pose pose = ps.last();
 
         float x1 = centerX - halfWidth;
@@ -190,7 +201,7 @@ public final class RenderHelpers {
                                 float x2, float y2, float z2,
                                 int rgb, float alpha, float width) {
         int r = red(rgb), g = green(rgb), b = blue(rgb);
-        int a = (int) (alpha * 255f) & 0xFF;
+        int a = alphaByte(alpha);
         float nx = x2 - x1, ny = y2 - y1, nz = z2 - z1;
         float len = (float) Math.sqrt(nx * nx + ny * ny + nz * nz);
         if (len > 1e-5f) { nx /= len; ny /= len; nz /= len; }
@@ -206,7 +217,7 @@ public final class RenderHelpers {
                 || !Double.isFinite(x2) || !Double.isFinite(y2)
                 || !Double.isFinite(thickness) || (argb >>> 24) == 0) return;
         double guiScale = Minecraft.getInstance().getWindow().getGuiScale();
-        double margin = HUD_LINE_CULL_MARGIN / guiScale;
+        double margin = SCREEN_CULL_MARGIN / guiScale;
         double minX = -margin;
         double minY = -margin;
         double maxX = graphics.guiWidth() + margin;

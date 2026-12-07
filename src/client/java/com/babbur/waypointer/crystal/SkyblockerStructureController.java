@@ -30,41 +30,42 @@ public final class SkyblockerStructureController {
     private final String version = FabricLoader.getInstance().getModContainer("waypointer")
             .map(mod -> mod.getMetadata().getVersion().getFriendlyString()).orElse("unknown");
     private final StructureRelayConnection connection;
-    private final SkyblockerSocketPolicy socketPolicy = new SkyblockerSocketPolicy(HTTP);
+    private final SkyblockerSocketPolicy socketPolicy;
     private final boolean skyblockerLoaded;
-    private final EnumSet<CrystalHollowsStructure> published = EnumSet.noneOf(CrystalHollowsStructure.class);
+    final EnumSet<CrystalHollowsStructure> published = EnumSet.noneOf(CrystalHollowsStructure.class);
     private final EnumSet<CrystalHollowsStructure> received = EnumSet.noneOf(CrystalHollowsStructure.class);
-    private CrystalHollowsLobbyState lobby;
+    CrystalHollowsLobbyState lobby;
     private Object level;
-    private String server;
-    private UUID player;
-    private SkyblockerAuthentication.Token token;
-    private AuthAttempt authentication;
+    String server;
+    UUID player;
+    SkyblockerAuthentication.Token token;
+    AuthAttempt authentication;
     private long sessionStarted;
     private long nextWork;
-    private long nextAttempt;
-    private long generation;
-    private int failures;
+    long nextAttempt;
+    // Written on the client thread; socket callbacks and the debug report read it.
+    volatile long generation;
+    int failures;
     private boolean subscribed;
-    private boolean denied;
+    boolean denied;
     private boolean warned;
     private volatile Failure handshakeFailure;
     private int lastFailureStatus;
-    private FailureCause lastFailureCause = FailureCause.NONE;
-    private String lastFailureStage = "none";
+    FailureCause lastFailureCause = FailureCause.NONE;
+    String lastFailureStage = "none";
 
     public record DebugSnapshot(boolean installed, boolean enabled, boolean lobbyActive,
-                                boolean connected, boolean connecting, String authentication,
+                                boolean connected, boolean connecting, SocketAuthentication authentication,
                                 boolean subscribed, boolean denied, long backoffRemainingMillis, int failures,
                                 int inboundQueueCount, int publishedCount, int receivedCount,
-                                long generation, int lastFailureStatus, String status,
+                                long generation, int lastFailureStatus, SocketStatus status,
                                 FailureCause lastFailureCause, String lastFailureStage) {}
 
     public static DebugSnapshot debugSnapshot() {
         var controller = installed;
         return controller == null
-                ? new DebugSnapshot(false, false, false, false, false, "none", false, false,
-                        0, 0, -1, 0, 0, 0, 0, "not_installed", FailureCause.NONE, "none")
+                ? new DebugSnapshot(false, false, false, false, false, SocketAuthentication.NONE, false, false,
+                        0, 0, -1, 0, 0, 0, 0, SocketStatus.NOT_INSTALLED, FailureCause.NONE, "none")
                 : controller.diagnostics(System.currentTimeMillis());
     }
 
@@ -77,15 +78,20 @@ public final class SkyblockerStructureController {
             open = connection.isOpen();
             connecting = connection.isConnecting();
         }
-        String auth = token != null ? (token.needsRefresh(now) ? "refresh_due" : "ready")
-                : authentication == null ? "none" : authentication.result.isDone() ? "completed" : "pending";
+        SocketAuthentication auth = token != null
+                ? (token.needsRefresh(now) ? SocketAuthentication.REFRESH_DUE : SocketAuthentication.READY)
+                : authentication == null ? SocketAuthentication.NONE
+                : authentication.result.isDone() ? SocketAuthentication.COMPLETED : SocketAuthentication.PENDING;
         long backoff = !open && !connecting && authentication == null && !denied
                 ? Math.max(0, nextAttempt - now) : 0;
-        String status = !enabled ? "disabled" : skyblockerLoaded ? "deferred_to_skyblocker"
+        SocketStatus status = !enabled ? SocketStatus.DISABLED
+                : skyblockerLoaded ? SocketStatus.DEFERRED_TO_SKYBLOCKER
                 : !socketPolicy.allowed() ? socketPolicy.status()
-                : denied ? "denied" : lobby == null ? "idle"
-                : open ? (subscribed ? "subscribed" : "subscribing") : connecting ? "connecting"
-                : authentication != null ? "authenticating" : backoff > 0 ? "backoff" : "disconnected";
+                : denied ? SocketStatus.DENIED : lobby == null ? SocketStatus.IDLE
+                : open ? (subscribed ? SocketStatus.SUBSCRIBED : SocketStatus.SUBSCRIBING)
+                : connecting ? SocketStatus.CONNECTING
+                : authentication != null ? SocketStatus.AUTHENTICATING
+                : backoff > 0 ? SocketStatus.BACKOFF : SocketStatus.DISCONNECTED;
         Failure pending = handshakeFailure;
         int failureStatus = pending != null && pending.generation == generation ? pending.status : lastFailureStatus;
         FailureCause cause = pending != null && pending.generation == generation ? pending.cause : lastFailureCause;
@@ -99,10 +105,17 @@ public final class SkyblockerStructureController {
     }
 
     SkyblockerStructureController(CrystalHollowsTracker tracker, WaypointerConfig config, boolean skyblockerLoaded) {
+        this(tracker, config, skyblockerLoaded, new SkyblockerSocketPolicy(HTTP), null);
+    }
+
+    /** {@code connection} stands in for the socket to ws.hysky.de; null opens the real one. */
+    SkyblockerStructureController(CrystalHollowsTracker tracker, WaypointerConfig config, boolean skyblockerLoaded,
+                                  SkyblockerSocketPolicy socketPolicy, StructureRelayConnection connection) {
         this.tracker = tracker;
+        this.socketPolicy = socketPolicy;
         this.config = config;
         this.skyblockerLoaded = skyblockerLoaded;
-        connection = new StructureRelayConnection((uri, listener) -> {
+        this.connection = connection != null ? connection : new StructureRelayConnection((uri, listener) -> {
             long attempt = generation;
             return HTTP.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
                     .header("User-Agent", userAgent()).header("Authorization", token.authorization())
@@ -131,7 +144,7 @@ public final class SkyblockerStructureController {
         return "Skyblocker/" + version + " (" + SharedConstants.getCurrentVersion().name() + ")";
     }
 
-    private void tick(Minecraft client) {
+    void tick(Minecraft client) {
         if (!config.crystalHollowsSkyblockerSharing() || !config.crystalHollowsRemoteSharing()
                 || !config.crystalHollowsEnabled()) { reset(); return; }
         if (skyblockerLoaded) { reset(); return; }
@@ -275,7 +288,7 @@ public final class SkyblockerStructureController {
         }
     }
 
-    private void leaveLobby() {
+    void leaveLobby() {
         disconnect();
         if (lobby != null && lobby.clearRemoteSightings(SkyblockerStructureProtocol.SOURCE)
                 && lobby == tracker.lobby()) tracker.rebuildProjection();
@@ -313,7 +326,7 @@ public final class SkyblockerStructureController {
 
     static final class AuthAttempt {
         private boolean cancelled;
-        private CompletableFuture<SkyblockerAuthentication.Token> exchange;
+        CompletableFuture<SkyblockerAuthentication.Token> exchange;
         final CompletableFuture<SkyblockerAuthentication.Token> result;
 
         AuthAttempt(ProfileKeyPairManager keys, UUID uuid, String minecraft, String version, String userAgent) {

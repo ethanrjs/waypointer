@@ -5,8 +5,6 @@ import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
-import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.phys.Vec3;
@@ -173,22 +171,22 @@ class WaypointSkipFadeTest {
         WaypointGroup group = parentWithSubwaypoints();
         group.setCurrentIndex(1);
         WaypointerConfig config = fadeConfig(0, 0);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         WaypointSkipFade.observe(group, config, 0);
         group.setCurrentIndex(4);
         WaypointSkipFade.observe(group, config, 10_000_000);
         List<Integer> rendered = new ArrayList<>();
         renderer.forEachFadingVisibleIndex(group, index -> {
             if (!renderer.shouldHideCompletedSequenceWaypoint(group, index, 4,
-                    WaypointRenderer.stateFor(group, index, 4), false, group.get(index))) {
+                    WaypointWorldRenderer.stateFor(group, index, 4), false, group.get(index))) {
                 rendered.add(index);
             }
         });
         assertTrue(rendered.containsAll(List.of(1, 2, 3, 4)));
         assertFalse(renderer.shouldHideCompletedSequenceWaypoint(group, 2, 4,
-                WaypointRenderer.State.COMPLETED, false, group.get(2)));
+                WaypointWorldRenderer.State.COMPLETED, false, group.get(2)));
         assertTrue(renderer.shouldHideCompletedSequenceWaypoint(group, 2, 4,
-                WaypointRenderer.State.COMPLETED, false,
+                WaypointWorldRenderer.State.COMPLETED, false,
                 group.get(2).withFlags(group.get(2).flags() | Waypoint.FLAG_HIDE_BEACON)));
     }
 
@@ -277,7 +275,7 @@ class WaypointSkipFadeTest {
         WaypointerConfig config = new WaypointerConfig();
         config.setSequencePreviousWaypointCount(0);
         config.setSequenceNextWaypointCount(0);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         observe(group, 200, 0);
         group.advancePast(2);
         observe(group, 200, 10_000_000);
@@ -286,7 +284,7 @@ class WaypointSkipFadeTest {
         List<Integer> visible = new ArrayList<>();
         renderer.forEachFadingVisibleIndex(group, index -> {
             visible.add(index);
-            assertEquals(.5f, renderer.alphaFor(group, index, WaypointRenderer.State.COMPLETED));
+            assertEquals(.5f, renderer.alphaFor(group, index, WaypointWorldRenderer.State.COMPLETED));
         });
         assertEquals(List.of(2), visible);
         observe(group, 200, 210_000_000);
@@ -326,7 +324,7 @@ class WaypointSkipFadeTest {
         config.setWaypointSkipFadeMs(200);
         config.setSequencePreviousWaypointCount(0);
         config.setSequenceNextWaypointCount(0);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         observe(group, 200, 0);
         group.advancePast(0);
         observe(group, 200, 10_000_000);
@@ -336,14 +334,14 @@ class WaypointSkipFadeTest {
         renderer.forEachFadingVisibleIndex(group, index -> {
             visible.add(index);
             alphas.add(renderer.alphaFor(group, index,
-                    WaypointRenderer.stateFor(group, index, group.currentIndex())));
+                    WaypointWorldRenderer.stateFor(group, index, group.currentIndex())));
         });
         assertEquals(List.of(1, 0), visible);
         assertEquals(List.of(.5f, .5f), alphas);
         assertFalse(renderer.shouldHideCompletedSequenceWaypoint(group, 0, 1,
-                WaypointRenderer.State.COMPLETED, false, group.get(0)));
+                WaypointWorldRenderer.State.COMPLETED, false, group.get(0)));
         assertTrue(renderer.shouldHideCompletedSequenceWaypoint(group, 0, 1,
-                WaypointRenderer.State.COMPLETED, false,
+                WaypointWorldRenderer.State.COMPLETED, false,
                 group.get(0).withFlags(Waypoint.FLAG_HIDE_BEACON)));
         config.setShowCurrentSequenceWaypoint(false);
         visible.clear();
@@ -366,10 +364,7 @@ class WaypointSkipFadeTest {
             WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config) {
                 @Override
                 boolean shouldRenderWaypointWorld(WaypointGroup g, int index, int current,
-                        boolean completed, Vec3 camera,
-                        Vec3 player, double distance, double near,
-                        boolean depth, Minecraft client,
-                        ClientLevel level) {
+                        Vec3 camera, Vec3 player, boolean depth, Minecraft client, ClientLevel level) {
                     visited.add(index);
                     return true;
                 }
@@ -378,15 +373,7 @@ class WaypointSkipFadeTest {
             group.setCurrentIndex(1);
             WaypointSkipFade.observe(group, config, 10_000_000);
             WaypointSkipFade.observe(group, config, 110_000_000);
-            var emit = WaypointWorldRenderer.class.getDeclaredMethod("emitBeaconBeams",
-                    PoseStack.class,
-                    VertexConsumer.class, WaypointGroup.class,
-                    Vec3.class, Vec3.class,
-                    double.class, double.class, int.class, int.class, boolean.class,
-                    Minecraft.class,
-                    ClientLevel.class, boolean.class);
-            emit.setAccessible(true);
-            emit.invoke(renderer, null, null, group, null, null, 0.0, 0.0,
+            renderer.emitBeaconBeams(null, null, group, null, null,
                     -64, 320, false, null, null, false);
             assertEquals(List.of(0, 1), visited, "outgoing beam must be submitted only once");
             assertTrue(WaypointSkipFade.get(group).outgoingNormallyVisible,
@@ -400,7 +387,7 @@ class WaypointSkipFadeTest {
         WaypointerConfig config = new WaypointerConfig();
         config.setSequencePreviousWaypointCount(1);
         config.setSequenceNextWaypointCount(0);
-        WaypointRenderer renderer = new WaypointRenderer(new ActiveGroupManager(), config);
+        WaypointWorldRenderer renderer = new WaypointWorldRenderer(new ActiveGroupManager(), config);
         observe(group, 200, 0);
         group.advancePast(0);
         observe(group, 200, 10_000_000);
@@ -410,7 +397,7 @@ class WaypointSkipFadeTest {
             visible.add(index);
 
             if (index == 0) assertEquals(.675f,
-                    renderer.alphaFor(group, index, WaypointRenderer.State.COMPLETED));
+                    renderer.alphaFor(group, index, WaypointWorldRenderer.State.COMPLETED));
         });
         assertEquals(List.of(0, 1), visible);
     }

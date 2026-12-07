@@ -1,5 +1,6 @@
 package com.babbur.waypointer.codec;
 
+import com.babbur.waypointer.core.TempMode;
 import com.babbur.waypointer.chat.CodecScanner;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -29,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WaypointCodecV10BareRouteTest {
 
     @Test
-    void direct_mode_matches_locked_contextual91_goldens() {
+    void directModeMatchesLockedContextual91Goldens() {
 
         assertEquals(String.join("\n",
                         "WP:M!8D%",
@@ -45,7 +46,7 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void explicit_bare_projection_strips_every_field_but_ordered_block_coordinates() {
+    void explicitBareProjectionStripsEveryFieldButOrderedBlockCoordinates() {
         WaypointGroup source = WaypointGroup.create("named route", "mining_3");
         source.setGradientMode(WaypointGroup.GradientMode.MANUAL);
         source.setLoadMode(WaypointGroup.LoadMode.STATIC);
@@ -55,7 +56,7 @@ class WaypointCodecV10BareRouteTest {
                 Waypoint.FLAG_DEPTH_CHECKED, 4.5));
         source.add(new Waypoint(0, 0, 0, "precise child", 0xABCDEF,
                 Waypoint.FLAG_SUBWAYPOINT | Waypoint.FLAG_SMALL_SUBWAYPOINT,
-                6.25, Waypoint.TEMP_TIME, 123_456L,
+                6.25, TempMode.TIME, 123_456L,
                 11 * 16 + 1, 70 * 16 + 2, -20 * 16 + 3));
 
         String encoded = WaypointCodec.encode(
@@ -73,7 +74,7 @@ class WaypointCodecV10BareRouteTest {
                         ? "V10_RICE" : "V10_DELTA_DEFLATE",
                 debug.groups().getFirst().coordMode());
         assertTrue(WaypointCodec.peekLabel(encoded).isEmpty());
-        assertTrue(WaypointCodec.isValidCodec(encoded));
+        assertTrue(ShareCodes.decodesToWaypoints(encoded));
         assertTrue(CodecScanner.scan("route: " + encoded).getFirst().valid());
         assertThrows(IllegalArgumentException.class, () -> WaypointCodec.decodeCanonicalV9(encoded));
         assertEquals("", decoded.name());
@@ -90,7 +91,7 @@ class WaypointCodecV10BareRouteTest {
             assertEquals(Waypoint.DEFAULT_COLOR, waypoint.color());
             assertEquals(0, waypoint.flags());
             assertEquals(0.0, waypoint.customRadius());
-            assertEquals(Waypoint.TEMP_NONE, waypoint.tempMode());
+            assertEquals(TempMode.NONE, waypoint.tempMode());
             assertFalse(waypoint.hasCustomPrecisePosition());
         }
 
@@ -111,7 +112,7 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void explicit_bare_projection_ignores_unsafe_names_that_are_not_on_the_wire() {
+    void explicitBareProjectionIgnoresUnsafeNamesThatAreNotOnTheWire() {
         List<String> discardedNames = List.of(
                 "ignored\u0000control",
                 "x".repeat(WaypointCodec.MAX_ROUTE_DISPLAY_NAME_BYTES + 1),
@@ -147,7 +148,7 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void deflate_mode_round_trips_semantically_without_recompression_validation() throws Exception {
+    void deflateModeRoundTripsSemanticallyWithoutRecompressionValidation() throws Exception {
         List<int[]> points = new ArrayList<>();
         for (int index = 0; index < 200; index++) points.add(point(index, 64, -index));
         String encoded = encodeBare(points);
@@ -177,12 +178,12 @@ class WaypointCodecV10BareRouteTest {
         byte[] withTrailingCompressedByte = insertBeforeCrc(frame.payload(), (byte) 0);
         String malformed = V10Transport.encode(frame.mode(), withTrailingCompressedByte);
         IOException failure = assertThrows(IOException.class,
-                () -> V10BareRouteCodec.decode(malformed));
-        assertTrue(failure.getMessage().contains("trailing v10 compressed bytes"));
+                () -> V10BareRouteCodec.decode(V10Transport.probe(malformed)));
+        assertTrue(failure.getMessage().contains("trailing compressed bytes"));
     }
 
     @Test
-    void quotient_descriptor_wins_the_former_equal_text_tie_fixture() throws Exception {
+    void quotientDescriptorWinsTheFormerEqualTextTieFixture() throws Exception {
         JsonArray coordinates;
         try (var stream = WaypointCodecV10BareRouteTest.class.getResourceAsStream(
                 "/fixtures/v10-equal-text-tie-coordinates.json")) {
@@ -217,11 +218,11 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void contextual_base91_escape_is_exact_and_canonical() throws Exception {
+    void contextualBase91EscapeIsExactAndCanonical() throws Exception {
         String plain = "<3<~o/o~ordinary~digit";
-        String escaped = V10Transport.escapeContextual(plain);
+        String escaped = HypixelEmoteEscape.escapeContextual(plain);
         assertEquals("<~3<~~o~/o~~ordinary~digit", escaped);
-        assertEquals(plain, V10Transport.unescapeContextual(escaped));
+        assertEquals(plain, HypixelEmoteEscape.unescapeContextual(escaped));
 
         IOException failure = assertThrows(IOException.class,
                 () -> V10Transport.decode("<3"));
@@ -233,7 +234,7 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void crc_varints_padding_and_rice_work_are_strict() throws Exception {
+    void crcVarintsPaddingAndRiceWorkAreStrict() throws Exception {
         String good = encodeBare(List.of(
                 point(10, 64, -20), point(10, 64, -20), point(11, 63, -18)));
         V10Transport.Frame frame = V10Transport.decode(
@@ -241,7 +242,7 @@ class WaypointCodecV10BareRouteTest {
         byte[] corrupted = frame.payload();
         corrupted[corrupted.length - 1] ^= 1;
         IOException crcFailure = assertThrows(IOException.class,
-                () -> V10BareRouteCodec.decode(V10Transport.encode(frame.mode(), corrupted)));
+                () -> V10Transport.probe(V10Transport.encode(frame.mode(), corrupted)));
         assertTrue(crcFailure.getMessage().contains("CRC-16"));
 
         assertTerminalCommittedV10Failure(new byte[] {
@@ -262,13 +263,13 @@ class WaypointCodecV10BareRouteTest {
     }
 
     @Test
-    void valid_v10_header_and_crc_commit_before_kind_body_dispatch() {
+    void validV10HeaderAndCrcCommitBeforeKindBodyDispatch() {
         assertTerminalCommittedV10Failure(new byte[] {0x3A, 0x00},
                 "unsupported v10 content kind 3");
     }
 
     @Test
-    void legacy_v9_payloads_beginning_with_a_or_b_fall_back_after_failed_probe() throws Exception {
+    void legacyV9PayloadsBeginningWithAOrBFallBackAfterFailedProbe() throws Exception {
         List<String> codes;
         try (var stream = WaypointCodecV10BareRouteTest.class.getResourceAsStream(
                 "/fixtures/v9-ab-prefix-fallback-codes.txt")) {

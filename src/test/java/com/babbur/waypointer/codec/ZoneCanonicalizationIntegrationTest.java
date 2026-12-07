@@ -1,6 +1,8 @@
 package com.babbur.waypointer.codec;
 
-import com.babbur.waypointer.api.DefaultWaypointerApi;
+
+import com.babbur.waypointer.util.AsciiStreamCodec;
+import com.babbur.waypointer.api.internal.DefaultWaypointerApi;
 import com.babbur.waypointer.api.RouteOverlaySpec;
 import com.babbur.waypointer.api.RouteSpec;
 import com.babbur.waypointer.api.WaypointerApi;
@@ -41,6 +43,7 @@ class ZoneCanonicalizationIntegrationTest {
     void apiRoutesAndOverlaysWithMixedCaseZonesActivateInCanonicalZone() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
+        manager.setInDungeonBoss(true);
         WaypointerApi api = new DefaultWaypointerApi(manager);
 
         api.createRoute(RouteSpec.builder().name("Route").zoneId("DUNGEON_F7").build());
@@ -108,7 +111,7 @@ class ZoneCanonicalizationIntegrationTest {
             DecodeDebug debug = WaypointCodec.debugDecode(fixture.payload());
 
             assertEquals(9, debug.version());
-            assertEquals(fixture.contentKind(), WaypointCodec.v9ContentKind(debug.headerByte()));
+            assertEquals(fixture.contentKind(), V9Wire.contentKind(debug.headerByte()));
             String expectedDebugZone = fixture.contentKind() == 0
                     ? fixture.legacyZoneId()
                     : "dwarven_mines";
@@ -157,6 +160,7 @@ class ZoneCanonicalizationIntegrationTest {
 
         new Storage(file).load(manager);
         manager.onZoneChanged(new Zone("dungeon_f7", "Catacombs F7"));
+        manager.setInDungeonBoss(true);
 
         assertEquals("dungeon_f7", manager.get("mixed-case").zoneId());
         assertEquals(List.of("mixed-case"),
@@ -194,21 +198,21 @@ class ZoneCanonicalizationIntegrationTest {
         ByteArrayOutputStream raw = new ByteArrayOutputStream();
         DataOutputStream out = new DataOutputStream(raw);
         out.writeByte(7 | 0x40);
-        WaypointCodec.writeVarint(out, 0);
+        WireIO.writeVarint(out, 0);
         writeUtf8(out, zoneId);
         out.writeByte(0x01 | 0x04);
-        WaypointCodec.writeVarint(out, 1);
-        WaypointCodec.writeZigzag(out, 0);
-        WaypointCodec.writeZigzag(out, 64);
-        WaypointCodec.writeZigzag(out, 0);
+        WireIO.writeVarint(out, 1);
+        WireIO.writeZigzag(out, 0);
+        WireIO.writeZigzag(out, 64);
+        WireIO.writeZigzag(out, 0);
         out.flush();
         return WaypointCodec.MAGIC
-                + WaypointCodec.escapeHypixelEmotes(AsciiStreamCodec.encode(deflate(raw.toByteArray())));
+                + HypixelEmoteEscape.escapeLegacy(AsciiStreamCodec.encode(deflate(raw.toByteArray())));
     }
 
     private static void writeUtf8(DataOutputStream out, String value) throws Exception {
         byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
-        WaypointCodec.writeVarint(out, bytes.length);
+        WireIO.writeVarint(out, bytes.length);
         out.write(bytes);
     }
 

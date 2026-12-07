@@ -48,8 +48,8 @@ final class V10CatalogReferenceCodec {
         ByteArrayOutputStream buffer = new ByteArrayOutputStream(24);
         DataOutputStream out = new DataOutputStream(buffer);
         out.writeByte(SEMANTIC_HEADER);
-        WaypointCodec.writeVarint(out, SUBTYPE_CATALOG_REFERENCE);
-        WaypointCodec.writeVarint(out, CATALOG_WAYPOINTERMOD);
+        WireIO.writeVarint(out, SUBTYPE_CATALOG_REFERENCE);
+        WireIO.writeVarint(out, CATALOG_WAYPOINTERMOD);
         byte[] packed = packedId(routeId);
         if (packed != null) {
             out.writeByte(ID_FORM_PACKED);
@@ -57,7 +57,7 @@ final class V10CatalogReferenceCodec {
         } else {
             byte[] ascii = routeId.getBytes(StandardCharsets.US_ASCII);
             out.writeByte(ID_FORM_INLINE);
-            WaypointCodec.writeVarint(out, ascii.length);
+            WireIO.writeVarint(out, ascii.length);
             out.write(ascii);
         }
         out.flush();
@@ -82,11 +82,11 @@ final class V10CatalogReferenceCodec {
             throw new IOException("unsupported v10 catalog reference header 0x"
                     + Integer.toHexString(header));
         }
-        int subtype = WaypointCodec.readVarint(in);
+        int subtype = WireIO.readVarint(in);
         if (subtype != SUBTYPE_CATALOG_REFERENCE) {
             throw new IOException("unsupported v10 kind-6 subtype " + subtype);
         }
-        int catalog = WaypointCodec.readVarint(in);
+        int catalog = WireIO.readVarint(in);
         if (catalog != CATALOG_WAYPOINTERMOD) {
             throw new IOException("reserved v10 catalog selector " + catalog);
         }
@@ -101,7 +101,7 @@ final class V10CatalogReferenceCodec {
                 routeId = Base64.getUrlEncoder().withoutPadding().encodeToString(packed);
             }
             case ID_FORM_INLINE -> {
-                int length = WaypointCodec.readVarint(in);
+                int length = WireIO.readVarint(in);
                 if (length < 1 || length > MAX_INLINE_ID_CHARS) {
                     throw new IOException("v10 catalog route id length is outside limit");
                 }

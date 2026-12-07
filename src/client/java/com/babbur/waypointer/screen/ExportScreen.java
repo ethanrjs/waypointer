@@ -1,26 +1,28 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.compat.SafeClipboard;
-import com.mojang.blaze3d.platform.InputConstants;
-import com.babbur.waypointer.i18n.Counts;
-import com.babbur.waypointer.WaypointerClient;
-import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.codec.EmptyShareException;
 import com.babbur.waypointer.codec.RouteLibraryMetadata;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.codec.WaypointExportCodec;
+import com.babbur.waypointer.compat.InputCompat;
+import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.core.Zone;
-import com.babbur.waypointer.dungeon.data.DungeonRoomData;
-import com.babbur.waypointer.dungeon.data.DungeonRoomCatalogEntry;
+import com.babbur.waypointer.i18n.Counts;
+import com.babbur.waypointer.screen.ui.Rect;
+import com.babbur.waypointer.screen.ui.ScrollState;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.work.CodecWorker;
+import com.babbur.waypointer.screen.ui.Theme;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
@@ -31,25 +33,23 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE_SUBTLE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.LINE_H;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.SURFACE_SUBTLE;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 public final class ExportScreen extends Screen {
 
-    private static final String DUNGEON_ROOM_LABEL_PREFIX = "Dungeons: ";
     private static final long COPIED_FEEDBACK_MS = 1500;
-    private static final String SUMMARY_SEPARATOR = "  ·  ";
+    private static final String SUMMARY_SEPARATOR = "  \u00b7  ";
 
-    private static final int LINE_H = 10;
     private static final int LABEL_H = LINE_H + 6;
     private static final int TIGHT_HEIGHT = 300;
 
@@ -61,8 +61,6 @@ public final class ExportScreen extends Screen {
     private static final int FOOTER_LABEL_PAD = 16;
     private static final int OPTIONS_BUTTON_H = LABEL_H - 2;
 
-    private static final int ROUTE_PICKER_TOGGLE_W = 86;
-    private static final int ROUTE_PICKER_SELECT_ALL_W = 76;
     private static final int ROUTE_PICKER_COLLAPSE_THRESHOLD = 9;
     private static final int MAX_EXPANDED_ROUTE_ROWS = 6;
     private static final int ROUTE_HEADER_H = BTN_H;
@@ -70,8 +68,11 @@ public final class ExportScreen extends Screen {
     private static final int ROUTE_ROW_GAP = 2;
     private static final int ROUTE_ROW_PITCH = ROUTE_ROW_H + ROUTE_ROW_GAP;
     private static final int ROUTE_PICKER_INSET = 4;
-    private static final int ROUTE_SCROLLBAR_W = 3;
-    private static final int ROW_SELECTED_TINT = 0x1C4FB3C4;
+    private static final int ROUTE_ROW_INSET_X = 2;
+    private static final int ROUTE_META_MIN_W = 40;
+    private static final int ROUTE_NAME_MIN_W = 60;
+    private static final int GLYPH_H = 8;
+    private static final int ROW_SELECTED_TINT = Theme.withAlpha(ACCENT, 0x1C);
 
     private static final int CODE_INSET = 8;
     private static final int CODE_LINES = 4;
@@ -86,6 +87,9 @@ public final class ExportScreen extends Screen {
     private final boolean preserveFolderMetadata;
     private final ScopeKind scopeKind;
     private final String scopeLabel;
+    /** Per-route name and "zone · count · mode" line; the route list does not change while open. */
+    private final List<String> routeNames;
+    private final List<String> routeMeta;
 
     private WaypointExportCodec.Target exportTarget = WaypointExportCodec.Target.WAYPOINTER;
 
@@ -97,7 +101,10 @@ public final class ExportScreen extends Screen {
     private Button copyCodeBlockButton;
     private ListNavigationWidget routeListNavigation;
     private boolean routePickerExpanded;
-    private int routeScrollOffset;
+    private boolean focusRouteToggleOnInit;
+    private final ScrollState routeScroll = new ScrollState();
+    private String subtitleLine = "";
+    private String routeSummaryLine = "";
     private long copyFeedbackUntil = 0L;
     private long copyCodeBlockFeedbackUntil = 0L;
 
@@ -136,10 +143,8 @@ public final class ExportScreen extends Screen {
         this.scopeKind = scopeKind;
         this.scopeLabel = scopeLabel;
         this.routePickerExpanded = shouldStartRoutePickerExpanded(groups.size());
-    }
-
-    public static void openForGroup(Screen parent, WaypointerConfig config, WaypointGroup group) {
-        openForGroup(parent, config, WaypointerClient.manager(), group);
+        this.routeNames = groups.stream().map(ExportScreen::routeDisplayName).toList();
+        this.routeMeta = groups.stream().map(ExportScreen::routeMetaLine).toList();
     }
 
     public static void openForGroup(Screen parent, WaypointerConfig config,
@@ -150,11 +155,6 @@ public final class ExportScreen extends Screen {
                 routeDisplayName(group), group.size()).getString();
         MinecraftCompat.setScreen(Minecraft.getInstance(),
                 new ExportScreen(parent, config, manager, List.of(group), title));
-    }
-
-    public static void openForGroups(Screen parent, WaypointerConfig config,
-                                     List<WaypointGroup> groups, String zoneLabel) {
-        openForGroups(parent, config, WaypointerClient.manager(), groups, zoneLabel);
     }
 
     public static void openForGroups(Screen parent, WaypointerConfig config,
@@ -210,12 +210,15 @@ public final class ExportScreen extends Screen {
                 isMultiRoute(), routePickerExpanded, groups.size(), codeLineHeight(),
                 font.width(Component.translatable("gui.back")), copyLabelWidth());
 
+        routeScroll.setBounds(routeViewportHeight(), groups.size() * ROUTE_ROW_PITCH);
         buildFormatButtons();
         buildOptionsButton();
         buildRoutePicker();
         buildFooter();
-        clampRouteScrollOffset();
-        setInitialFocus(copyButton);
+        refreshSelectionText();
+        setInitialFocus(focusRouteToggleOnInit && routePickerToggleButton != null
+                ? routePickerToggleButton : copyButton);
+        focusRouteToggleOnInit = false;
     }
 
     private void buildFormatButtons() {
@@ -258,15 +261,18 @@ public final class ExportScreen extends Screen {
         if (!isMultiRoute()) return;
         int y = layout.routeBlockY();
         int rightEdge = layout.contentX() + layout.contentWidth();
-        int selectAllX = rightEdge - ROUTE_PICKER_SELECT_ALL_W;
-        int toggleX = Math.max(layout.contentX(), selectAllX - GAP - ROUTE_PICKER_TOGGLE_W);
+        Component selectAll = Component.translatable("waypointer.screen.export.routes.select_all");
+        int selectAllW = font.width(selectAll) + FORMAT_LABEL_PAD;
+        int toggleW = Math.max(font.width(Component.translatable("waypointer.screen.export.routes.hide")),
+                font.width(Component.translatable("waypointer.screen.export.routes.show"))) + FORMAT_LABEL_PAD;
+        int selectAllX = rightEdge - selectAllW;
+        int toggleX = Math.max(layout.contentX(), selectAllX - GAP - toggleW);
         routePickerToggleButton = GuiTokens.styledButton(
-                toggleX, y, ROUTE_PICKER_TOGGLE_W, BTN_H,
+                toggleX, y, toggleW, BTN_H,
                 routePickerToggleLabel(), this::toggleRoutePicker,
                 null);
         routeSelectAllButton = GuiTokens.styledButton(
-                selectAllX, y, ROUTE_PICKER_SELECT_ALL_W, BTN_H,
-                Component.translatable("waypointer.screen.export.routes.select_all"),
+                selectAllX, y, selectAllW, BTN_H, selectAll,
                 this::selectAllRoutes, null);
         addRenderableWidget(routePickerToggleButton);
         addRenderableWidget(routeSelectAllButton);
@@ -274,10 +280,8 @@ public final class ExportScreen extends Screen {
         if (routePickerExpanded && layout.routeRows() > 0) {
             routeListNavigation = new ListNavigationWidget(
                     layout.contentX(), layout.routeListY(), layout.contentWidth(), routeListHeight(),
-                    ROUTE_PICKER_INSET, ROUTE_ROW_PITCH, ROUTE_ROW_H,
-                    groups::size, this::initialRouteNavigationIndex,
-                    this::routeSelectionNarration, this::toggleRouteSelection,
-                    () -> routeScrollOffset, this::revealRouteIndex);
+                    new ListNavigationWidget.Metrics(ROUTE_PICKER_INSET, ROUTE_ROW_PITCH, ROUTE_ROW_H),
+                    new RoutePickerRows());
             addRenderableWidget(routeListNavigation);
         }
         refreshRoutePickerButtons();
@@ -289,7 +293,6 @@ public final class ExportScreen extends Screen {
         Component back = Component.translatable("gui.back");
         Component copy = Component.translatable("waypointer.export.copy_clipboard");
         Component codeBlock = Component.translatable("waypointer.export.copy_code_block");
-        Tooltip codeBlockTooltip = null;
         int footerY = layout.footerY();
 
         if (layout.footerRows() == 1) {
@@ -297,14 +300,14 @@ public final class ExportScreen extends Screen {
             addRenderableWidget(GuiTokens.styledButton(contentX, footerY, backW, BTN_H,
                     back, button -> onClose(), null));
             copyCodeBlockButton = GuiTokens.styledButton(contentX + backW + GAP, footerY,
-                    layout.footerCopyWidth(), BTN_H, codeBlock, this::copyAsCodeBlock, codeBlockTooltip);
+                    layout.footerCopyWidth(), BTN_H, codeBlock, this::copyAsCodeBlock, null);
             int copyX = contentX + backW + GAP + layout.footerCopyWidth() + GAP;
             copyButton = GuiTokens.styledButton(copyX, footerY, contentRight - copyX, BTN_H,
                     copy, this::copyToClipboard, null);
         } else {
             int halfW = Math.max(1, (layout.contentWidth() - GAP) / 2);
             copyCodeBlockButton = GuiTokens.styledButton(contentX, footerY, halfW, BTN_H,
-                    codeBlock, this::copyAsCodeBlock, codeBlockTooltip);
+                    codeBlock, this::copyAsCodeBlock, null);
             copyButton = GuiTokens.styledButton(contentX + halfW + GAP, footerY,
                     contentRight - contentX - halfW - GAP, BTN_H, copy, this::copyToClipboard, null);
             addRenderableWidget(GuiTokens.styledButton(contentX, footerY + BTN_H + GAP,
@@ -476,6 +479,8 @@ public final class ExportScreen extends Screen {
                                      WaypointerConfig appearance) {
         try {
             return new EncodeResult(encode(routes, options, target, metadata, appearance), "");
+        } catch (EmptyShareException empty) {
+            return new EncodeResult("", Component.translatable("waypointer.export.error.empty").getString());
         } catch (IllegalArgumentException | IllegalStateException failure) {
             String reason = failure.getMessage();
             return new EncodeResult("", reason == null || reason.isBlank()
@@ -554,8 +559,8 @@ public final class ExportScreen extends Screen {
 
     static Component copyFeedback(boolean copied) {
         return copied
-                ? GuiTokens.colored(Component.translatable("waypointer.common.copied"), GuiTokens.SUCCESS)
-                : GuiTokens.colored(Component.translatable("waypointer.common.copy_failed"), GuiTokens.DANGER);
+                ? GuiTokens.colored(Component.translatable("waypointer.common.copied"), Theme.SUCCESS)
+                : GuiTokens.colored(Component.translatable("waypointer.common.copy_failed"), Theme.DANGER);
     }
 
     private void updateCopyFeedback() {
@@ -581,46 +586,68 @@ public final class ExportScreen extends Screen {
                 : "waypointer.screen.export.routes.show"), ACCENT);
     }
 
+    /**
+     * Showing or hiding the route list changes the panel's height, so the screen is laid out
+     * again; focus returns to the toggle so the keyboard user stays where they were.
+     */
     private void toggleRoutePicker(Button button) {
         routePickerExpanded = !routePickerExpanded;
-        clampRouteScrollOffset();
+        focusRouteToggleOnInit = true;
         rebuildWidgets();
     }
 
     private void selectAllRoutes(Button button) {
         routeSelection.selectAll();
-        refreshRoutePickerButtons();
-        reencode();
+        onRouteSelectionChanged();
     }
 
     private void toggleRouteSelection(int idx) {
         if (!routeSelection.toggle(idx)) return;
+        onRouteSelectionChanged();
+    }
+
+    private void onRouteSelectionChanged() {
         refreshRoutePickerButtons();
+        refreshSelectionText();
         reencode();
     }
 
-    private int initialRouteNavigationIndex() {
-        return Math.max(0, routeSelection.firstSelectedIndex());
-    }
-
-    private Component routeSelectionNarration(int index) {
-        if (index < 0 || index >= groups.size()) return Component.empty();
-        return Component.translatable(routeSelection.isSelected(index)
-                        ? "waypointer.screen.export.routes.selected"
-                        : "waypointer.screen.export.routes.not_selected",
-                routeDisplayName(groups.get(index)));
-    }
-
-    private void revealRouteIndex(int index) {
-        int rowTop = index * ROUTE_ROW_PITCH;
-        int rowBottom = rowTop + ROUTE_ROW_H;
-        int viewportHeight = routeViewportHeight();
-        if (rowTop < routeScrollOffset) {
-            routeScrollOffset = rowTop;
-        } else if (rowBottom > routeScrollOffset + viewportHeight) {
-            routeScrollOffset = rowBottom - viewportHeight;
+    /** Keyboard navigation over the route picker. */
+    private final class RoutePickerRows implements ListNavigationWidget.Rows {
+        @Override
+        public int count() {
+            return groups.size();
         }
-        clampRouteScrollOffset();
+
+        @Override
+        public int initialIndex() {
+            return Math.max(0, routeSelection.firstSelectedIndex());
+        }
+
+        @Override
+        public Component narration(int index) {
+            if (index < 0 || index >= groups.size()) return Component.empty();
+            return Component.translatable(routeSelection.isSelected(index)
+                            ? "waypointer.screen.export.routes.selected"
+                            : "waypointer.screen.export.routes.not_selected",
+                    routeNames.get(index));
+        }
+
+        @Override
+        public void activate(int index) {
+            toggleRouteSelection(index);
+        }
+
+        @Override
+        public int scrollOffset() {
+            return routeScroll.offset();
+        }
+
+        @Override
+        public void reveal(int index) {
+            int rowTop = index * ROUTE_ROW_PITCH;
+            routeScroll.ensureVisible(rowTop, rowTop + ROUTE_ROW_H);
+        }
     }
 
     private boolean hasExcludedRoutes() {
@@ -629,16 +656,6 @@ public final class ExportScreen extends Screen {
 
     private boolean isMultiRoute() {
         return groups.size() > 1;
-    }
-
-    private int selectedGroupCount() {
-        return routeSelection.count();
-    }
-
-    private int selectedWaypointCount() {
-        int total = 0;
-        for (WaypointGroup group : selectedGroupsForExport()) total += group.size();
-        return total;
     }
 
     private List<WaypointGroup> selectedGroupsForExport() {
@@ -653,30 +670,21 @@ public final class ExportScreen extends Screen {
         return layout.routeRows() * ROUTE_ROW_PITCH;
     }
 
-    private int maxRouteScrollOffset() {
-        return Math.max(0, groups.size() * ROUTE_ROW_PITCH - routeViewportHeight());
-    }
-
-    private void clampRouteScrollOffset() {
-        if (layout == null) return;
-        routeScrollOffset = MathUtil.clamp(routeScrollOffset, 0, maxRouteScrollOffset());
-    }
-
     private boolean routeListShown() {
         return isMultiRoute() && routePickerExpanded && layout.routeRows() > 0;
     }
 
     private boolean isInsideRouteList(double mouseX, double mouseY) {
-        if (!routeListShown()) return false;
-        int x1 = layout.contentX();
-        int y1 = layout.routeListY();
-        return mouseX >= x1 && mouseX <= x1 + layout.contentWidth()
-                && mouseY >= y1 && mouseY <= y1 + routeListHeight();
+        return routeListShown() && Rect.contains(layout.contentX(), layout.routeListY(),
+                layout.contentWidth(), routeListHeight(), mouseX, mouseY);
     }
 
     private int routeIndexAt(double mouseX, double mouseY) {
         if (!isInsideRouteList(mouseX, mouseY)) return -1;
-        int localY = (int) (mouseY - layout.routeListY() - ROUTE_PICKER_INSET + routeScrollOffset);
+        // Rows are clipped to the viewport inside the panel's inset, so the inset itself hits nothing.
+        int viewTop = layout.routeListY() + ROUTE_PICKER_INSET;
+        if (mouseY < viewTop || mouseY >= viewTop + routeViewportHeight()) return -1;
+        int localY = (int) Math.floor(mouseY - viewTop + routeScroll.offset());
         if (localY < 0 || localY % ROUTE_ROW_PITCH >= ROUTE_ROW_H) return -1;
         int idx = localY / ROUTE_ROW_PITCH;
         return idx < groups.size() ? idx : -1;
@@ -685,13 +693,30 @@ public final class ExportScreen extends Screen {
     private static String routeDisplayName(WaypointGroup group) {
         String name = group.name().trim();
         if (!name.isEmpty()) return name;
-        return displayZoneLabel(group.zoneId());
+        return WaypointerZoneCatalog.displayZoneLabel(group.zoneId());
     }
 
-    private static String displayZoneLabel(String zoneId) {
-        DungeonRoomCatalogEntry catalogEntry = DungeonRoomData.entry(zoneId);
-        if (catalogEntry != null) return DUNGEON_ROOM_LABEL_PREFIX + catalogEntry.displayName();
-        return Zone.fromId(zoneId).displayName();
+    private static String routeMetaLine(WaypointGroup group) {
+        return RouteListPresentation.joinParts(List.of(WaypointerZoneCatalog.displayZoneLabel(group.zoneId()),
+                RouteListPresentation.waypointCount(group.size()).getString(),
+                Component.translatable(group.loadMode() == WaypointGroup.LoadMode.SEQUENCE
+                        ? "waypointer.screen.main.route.mode.sequence"
+                        : "waypointer.screen.main.route.mode.static").getString()));
+    }
+
+    /** Recomputes the subtitle and the route summary; called when the selection changes, not per frame. */
+    private void refreshSelectionText() {
+        List<WaypointGroup> selected = selectedGroupsForExport();
+        int waypoints = 0;
+        for (WaypointGroup group : selected) waypoints += group.size();
+        if (scopeKind == ScopeKind.STATIC) {
+            subtitleLine = subtitle;
+        } else {
+            String name = selected.isEmpty() ? "" : routeDisplayName(selected.getFirst());
+            subtitleLine = subtitleComponent(scopeKind, scopeLabel, name, selected.size(), waypoints).getString();
+        }
+        routeSummaryLine = Component.translatable("waypointer.screen.export.routes.summary",
+                selected.size(), groups.size(), Counts.of("waypoint", waypoints)).getString();
     }
 
     @Override
@@ -700,12 +725,11 @@ public final class ExportScreen extends Screen {
         int contentX = layout.contentX();
         int contentW = layout.contentWidth();
 
-        g.fill(0, 0, width, height, 0x80000000);
-        g.fill(layout.panelX(), layout.panelY(), layout.panelX() + layout.panelWidth(),
-                layout.panelBottom(), SURFACE);
+        Surfaces.dialog(g, width, height, layout.panelX(), layout.panelY(),
+                layout.panelX() + layout.panelWidth(), layout.panelBottom());
 
         drawClipped(g, getTitle().getString(), layout.titleY(), TEXT);
-        drawClipped(g, subtitleText(), layout.titleY() + LINE_H, TEXT_DIM);
+        drawClipped(g, subtitleLine, layout.titleY() + LINE_H, TEXT_DIM);
         int dividerY = layout.formY() - layout.sectionGap() / 2;
         g.fill(contentX, dividerY, contentX + contentW, dividerY + 1, BORDER);
 
@@ -731,15 +755,7 @@ public final class ExportScreen extends Screen {
     }
 
     private void drawClipped(GuiGraphicsExtractor g, String text, int y, int color) {
-        g.text(font, font.plainSubstrByWidth(text, layout.contentWidth()), layout.contentX(), y, color, false);
-    }
-
-    private String subtitleText() {
-        if (scopeKind == ScopeKind.STATIC) return subtitle;
-        List<WaypointGroup> selected = selectedGroupsForExport();
-        String name = selected.isEmpty() ? "" : routeDisplayName(selected.getFirst());
-        return subtitleComponent(scopeKind, scopeLabel, name, selectedGroupCount(),
-                selectedWaypointCount()).getString();
+        g.text(font, TextFit.ellipsize(font, text, layout.contentWidth()), layout.contentX(), y, color, false);
     }
 
     static Component subtitleComponent(ScopeKind scopeKind, String scopeLabel,
@@ -775,16 +791,13 @@ public final class ExportScreen extends Screen {
     }
 
     private void renderRoutePicker(GuiGraphicsExtractor g, int mouseX, int mouseY) {
-        clampRouteScrollOffset();
         int headerY = layout.routeBlockY();
         int textW = (routePickerToggleButton == null ? layout.contentX() + layout.contentWidth()
                 : routePickerToggleButton.getX() - GAP) - layout.contentX();
-        g.text(font, font.plainSubstrByWidth(
+        g.text(font, TextFit.ellipsize(font,
                         Component.translatable("waypointer.screen.export.routes").getString(), textW),
                 layout.contentX(), headerY, TEXT_DIM, false);
-        g.text(font, font.plainSubstrByWidth(Component.translatable(
-                        "waypointer.screen.export.routes.summary", selectedGroupCount(), groups.size(),
-                        Counts.of("waypoint", selectedWaypointCount())).getString(), textW),
+        g.text(font, TextFit.ellipsize(font, routeSummaryLine, textW),
                 layout.contentX(), headerY + LINE_H, TEXT_MUTED, false);
 
         if (!routeListShown()) return;
@@ -793,66 +806,50 @@ public final class ExportScreen extends Screen {
         int x2 = x1 + layout.contentWidth();
         int y2 = y1 + routeListHeight();
         g.fill(x1, y1, x2, y2, SURFACE_SUBTLE);
-        g.enableScissor(x1, y1 + ROUTE_PICKER_INSET, x2, y2 - ROUTE_PICKER_INSET);
-        int rowY = y1 + ROUTE_PICKER_INSET - routeScrollOffset;
-        for (int i = 0; i < groups.size(); i++, rowY += ROUTE_ROW_PITCH) {
-            if (rowY + ROUTE_ROW_H < y1 || rowY > y2) continue;
-            boolean hovered = mouseX >= x1 && mouseX <= x2
-                    && mouseY >= rowY && mouseY <= rowY + ROUTE_ROW_H;
-            renderRouteRow(g, groups.get(i), i, x1 + 2, rowY, x2 - 2, hovered);
+        int viewTop = y1 + ROUTE_PICKER_INSET;
+        int viewBottom = y2 - ROUTE_PICKER_INSET;
+        g.enableScissor(x1, viewTop, x2, viewBottom);
+        int hovered = Rect.containsEdges(x1, viewTop, x2, viewBottom, mouseX, mouseY)
+                ? routeIndexAt(mouseX, mouseY) : -1;
+        int first = Math.max(0, routeScroll.offset() / ROUTE_ROW_PITCH);
+        int rowY = viewTop - routeScroll.offset() + first * ROUTE_ROW_PITCH;
+        for (int i = first; i < groups.size() && rowY < viewBottom; i++, rowY += ROUTE_ROW_PITCH) {
+            renderRouteRow(g, i, x1 + ROUTE_ROW_INSET_X, rowY, x2 - ROUTE_ROW_INSET_X, i == hovered);
         }
         g.disableScissor();
-        drawRouteScrollbar(g, x1, y1, x2, y2);
+        routeScroll.drawBar(g, x2 - ROUTE_ROW_INSET_X, viewTop, viewBottom - viewTop,
+                routeScroll.isOverBar(mouseX, mouseY, x2 - ROUTE_ROW_INSET_X, viewTop, viewBottom - viewTop));
     }
 
-    private void renderRouteRow(GuiGraphicsExtractor g, WaypointGroup group, int index,
+    private void renderRouteRow(GuiGraphicsExtractor g, int index,
                                 int x1, int y1, int x2, boolean hovered) {
         boolean selected = routeSelection.isSelected(index);
         int rowBottom = y1 + ROUTE_ROW_H;
-        int bg = selected ? ROW_SELECTED_TINT : hovered ? GuiTokens.HOVER : 0;
+        int bg = selected ? ROW_SELECTED_TINT : hovered ? Theme.HOVER : 0;
         if (bg != 0) g.fill(x1, y1, x2, rowBottom, bg);
         if (selected) g.fill(x1, y1, x1 + 2, rowBottom, ACCENT);
 
         int textColor = selected ? TEXT : TEXT_MUTED;
         int metaColor = selected ? TEXT_DIM : TEXT_MUTED;
         int textX = x1 + GAP;
-        int centerY = y1 + (ROUTE_ROW_H - 8) / 2;
+        int centerY = y1 + (ROUTE_ROW_H - GLYPH_H) / 2;
         GuiTokens.drawMiniCheck(g, textX, y1 + (ROUTE_ROW_H - GuiTokens.MINI_CHECK) / 2, selected, true);
 
-        String rawMeta = RouteListPresentation.joinParts(List.of(displayZoneLabel(group.zoneId()),
-                RouteListPresentation.waypointCount(group.size()).getString(),
-                Component.translatable(group.loadMode() == WaypointGroup.LoadMode.SEQUENCE
-                        ? "waypointer.screen.main.route.mode.sequence"
-                        : "waypointer.screen.main.route.mode.static").getString()));
-        int metaRight = x2 - GAP - (maxRouteScrollOffset() > 0 ? ROUTE_SCROLLBAR_W + GAP : 0);
+        int metaRight = x2 - GAP - (routeScroll.canScroll() ? ScrollState.BAR_W + GAP : 0);
         int nameX = textX + GuiTokens.MINI_CHECK + GAP;
-        int metaMaxW = Math.max(40, metaRight - nameX - 60 - GAP);
-        String meta = font.plainSubstrByWidth(rawMeta, metaMaxW);
+        int metaMaxW = Math.max(ROUTE_META_MIN_W, metaRight - nameX - ROUTE_NAME_MIN_W - GAP);
+        String meta = TextFit.ellipsize(font, routeMeta.get(index), metaMaxW);
         int metaW = font.width(meta);
-        int nameMaxW = Math.max(20, metaRight - metaW - GAP - nameX);
-        g.text(font, font.plainSubstrByWidth(routeDisplayName(group), nameMaxW), nameX, centerY, textColor, false);
+        int nameMaxW = Math.max(ROUTE_NAME_MIN_W / 3, metaRight - metaW - GAP - nameX);
+        g.text(font, TextFit.ellipsize(font, routeNames.get(index), nameMaxW), nameX, centerY, textColor, false);
         g.text(font, meta, metaRight - metaW, centerY, metaColor, false);
-    }
-
-    private void drawRouteScrollbar(GuiGraphicsExtractor g, int x1, int y1, int x2, int y2) {
-        int maxScroll = maxRouteScrollOffset();
-        if (maxScroll <= 0) return;
-        int trackX = x2 - ROUTE_SCROLLBAR_W - 2;
-        int trackY = y1 + 3;
-        int trackH = Math.max(1, y2 - y1 - 6);
-        int viewport = routeViewportHeight();
-        int content = Math.max(viewport, groups.size() * ROUTE_ROW_PITCH);
-        int thumbH = Math.max(10, trackH * viewport / content);
-        int thumbY = trackY + Math.max(0, trackH - thumbH) * routeScrollOffset / maxScroll;
-        g.fill(trackX, trackY, trackX + ROUTE_SCROLLBAR_W, trackY + trackH, BORDER);
-        g.fill(trackX, thumbY, trackX + ROUTE_SCROLLBAR_W, thumbY + thumbH, TEXT_MUTED);
     }
 
     private void drawSizeSummary(GuiGraphicsExtractor g, int x, int y) {
         if (encodePending) {
             drawClipped(g, Component.translatable("waypointer.screen.export.encoding").getString(), y, TEXT_MUTED);
         } else if (!encodingError.isEmpty()) {
-            drawClipped(g, encodingError, y, GuiTokens.DANGER);
+            drawClipped(g, encodingError, y, Theme.DANGER);
         } else {
             drawSizeLine(g, font, x, y, x + layout.contentWidth(), encodedFit);
         }
@@ -866,9 +863,9 @@ public final class ExportScreen extends Screen {
 
         int separatorX = x + font.width(chars);
         int fitX = separatorX + font.width(SUMMARY_SEPARATOR);
-        int fitColor = fit.commandOk() ? GuiTokens.SUCCESS
-                : fit.chatOk() ? GuiTokens.WARNING : GuiTokens.DANGER;
-        String fitLine = font.plainSubstrByWidth(
+        int fitColor = fit.commandOk() ? Theme.SUCCESS
+                : fit.chatOk() ? Theme.WARNING : Theme.DANGER;
+        String fitLine = TextFit.ellipsize(font,
                 Component.translatable(fit.messageKey()).getString(), Math.max(0, right - fitX));
         if (fitLine.isEmpty()) return separatorX;
         g.text(font, SUMMARY_SEPARATOR, separatorX, y, TEXT_MUTED, false);
@@ -902,8 +899,16 @@ public final class ExportScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == InputCompat.MOUSE_BUTTON_LEFT && routeListShown()) {
+            int barRight = layout.contentX() + layout.contentWidth() - ROUTE_ROW_INSET_X;
+            int trackTop = layout.routeListY() + ROUTE_PICKER_INSET;
+            if (routeScroll.isOverBar(event.x(), event.y(), barRight, trackTop, routeViewportHeight())
+                    && routeScroll.beginDrag(event.y(), trackTop, routeViewportHeight())) {
+                return true;
+            }
+        }
         if (super.mouseClicked(event, doubleClick)) return true;
-        if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) return false;
+        if (event.button() != InputCompat.MOUSE_BUTTON_LEFT) return false;
         int idx = routeIndexAt(event.x(), event.y());
         if (idx < 0) return false;
         if (routeListNavigation != null) routeListNavigation.setCursor(idx);
@@ -912,18 +917,32 @@ public final class ExportScreen extends Screen {
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double horiz, double vert) {
-        if (isInsideRouteList(mouseX, mouseY)) {
-            int maxScroll = maxRouteScrollOffset();
-            if (maxScroll > 0 && Double.isFinite(vert) && vert != 0.0) {
-                int target = MathUtil.clamp(routeScrollOffset - (int) (vert * ROUTE_ROW_PITCH), 0, maxScroll);
-                if (target != routeScrollOffset) {
-                    routeScrollOffset = target;
-                    return true;
-                }
-            }
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (routeScroll.drag(event.y(), layout.routeListY() + ROUTE_PICKER_INSET, routeViewportHeight())) {
+            return true;
         }
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (routeScroll.isDragging()) {
+            routeScroll.endDrag();
+            return true;
+        }
+        return super.mouseReleased(event);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double horiz, double vert) {
+        if (isInsideRouteList(mouseX, mouseY) && routeScroll.scroll(vert, ROUTE_ROW_PITCH)) return true;
         return super.mouseScrolled(mouseX, mouseY, horiz, vert);
+    }
+
+    @Override
+    public void extractBackground(GuiGraphicsExtractor g, int mouseX, int mouseY, float partial) {
+        if (Surfaces.seeThroughBackground(g, width, height)) return;
+        super.extractBackground(g, mouseX, mouseY, partial);
     }
 
     @Override

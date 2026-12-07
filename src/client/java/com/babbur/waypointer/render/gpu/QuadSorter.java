@@ -4,15 +4,16 @@ import java.util.Arrays;
 
 final class QuadSorter {
 
-    private QuadSorter() {}
-
     private static final int INSERTION_MOVES_PER_QUAD = 8;
     private static final int RADIX_MIN_QUADS = 1024;
     private static final int RADIX_BITS = 11;
     private static final int RADIX_SIZE = 1 << RADIX_BITS;
     private static final int RADIX_MASK = RADIX_SIZE - 1;
+
     /** Reused, since sorting only happens on the render thread. */
     private static final int[] RADIX_COUNTS = new int[3 * RADIX_SIZE];
+
+    private QuadSorter() {}
 
     /** The length of {@code keys} that lets a mesh of this many quads use the faster sort. */
     static int keyCapacity(int quads) {

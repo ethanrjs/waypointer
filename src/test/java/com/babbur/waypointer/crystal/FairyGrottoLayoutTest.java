@@ -25,13 +25,13 @@ class FairyGrottoLayoutTest {
         Waypoint local = new Waypoint(3, -2, 5, "glass", 0xFFFFFF, 0, 0.0);
         for (int turns = 0; turns < 4; turns++) {
             StructurePlacement placement = new StructurePlacement(new CrystalHollowsPosition(500, 80, 600), turns);
-            Waypoint world = placement.toWorld(local);
+            Waypoint world = local.withPreciseTransform(placement::toWorldPrecise);
             CrystalHollowsPosition block = placement.blockToWorld(3, -2, 5);
             assertEquals(block.x(), Math.floorDiv(world.preciseX(), Waypoint.PRECISE_SCALE));
             assertEquals(block.y(), Math.floorDiv(world.preciseY(), Waypoint.PRECISE_SCALE));
             assertEquals(block.z(), Math.floorDiv(world.preciseZ(), Waypoint.PRECISE_SCALE));
-            assertEquals(local.preciseX(), placement.toLocal(world).preciseX());
-            assertEquals(local.preciseZ(), placement.toLocal(world).preciseZ());
+            assertEquals(local.preciseX(), world.withPreciseTransform(placement::toLocalPrecise).preciseX());
+            assertEquals(local.preciseZ(), world.withPreciseTransform(placement::toLocalPrecise).preciseZ());
         }
     }
 

@@ -3,6 +3,7 @@ package com.babbur.waypointer.screen;
 import com.babbur.waypointer.catalog.CatalogInstallState;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -16,8 +17,8 @@ class CatalogRecommendationTest {
     private static final String OLD = "2026-06-01T00:00:00Z";
 
     private static CatalogRouteSummary route(String id, String zone, long downloads) {
-        return new CatalogRouteSummary(id, "Route " + id, "", "Someone", "", false, "public", zone, zone,
-                10, 1, 9, 1, downloads, OLD, OLD, "/r/" + id, List.of());
+        return new CatalogRouteSummary(id, "Route " + id, "", "Someone", "", false, CatalogPublishRequest.Visibility.PUBLIC, zone, zone,
+                10, 1, 9, 1, downloads, OLD, OLD, "/r/" + id, List.of(), "", "", false);
     }
 
     @Test
@@ -61,13 +62,13 @@ class CatalogRecommendationTest {
         var here = CatalogRecommendation.here(Zone.fromId("mineshaft_topaz_1"), null);
         assertEquals(List.of("mineshaft_topaz_1", "dwarven_mines"), here);
         assertTrue(CatalogRecommendation.place("mineshaft_jade_1", here)
-                < CatalogRecommendation.place("hub", here), "another mineshaft beats an unrelated zone");
+                .compareTo(CatalogRecommendation.place("hub", here)) < 0, "another mineshaft beats an unrelated zone");
     }
 
     @Test
     void trustAndFreshnessNudgeButInstallsDecide() {
-        var fresh = new CatalogRouteSummary("f", "F", "", "x", "", true, "public", "hub", "Hub", 1, 1, 9, 1, 10,
-                OLD, "2026-10-16T00:00:00Z", "/r/f", List.of(CatalogRouteSummary.TAG_MINING_CULT));
+        var fresh = new CatalogRouteSummary("f", "F", "", "x", "", true, CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 1, 1, 9, 1, 10,
+                OLD, "2026-10-16T00:00:00Z", "/r/f", List.of(CatalogRouteSummary.TAG_MINING_CULT), "", "", false);
         assertTrue(CatalogRecommendation.popularity(fresh, NOW) > CatalogRecommendation.popularity(route("o", "hub", 10), NOW));
         assertTrue(CatalogRecommendation.popularity(route("big", "hub", 1000), NOW) > CatalogRecommendation.popularity(fresh, NOW));
     }

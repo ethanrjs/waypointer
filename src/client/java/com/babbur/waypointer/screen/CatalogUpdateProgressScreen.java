@@ -3,6 +3,10 @@ package com.babbur.waypointer.screen;
 import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogPublication;
 import com.babbur.waypointer.compat.MinecraftCompat;
+import com.babbur.waypointer.screen.ui.RequestGate;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -10,15 +14,14 @@ import net.minecraft.network.chat.Component;
 
 import java.util.function.Consumer;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 /**
  * Sends an update for an already published route and shows it on the same upload, review and
@@ -28,7 +31,7 @@ final class CatalogUpdateProgressScreen extends Screen {
     private static final int PANEL_W = 424;
     private static final int PANEL_H = 260;
     private static final int MARGIN = 12;
-    private static final int LINE_H = 10;
+    private static final int LINE_H = Theme.LINE_H;
     private static final int MESSAGE_LINES = 3;
 
     private final Screen fixScreen;
@@ -43,7 +46,7 @@ final class CatalogUpdateProgressScreen extends Screen {
     private CatalogUpdateSession.State state;
     private boolean started;
     private boolean finished;
-    private boolean screenActive;
+    private final RequestGate requests = new RequestGate();
     private GuiTokens.StyledButton backButton;
     private GuiTokens.StyledButton primaryButton;
     private int panelX, panelY, panelW, panelH, contentX, contentW, pad;
@@ -72,7 +75,7 @@ final class CatalogUpdateProgressScreen extends Screen {
 
     @Override
     protected void init() {
-        screenActive = true;
+        requests.activate();
         boolean tight = height < 300;
         pad = tight ? GAP : PAD_OUTER;
         int margin = tight ? GAP : MARGIN;
@@ -117,11 +120,10 @@ final class CatalogUpdateProgressScreen extends Screen {
             finished = true;
             onSuccess.accept(next.result());
         }
-        if (screenActive) refresh();
+        if (requests.active()) refresh();
     }
 
     private void refresh() {
-        if (backButton == null) return;
         backButton.active = CatalogUpdateSession.canGoBack(state);
         backButton.visible = state.phase() != CatalogPublishSession.Phase.SUCCEEDED;
         RoutePublishFlow.Primary primary = CatalogUpdateSession.primary(state);
@@ -164,7 +166,7 @@ final class CatalogUpdateProgressScreen extends Screen {
 
     private void close() {
         home.refreshFromRegistry(state.result() == null ? null : Component.translatable(
-                "waypointer.screen.route_reupload.status.uploaded", state.result().version()), GuiTokens.SUCCESS);
+                "waypointer.screen.route_reupload.status.uploaded", state.result().version()), Theme.SUCCESS);
         MinecraftCompat.setScreen(minecraft, home);
     }
 
@@ -182,17 +184,16 @@ final class CatalogUpdateProgressScreen extends Screen {
 
     @Override
     public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partial) {
-        graphics.fill(0, 0, width, height, 0x80000000);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
+        Surfaces.dialog(graphics, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
         int titleY = panelY + pad;
-        graphics.text(font, GuiTokens.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
-        graphics.text(font, GuiTokens.ellipsize(font, routeTitle, contentW), contentX, titleY + LINE_H + 1,
+        graphics.text(font, TextFit.ellipsize(font, getTitle().getString(), contentW), contentX, titleY, TEXT, false);
+        graphics.text(font, TextFit.ellipsize(font, routeTitle, contentW), contentX, titleY + LINE_H + 1,
                 TEXT_MUTED, false);
         int dividerY = titleY + LINE_H * 2 + (height < 300 ? GAP : GAP_SECTION) / 2;
         graphics.fill(contentX, dividerY, contentX + contentW, dividerY + 1, BORDER);
         PublishStepperView.draw(graphics, font, stepper.view(), size, contentX, contentW, stepperY);
         if (state.phase() == CatalogPublishSession.Phase.FAILED) {
-            PublishStepperView.drawMessage(graphics, font, failureMessage(), GuiTokens.DANGER,
+            PublishStepperView.drawMessage(graphics, font, failureMessage(), Theme.DANGER,
                     contentX, contentW, messageY, height < 300 ? 2 : MESSAGE_LINES);
         }
         super.extractRenderState(graphics, mouseX, mouseY, partial);
@@ -217,7 +218,7 @@ final class CatalogUpdateProgressScreen extends Screen {
 
     @Override
     public void removed() {
-        screenActive = false;
+        requests.deactivate();
         super.removed();
     }
 
@@ -226,8 +227,7 @@ final class CatalogUpdateProgressScreen extends Screen {
         return false;
     }
 
-    private void runOnClient(Runnable action) {
-        Minecraft client = minecraft == null ? Minecraft.getInstance() : minecraft;
-        client.execute(action);
+    private static void runOnClient(Runnable action) {
+        Minecraft.getInstance().execute(action);
     }
 }

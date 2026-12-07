@@ -1,9 +1,10 @@
 package com.babbur.waypointer.dungeon;
 
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.CatalogRouteProvenance;
 import com.babbur.waypointer.core.RoutePack;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
 import net.minecraft.network.chat.Component;
 
 import java.time.LocalDate;
@@ -27,6 +28,25 @@ public final class DungeonRoutePacks {
     public record Pack(String key, String name, List<WaypointGroup> routes) {
 
         public boolean unlabeled() { return UNLABELED_KEY.equals(key); }
+
+        /** Where the pack came from in the route catalog, when all of it came from one catalog route. */
+        public CatalogRouteProvenance catalogSource() {
+            CatalogRouteProvenance found = null;
+            for (WaypointGroup route : routes) {
+                CatalogRouteProvenance source = route.catalogProvenance();
+                if (source == null) return null;
+                if (found == null) {
+                    found = source;
+                } else if (!found.apiRoot().equals(source.apiRoot()) || !found.routeId().equals(source.routeId())) {
+                    return null;
+                } else if (source.routeVersion() > found.routeVersion()) {
+                    found = source;
+                }
+            }
+            return found;
+        }
+
+        public int routeCount() { return routes.size(); }
 
         public int roomCount() {
             return roomIds(false).size();

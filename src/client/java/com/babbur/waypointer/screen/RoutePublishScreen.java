@@ -1,9 +1,9 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.util.MathUtil;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.compat.SafeClipboard;
-import com.babbur.waypointer.i18n.Counts;
 import com.babbur.waypointer.codec.UniversalShareCodec;
-import com.babbur.waypointer.WaypointerClient;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogApiException;
 import com.babbur.waypointer.catalog.CatalogPublicationRegistry;
@@ -18,6 +18,11 @@ import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.i18n.LocalizedNumberFormatter;
+import com.babbur.waypointer.catalog.CatalogErrors;
+import com.babbur.waypointer.screen.ui.RequestGate;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -29,27 +34,25 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
+import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutionException;
 
-import static com.babbur.waypointer.screen.GuiTokens.ACCENT;
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.BORDER;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 import static com.babbur.waypointer.compat.InputCompat.KEY_ENTER;
 import static com.babbur.waypointer.compat.InputCompat.KEY_KP_ENTER;
 
 public final class RoutePublishScreen extends Screen implements RoutePickerHost {
     private static final int PANEL_MARGIN = 16;
-    private static final int LINE_H = 10;
+    private static final int LINE_H = Theme.LINE_H;
     private static final int LABEL_H = LINE_H + GAP_TIGHT;
     private static final int FIELD_GAP = 12;
     private static final int TIGHT_FIELD_GAP = 6;
@@ -73,13 +76,13 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private static final int DESCRIPTION_MIN = CatalogPublishFormModel.DESCRIPTION_MIN;
     private static final int DESCRIPTION_MAX = CatalogPublishFormModel.DESCRIPTION_MAX;
 
-    private static final int STATUS_OK = GuiTokens.SUCCESS;
-    private static final int STATUS_ERROR = GuiTokens.DANGER;
-
+    private static final int STATUS_OK = Theme.SUCCESS;
+    private static final int STATUS_ERROR = Theme.DANGER;
 
     private enum StatusKind { INFO, BUSY, OK, ERROR }
 
     private final Screen parent;
+    private final ClientServices services;
     private final WaypointerConfig config;
     private final WaypointGroup group;
     private final RouteCatalogClient catalogClient;
@@ -91,11 +94,10 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private final PublishStepper stepper = new PublishStepper();
 
     private CatalogPublishSession.Snapshot publishState;
-    private boolean normalizingDescription;
     private Component statusText = Component.empty();
     private StatusKind statusKind = StatusKind.INFO;
     private boolean initializing;
-    private boolean screenActive;
+    private final RequestGate gate = new RequestGate();
     private Runnable removeSessionListener = () -> { };
 
     private EditBox titleBox;
@@ -104,9 +106,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private PublishChoiceTile publicTile;
     private PublishChoiceTile unlistedTile;
     private Button copyButton;
-    private Button backButton;
+    private GuiTokens.StyledButton backButton;
     private Button manageButton;
-    private Button primaryButton;
+    private GuiTokens.StyledButton primaryButton;
 
     private int panelX;
     private int panelY;
@@ -129,6 +131,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private int choiceH;
     private int choicePromptY;
     private PublishStepper.Size stepperSize = PublishStepper.Size.LARGE;
+    private List<TrailPart> pageTrail = List.of();
     private int stepperY;
     private int progressStatusY;
     private int progressStatusLines;
@@ -138,19 +141,20 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private int columnW;
 
     public RoutePublishScreen(
-            Screen parent, WaypointerConfig config, WaypointGroup group,
+            Screen parent, ClientServices services, WaypointGroup group,
             RouteCatalogClient catalogClient, PublisherIdentityStore identityStore) {
-        this(parent, config, group, catalogClient, identityStore,
+        this(parent, services, group, catalogClient, identityStore,
                 CatalogPublicationRegistry.nextToIdentity(identityStore));
     }
 
     RoutePublishScreen(
-            Screen parent, WaypointerConfig config, WaypointGroup group,
+            Screen parent, ClientServices services, WaypointGroup group,
             RouteCatalogClient catalogClient, PublisherIdentityStore identityStore,
             CatalogPublicationRegistry publicationRegistry) {
         super(Component.translatable("waypointer.screen.route_publish.title"));
         this.parent = parent;
-        this.config = config;
+        this.services = services;
+        this.config = services.config();
         this.group = group;
         this.catalogClient = catalogClient;
         this.identityStore = identityStore;
@@ -162,19 +166,19 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         this.publishState = session.snapshot();
     }
 
-    public static void open(Screen parent, WaypointerConfig config, WaypointGroup group) {
+    public static void open(Screen parent, ClientServices services, WaypointGroup group) {
         if (group == null || group.temp() || group.runtimeOnly()) return;
         MinecraftAccountAutoLink.onPublishingScreenOpened();
         MinecraftCompat.setScreen(Minecraft.getInstance(), new RoutePublishScreen(
-                parent, config, group, RouteCatalogClient.production(),
+                parent, services, group, RouteCatalogClient.production(),
                 PublisherIdentityStore.defaultLocation(),
                 CatalogPublicationRegistry.defaultLocation()));
     }
 
-    static void open(Screen parent, WaypointerConfig config, List<WaypointGroup> groups) {
+    static void open(Screen parent, ClientServices services, List<WaypointGroup> groups) {
         if (!CatalogPublishFormModel.eligibleBundle(groups)) return;
         MinecraftAccountAutoLink.onPublishingScreenOpened();
-        RoutePublishScreen screen = new RoutePublishScreen(parent, config, groups.getFirst(),
+        RoutePublishScreen screen = new RoutePublishScreen(parent, services, groups.getFirst(),
                 RouteCatalogClient.production(), PublisherIdentityStore.defaultLocation(),
                 CatalogPublicationRegistry.defaultLocation());
         screen.addRoutes(groups);
@@ -183,7 +187,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     @Override
     protected void init() {
-        screenActive = true;
+        gate.activate();
         initializing = true;
         titleBox = null;
         descriptionBox = null;
@@ -194,6 +198,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         applySessionState(session.snapshot());
 
         computeLayout();
+        layoutPageTrail();
         switch (flow.page()) {
             case DETAILS -> buildDetails();
             case VISIBILITY -> buildVisibility();
@@ -258,9 +263,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             showPaintNotice = false;
             flex = bodyBottom - bodyTop - detailsFixedHeight();
         }
-        descriptionH = Math.max(MIN_DESCRIPTION_H,
-                Math.min(DESCRIPTION_H, flex - wantedRows * LIST_ROW_H));
-        listRows = Math.max(1, Math.min(form.groups().size(), (flex - descriptionH) / LIST_ROW_H));
+        descriptionH = MathUtil.clamp(flex - wantedRows * LIST_ROW_H, MIN_DESCRIPTION_H, DESCRIPTION_H);
+        listRows = MathUtil.clampLowWins((flex - descriptionH) / LIST_ROW_H, 1, form.groups().size());
         routesY = bodyTop + LABEL_H + BTN_H + fieldGap + LABEL_H + descriptionH + fieldGap;
         listY = routesY + BTN_H + GAP_TIGHT;
         paintNoticeY = listY + LIST_PAD * 2 + listRows * LIST_ROW_H + GAP_TIGHT;
@@ -299,22 +303,21 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         addRenderableWidget(titleBox);
         y += BTN_H + fieldGap + LABEL_H;
 
+        // The box itself refuses text past the limit, so nothing is cut afterwards and the caret
+        // stays where the player typed; the label's counter replaces vanilla's.
         descriptionBox = MultiLineEditBox.builder()
                 .setX(contentX)
                 .setY(y)
+                .setShowDecorations(false)
                 .build(font, contentW, descriptionH,
                         Component.translatable(
                                 "waypointer.screen.route_publish.field.description"));
+        descriptionBox.setCharacterLimit(CatalogPublishFormModel.descriptionBoxLimit(form.description()));
         descriptionBox.setValue(form.description());
         descriptionBox.setValueListener(value -> {
-            if (initializing || normalizingDescription) return;
-            String normalized = descriptionAfterEdit(form.description(), value);
-            if (!normalized.equals(value)) {
-                normalizingDescription = true;
-                descriptionBox.setValue(normalized);
-                normalizingDescription = false;
-            }
-            form.setDescription(normalized);
+            descriptionBox.setCharacterLimit(CatalogPublishFormModel.descriptionBoxLimit(value));
+            if (initializing) return;
+            form.setDescription(value);
         });
         addRenderableWidget(descriptionBox);
 
@@ -363,7 +366,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         manageButton = GuiTokens.styledButton(gridX + columnW + GAP, footerY, columnW, BTN_H,
                 Component.translatable("waypointer.screen.route_publish.action.manage"),
                 button -> PublishedRoutesScreen.open(
-                        this, catalogClient, identityStore, publicationRegistry),
+                        this, services, catalogClient, identityStore, publicationRegistry),
                 null, Icons.Icon.ROUTE);
         addRenderableWidget(manageButton);
         // Only a warning earns a tooltip here: custom paint is left out of published routes.
@@ -455,21 +458,21 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     private Component busyLabel() {
         Component verifying = Component.translatable("waypointer.screen.route_publish.action.verifying");
         if (publishState.phase() == CatalogPublishSession.Phase.VERIFYING_ACCOUNT
-                && (font == null || font.width(verifying) + 10 <= columnW)) {
+                && font.width(verifying) + 10 <= columnW) {
             return verifying;
         }
         Component reviewing = Component.translatable(
                 "waypointer.screen.route_publish.action.waiting_for_review");
         // A narrow footer keeps the shorter label; the step row still says which wait it is.
         boolean showReviewing = stepper.shownStage() == PublishStepper.Stage.REVIEWING
-                && (font == null || font.width(reviewing) + 10 <= columnW);
+                && font.width(reviewing) + 10 <= columnW;
         return showReviewing ? reviewing
                 : Component.translatable("waypointer.screen.route_publish.action.publishing");
     }
 
     private void addMoreRoutes() {
         if (publishState.phase().busy()) return;
-        WaypointerScreen picker = new WaypointerScreen(WaypointerClient.manager(), config);
+        WaypointerScreen picker = new WaypointerScreen(services);
         picker.publishDraft = this;
         picker.selectedZoneId = form.group().routeKind() == WaypointGroup.RouteKind.DUNGEON
                 ? WaypointerZoneCatalog.DUNGEON_ROOMS_ZONE_ID : form.group().zoneId();
@@ -549,8 +552,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             }
             case SUCCEEDED -> applyPublishedStatus(next);
         }
-        if (!initializing && screenActive && minecraft != null
-                && MinecraftCompat.screen(minecraft) == this) {
+        if (!initializing && gate.active() && MinecraftCompat.screen(minecraft) == this) {
             if (pageChanged
                     || (resultLayoutChanged && flow.page() == RoutePublishFlow.Page.PROGRESS)) {
                 rebuildWidgets();
@@ -591,13 +593,17 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             statusText = Component.translatable(
                     "waypointer.screen.route_publish.status.record_not_saved");
             statusKind = StatusKind.ERROR;
+        } else if (next.responseMismatch()) {
+            statusText = Component.translatable(
+                    "waypointer.screen.route_publish.status.response_mismatch");
+            statusKind = StatusKind.ERROR;
         } else {
             statusText = Component.empty();
         }
     }
 
     private void copyPublishedCode() {
-        if (publishState.publishedPayload() == null || minecraft == null) return;
+        if (publishState.publishedPayload() == null) return;
         String code = publishState.result() != null && publishState.result().route() != null
                 ? UniversalShareCodec.encodeCatalogReference(publishState.result().route().id())
                 : publishState.publishedPayload();
@@ -643,13 +649,12 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             boolean edit = footer.back() == RoutePublishFlow.Back.EDIT_DETAILS;
             backButton.setMessage(Component.translatable(edit
                     ? "waypointer.screen.route_publish.action.edit_details" : "gui.back"));
-            ((GuiTokens.StyledButton) backButton).icon(edit ? Icons.Icon.PENCIL : Icons.Icon.ARROW_LEFT);
+            backButton.icon(edit ? Icons.Icon.PENCIL : Icons.Icon.ARROW_LEFT);
             backButton.active = footer.backEnabled();
         }
         if (primaryButton != null) {
-            GuiTokens.StyledButton primary = (GuiTokens.StyledButton) primaryButton;
-            primary.icon(primaryIcon(footer.primary()));
-            if (footer.primary() == RoutePublishFlow.Primary.NEXT) primary.iconAfterLabel();
+            primaryButton.icon(primaryIcon(footer.primary()));
+            if (footer.primary() == RoutePublishFlow.Primary.NEXT) primaryButton.iconAfterLabel();
             primaryButton.setMessage(GuiTokens.colored(primaryLabel(footer.primary()), ACCENT));
             primaryButton.active = footer.primaryEnabled();
         }
@@ -670,10 +675,9 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     @Override
     public void extractRenderState(
             GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partial) {
-        graphics.fill(0, 0, width, height, 0x80000000);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
+        Surfaces.dialog(graphics, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
 
-        graphics.text(font, font.plainSubstrByWidth(getTitle().getString(), contentW),
+        graphics.text(font, TextFit.ellipsize(font, getTitle().getString(), contentW),
                 contentX, titleY, TEXT, false);
         renderPageIndicator(graphics);
         int dividerY = bodyTop - (height < TIGHT_HEIGHT ? GAP : GAP_SECTION) / 2;
@@ -689,7 +693,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         super.extractRenderState(graphics, mouseX, mouseY, partial);
     }
 
-    private void renderPageIndicator(GuiGraphicsExtractor graphics) {
+    /** The "1 Details  ·  2 Visibility  ·  3 Publish" trail, measured once per layout. */
+    private void layoutPageTrail() {
         RoutePublishFlow.Page[] pages = RoutePublishFlow.Page.values();
         String separator = "  ·  ";
         String[] names = new String[pages.length];
@@ -704,19 +709,28 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         boolean compact = full > contentW;
         int x = contentX;
         int current = flow.page().ordinal();
+        List<TrailPart> parts = new ArrayList<>();
         for (int i = 0; i < pages.length; i++) {
             String text = compact && i != current ? numbers[i] : numbers[i] + " " + names[i];
             int color = i == current ? ACCENT : i < current ? TEXT_DIM : TEXT_MUTED;
-            graphics.text(font, text, x, pagesY, color, false);
-            if (i == current) {
-                graphics.fill(x, pagesY + 10, x + font.width(text), pagesY + 11, ACCENT);
-            }
+            parts.add(new TrailPart(text, x, font.width(text), color, i == current));
             x += font.width(text);
             if (i + 1 < pages.length) {
-                graphics.text(font, separator, x, pagesY, TEXT_MUTED, false);
+                parts.add(new TrailPart(separator, x, font.width(separator), TEXT_MUTED, false));
                 x += font.width(separator);
             }
         }
+        pageTrail = List.copyOf(parts);
+    }
+
+    private void renderPageIndicator(GuiGraphicsExtractor graphics) {
+        for (TrailPart part : pageTrail) {
+            graphics.text(font, part.text(), part.x(), pagesY, part.color(), false);
+            if (part.current()) graphics.fill(part.x(), pagesY + 10, part.x() + part.width(), pagesY + 11, ACCENT);
+        }
+    }
+
+    private record TrailPart(String text, int x, int width, int color, boolean current) {
     }
 
     private static Component pageName(RoutePublishFlow.Page page) {
@@ -734,14 +748,14 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                 bodyTop + LABEL_H + BTN_H + fieldGap, form.description(), DESCRIPTION_MIN, DESCRIPTION_MAX);
 
         if (showPaintNotice) {
-            graphics.text(font, font.plainSubstrByWidth(paintOmittedNotice().getString(), contentW),
-                    contentX, paintNoticeY, GuiTokens.WARNING, false);
+            graphics.text(font, TextFit.ellipsize(font, paintOmittedNotice().getString(), contentW),
+                    contentX, paintNoticeY, Theme.WARNING, false);
         }
         List<WaypointGroup> routes = form.groups();
         int labelRight = addRoutesButton == null ? contentW : addRoutesButton.getX() - contentX - GAP;
         String heading = Component.translatable("waypointer.screen.route_publish.field.routes",
                 LocalizedNumberFormatter.active().integer(routes.size())).getString();
-        graphics.text(font, font.plainSubstrByWidth(heading, Math.max(0, labelRight)),
+        graphics.text(font, TextFit.ellipsize(font, heading, Math.max(0, labelRight)),
                 contentX, GuiTokens.opticalTextY(routesY, BTN_H), TEXT_DIM, false);
 
         PublishRouteList.draw(graphics, font, routes, contentX, listY, contentW, listRows);
@@ -779,7 +793,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
                     limit == maximum && used >= maximum ? STATUS_ERROR : TEXT_MUTED, false);
             labelMaxW = Math.max(0, contentW - counterW - GAP);
         }
-        graphics.text(font, font.plainSubstrByWidth(label.getString(), labelMaxW), contentX, y,
+        graphics.text(font, TextFit.ellipsize(font, label.getString(), labelMaxW), contentX, y,
                 TEXT_DIM, false);
     }
 
@@ -829,8 +843,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         MinecraftSession.Account account = MinecraftClientSession.INSTANCE.current();
         Component line = accountLine(publishState.identity(), account);
         boolean known = accountName(publishState.identity(), account, MinecraftAccountAutoLink.state()) != null;
-        graphics.text(font, font.plainSubstrByWidth(line.getString(), contentW), contentX, statusY,
-                known ? TEXT_MUTED : GuiTokens.WARNING, false);
+        graphics.text(font, TextFit.ellipsize(font, line.getString(), contentW), contentX, statusY,
+                known ? TEXT_MUTED : Theme.WARNING, false);
     }
 
     /**
@@ -905,7 +919,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
 
     @Override
     public void removed() {
-        screenActive = false;
+        gate.deactivate();
         removeSessionListener.run();
         removeSessionListener = () -> { };
         super.removed();
@@ -916,9 +930,8 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
         return false;
     }
 
-    private void runOnClient(Runnable action) {
-        Minecraft client = minecraft == null ? Minecraft.getInstance() : minecraft;
-        client.execute(action);
+    private static void runOnClient(Runnable action) {
+        Minecraft.getInstance().execute(action);
     }
 
     private static String displayRouteName(WaypointGroup group) {
@@ -953,12 +966,7 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
     }
 
     static Component friendlyFailure(Throwable failure) {
-        Throwable cause = failure;
-        while ((cause instanceof CompletionException
-                || cause instanceof ExecutionException)
-                && cause.getCause() != null) {
-            cause = cause.getCause();
-        }
+        Throwable cause = CatalogErrors.unwrap(failure);
         if (cause instanceof MinecraftLinkException link) {
             return Component.translatable(switch (link.reason()) {
                 case ACCOUNT_REQUIRED -> "waypointer.screen.route_publish.error.account_required";
@@ -969,65 +977,32 @@ public final class RoutePublishScreen extends Screen implements RoutePickerHost 
             });
         }
         if (cause instanceof CatalogApiException api) {
-            String key = switch (api.code()) {
-                case "route_not_found" -> "waypointer.screen.route_catalog.error.not_found";
-                case "invalid_request", "invalid_response" -> "waypointer.screen.route_catalog.error.request_failed";
-                case "publishing_disabled" ->
-                        "waypointer.screen.route_publish.error.publishing_disabled";
-                case "daily_limit" ->
-                        "waypointer.screen.route_publish.error.daily_limit";
-                case "content_flagged" ->
-                        "waypointer.screen.route_publish.error.content_flagged";
+            return Component.translatable(switch (api.code()) {
+                case "invalid_request" -> "waypointer.screen.route_catalog.error.request_failed";
+                case "daily_limit" -> "waypointer.screen.route_publish.error.daily_limit";
+                case "content_flagged" -> "waypointer.screen.route_publish.error.content_flagged";
                 case "title_taken" -> "waypointer.screen.route_publish.error.title_taken";
-                case "rate_limited" ->
-                        "waypointer.screen.route_publish.error.rate_limited";
-                case "duplicate_route" ->
-                        "waypointer.screen.route_publish.error.duplicate";
-                case "empty_route" ->
-                        "waypointer.screen.route_publish.validation.empty_route";
-                case "zone_required" ->
-                        "waypointer.screen.route_publish.error.zone_required";
-                case "payload_too_large", "request_too_large", "route_too_large" ->
-                        "waypointer.screen.route_publish.error.too_large";
-                case "invalid_route" ->
-                        "waypointer.screen.route_publish.error.invalid_route";
-                case "minecraft_verification_failed" ->
-                        "waypointer.screen.route_publish.error.account_required";
-                case "minecraft_unavailable" ->
-                        "waypointer.screen.route_publish.error.minecraft_unavailable";
-                case "minecraft_link_expired", "minecraft_link_required", "invalid_publisher_name",
-                        "publisher_name_required", "publisher_name_taken", "publisher_name_locked" ->
-                        "waypointer.screen.route_publish.error.account_link_failed";
+                case "duplicate_route" -> "waypointer.screen.route_publish.error.duplicate";
+                case "empty_route" -> "waypointer.screen.route_publish.validation.empty_route";
+                case "zone_required" -> "waypointer.screen.route_publish.error.zone_required";
+                case "invalid_route" -> "waypointer.screen.route_publish.error.invalid_route";
+                case "minecraft_verification_failed" -> "waypointer.screen.route_publish.error.account_required";
+                case "minecraft_unavailable" -> "waypointer.screen.route_publish.error.minecraft_unavailable";
+                case "publisher_name_locked" -> "waypointer.screen.route_publish.error.account_link_failed";
                 case "invalid_signature_headers", "invalid_publisher", "invalid_timestamp",
                         "expired_request", "invalid_nonce", "invalid_public_key",
                         "invalid_signature", "replayed_request" ->
                         "waypointer.screen.route_publish.error.identity";
-                default -> "waypointer.screen.route_publish.error.failed";
-            };
-            return Component.translatable(key);
+                default -> switch (api.kind()) {
+                    case NOT_FOUND -> "waypointer.screen.route_catalog.error.not_found";
+                    case RATE_LIMITED -> "waypointer.screen.route_publish.error.rate_limited";
+                    case TOO_LARGE -> "waypointer.screen.route_publish.error.too_large";
+                    case UNAVAILABLE -> "waypointer.screen.route_publish.error.publishing_disabled";
+                    case ACCOUNT_LINK -> "waypointer.screen.route_publish.error.account_link_failed";
+                    case INVALID_RESPONSE, OTHER -> "waypointer.screen.route_publish.error.failed";
+                };
+            });
         }
         return Component.translatable("waypointer.screen.route_publish.error.failed");
-    }
-
-    static boolean descriptionLengthValid(String description) {
-        return CatalogPublishFormModel.descriptionLengthValid(description);
-    }
-
-    static String normalizeDescriptionInput(String value) {
-        return CatalogPublishFormModel.normalizeDescriptionInput(value);
-    }
-
-    /**
-     * Cutting to the limit may only drop text that was just appended. An insert that would push
-     * the end of the existing description past the limit is refused instead.
-     */
-    static String descriptionAfterEdit(String current, String edited) {
-        boolean overflows = edited != null
-                && edited.codePointCount(0, edited.length()) > DESCRIPTION_MAX;
-        return overflows && !edited.startsWith(current) ? current : normalizeDescriptionInput(edited);
-    }
-
-    static int descriptionCharactersRemaining(String description) {
-        return CatalogPublishFormModel.descriptionCharactersRemaining(description);
     }
 }

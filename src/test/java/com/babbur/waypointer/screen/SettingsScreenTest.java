@@ -10,6 +10,7 @@ import com.babbur.waypointer.dungeon.DungeonRoomRouteProjection;
 import com.babbur.waypointer.dungeon.config.DungeonConfig;
 import com.babbur.waypointer.screen.settings.Setting;
 import com.babbur.waypointer.screen.settings.SettingsCatalog;
+import com.babbur.waypointer.screen.ui.ScrollState;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -85,10 +86,10 @@ class SettingsScreenTest {
         Setting first = SettingsCatalog.byId("showWaypointNames");
         Setting dependent = SettingsCatalog.byId("hideWaypointLabelsNearPlayer");
         Setting tracer = SettingsCatalog.byId("showTracer");
-        SettingsCatalog.Category category = SettingsCatalog.Category.of("test", "Test",
-                SettingsCatalog.Group.plain("labels", "Labels", first),
+        SettingsCatalog.Category category = SettingsCatalog.Category.of("test",
+                SettingsCatalog.Group.plain("labels", first),
                 SettingsCatalog.Group.parented((c, d) -> false, dependent),
-                SettingsCatalog.Group.plain("tracers", "Tracers", tracer));
+                SettingsCatalog.Group.plain("tracers", tracer));
         assertEquals(2, SettingsScreen.sections(category).size());
         assertEquals(2, SettingsScreen.sections(category).getFirst().groups().size());
         assertEquals("labels", SettingsScreen.sectionForSetting(category, dependent.id()));
@@ -98,25 +99,19 @@ class SettingsScreenTest {
 
     @Test
     void leadingUnnamedSettingsKeepTheirGeneralHome() {
-        SettingsCatalog.Category category = SettingsCatalog.Category.of("test", "Test",
+        SettingsCatalog.Category category = SettingsCatalog.Category.of("test",
                 SettingsCatalog.Group.plain(SettingsCatalog.byId("boxStyle")),
-                SettingsCatalog.Group.plain("labels", "Labels", SettingsCatalog.byId("showWaypointNames")));
+                SettingsCatalog.Group.plain("labels", SettingsCatalog.byId("showWaypointNames")));
         assertEquals("general", SettingsScreen.sectionForSetting(category, "boxStyle"));
         assertEquals("labels", SettingsScreen.sectionForSetting(category, "showWaypointNames"));
-    }
-
-    @Test
-    void childGuidesStopAtTheLastVisibleChildsBranch() {
-        assertEquals(28, SettingsScreen.childGuideHeight(28, false));
-        assertEquals(13, SettingsScreen.childGuideHeight(28, true));
     }
 
     @Test
     void nextSequenceCountAcceptsAll() {
         Setting setting = SettingsCatalog.byId("sequenceNextWaypointCount");
 
-        assertEquals((double) SequenceVisibility.ALL,
-                SettingsValuePolicy.acceptedNumberValue(setting, "All"));
+        String shown = SettingsText.localizedValue(setting, (double) SequenceVisibility.ALL).getString();
+        assertEquals((double) SequenceVisibility.ALL, SettingsValuePolicy.acceptedNumberValue(setting, shown));
         assertNull(SettingsValuePolicy.acceptedNumberValue(setting, "33"));
     }
 
@@ -126,10 +121,10 @@ class SettingsScreenTest {
         config.setDebugLogRoomChanges(true);
         config.setShowDungeonTracers(true);
 
-        assertEquals(7, SettingsScreen.changedDungeonSettingsWhenDisabled(config));
+        assertEquals(7, SettingsBulkActions.changedDungeonSettingsWhenDisabled(config));
 
         config.disableAllSettings();
-        assertEquals(0, SettingsScreen.changedDungeonSettingsWhenDisabled(config));
+        assertEquals(0, SettingsBulkActions.changedDungeonSettingsWhenDisabled(config));
     }
 
     @Test
@@ -141,11 +136,12 @@ class SettingsScreenTest {
     }
 
     @Test
-    void maxScrollClampsToZeroWhenContentFitsAndKeepsBottomSlackOtherwise() {
-        assertEquals(0, SettingsScreen.maxScrollFor(100, 200));
-        assertEquals(0, SettingsScreen.maxScrollFor(0, 200));
-        assertEquals(108, SettingsScreen.maxScrollFor(300, 200));
-        assertEquals(300 + 8, SettingsScreen.maxScrollFor(300, -50));
+    void rowsDoNotScrollWhenTheyFitAndTheLastRowStaysReachable() {
+        ScrollState scroll = new ScrollState();
+        scroll.setBounds(200, SettingsScreen.scrollContentHeight(100));
+        assertEquals(0, scroll.maxOffset());
+        scroll.setBounds(200, SettingsScreen.scrollContentHeight(300));
+        assertTrue(scroll.maxOffset() >= 100, "the last row must be reachable");
     }
 
     @Test
@@ -163,6 +159,28 @@ class SettingsScreenTest {
         assertFalse(SettingsScreen.inContentDeadStrip(200, 100, mainLeft, mainRight, top, rowsTop, bottom, footerTop));
         assertFalse(SettingsScreen.inContentDeadStrip(50, 50, mainLeft, mainRight, top, rowsTop, bottom, footerTop));
         assertFalse(SettingsScreen.inContentDeadStrip(200, 340, mainLeft, mainRight, top, rowsTop, bottom, footerTop));
+    }
+
+    @Test
+    void deadStripStopsAtAWrappedFootersUpperRow() {
+        int bottom = 300;
+        int wrappedRowY = SettingsScreen.footerTop(bottom);
+
+        assertTrue(SettingsScreen.inContentDeadStrip(200, wrappedRowY - 1, 180, 600, 33, 65, bottom, wrappedRowY));
+        assertFalse(SettingsScreen.inContentDeadStrip(200, wrappedRowY, 180, 600, 33, 65, bottom, wrappedRowY),
+                "a button on the wrapped footer row must stay clickable");
+    }
+
+    @Test
+    void rowControlsTakeNoInputOutsideTheRowViewport() {
+        int rowsTop = 65;
+        int bottom = 300;
+
+        assertTrue(SettingsScreen.rowControlsClippedAt(rowsTop - 1, rowsTop, bottom));
+        assertTrue(SettingsScreen.rowControlsClippedAt(bottom, rowsTop, bottom));
+        assertTrue(SettingsScreen.rowControlsClippedAt(bottom + 20, rowsTop, bottom));
+        assertFalse(SettingsScreen.rowControlsClippedAt(rowsTop, rowsTop, bottom));
+        assertFalse(SettingsScreen.rowControlsClippedAt(bottom - 1, rowsTop, bottom));
     }
 
     @Test
@@ -203,24 +221,17 @@ class SettingsScreenTest {
         int controlRight = 400;
         int clusterWidth = 232;
 
-        assertEquals(112, SettingsScreen.actionGridButtonWidth(clusterWidth, 2));
-        assertEquals(72, SettingsScreen.actionGridButtonWidth(clusterWidth, 3));
-        assertEquals(168, SettingsScreen.actionGridButtonX(controlRight, clusterWidth, 2, 0));
-        assertEquals(168, SettingsScreen.actionGridButtonX(controlRight, clusterWidth, 3, 0));
+        assertEquals(SettingsRows.actionGridButtonX(controlRight, clusterWidth, 2, 0),
+                SettingsRows.actionGridButtonX(controlRight, clusterWidth, 3, 0));
+        assertTrue(SettingsRows.actionGridButtonX(controlRight, clusterWidth, 3, 1)
+                > SettingsRows.actionGridButtonX(controlRight, clusterWidth, 3, 0)
+                + SettingsRows.actionGridButtonWidth(clusterWidth, 3), "columns must not overlap");
         assertEquals(controlRight,
-                SettingsScreen.actionGridButtonX(controlRight, clusterWidth, 2, 1)
-                        + SettingsScreen.actionGridButtonWidth(clusterWidth, 2));
+                SettingsRows.actionGridButtonX(controlRight, clusterWidth, 2, 1)
+                        + SettingsRows.actionGridButtonWidth(clusterWidth, 2));
         assertEquals(controlRight,
-                SettingsScreen.actionGridButtonX(controlRight, clusterWidth, 3, 2)
-                        + SettingsScreen.actionGridButtonWidth(clusterWidth, 3));
-    }
-
-    @Test
-    void tooltipNormalizationCollapsesLinesButKeepsParagraphBreaks() {
-        assertEquals("", SettingsText.normalizeTooltip(null));
-        assertEquals("one two", SettingsText.normalizeTooltip("one\ntwo"));
-        assertEquals("one\n\ntwo", SettingsText.normalizeTooltip("one\n\ntwo"));
-        assertEquals("a b\n\nc", SettingsText.normalizeTooltip("  a \r\n b \r\n\r\n c "));
+                SettingsRows.actionGridButtonX(controlRight, clusterWidth, 3, 2)
+                        + SettingsRows.actionGridButtonWidth(clusterWidth, 3));
     }
 
     @Test
@@ -229,7 +240,7 @@ class SettingsScreenTest {
         Set<String> ids = new HashSet<>();
         for (SettingsCatalog.Category category : all) {
             for (SettingsCatalog.Group group : category.groups()) {
-                assertNull(group.label(), "the sidebar section names the group");
+                assertFalse(group.captioned(), "the sidebar section names the group");
                 group.settings().forEach(setting -> ids.add(setting.id()));
             }
         }

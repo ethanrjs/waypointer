@@ -1,33 +1,33 @@
 package com.babbur.waypointer.commands;
 
-import com.babbur.waypointer.dungeon.data.DungeonRoomShareCodec;
-import com.babbur.waypointer.dungeon.data.DungeonRouteImporter;
-import com.babbur.waypointer.i18n.Counts;
-import com.mojang.brigadier.arguments.StringArgumentType;
 import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.chat.ChatImportCache;
 import com.babbur.waypointer.chat.WaypointerChatFeedback;
+import com.babbur.waypointer.codec.EmptyShareException;
 import com.babbur.waypointer.codec.RouteLibraryMetadata;
 import com.babbur.waypointer.codec.UniversalShareCodec;
+import com.babbur.waypointer.codec.V11Codec;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.codec.WaypointImporter;
-import com.babbur.waypointer.color.RouteColorPolicy;
+import com.babbur.waypointer.config.RouteColorPolicy;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.config.WaypointerConfig;
-import com.babbur.waypointer.debug.ConfigChangeHistory;
 import com.babbur.waypointer.core.ActiveGroupManager;
-import com.babbur.waypointer.core.RouteIds;
-import com.babbur.waypointer.core.Waypoint;
-import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.RelativePlacement;
+import com.babbur.waypointer.core.RouteIds;
+import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.debug.ConfigChangeHistory;
 import com.babbur.waypointer.dungeon.DungeonRoomRouteLibrary;
 import com.babbur.waypointer.dungeon.DungeonRoutePacks;
-import com.babbur.waypointer.screen.CatalogRouteInstallScreen;
-import com.babbur.waypointer.screen.CodecWorker;
+import com.babbur.waypointer.codec.DungeonRoomShareCodec;
+import com.babbur.waypointer.codec.DungeonRouteImporter;
+import com.babbur.waypointer.i18n.Counts;
+import com.babbur.waypointer.work.CodecWorker;
 import com.babbur.waypointer.screen.ConfigImportConfirmation;
 import com.babbur.waypointer.screen.ImportFeedback;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -35,31 +35,60 @@ import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
+
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
 import static com.babbur.waypointer.commands.CommandHelpers.*;
-import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
 
 final class WaypointerShareCommands {
 
-    static final String COPY_PENDING_COMMAND = "/waypointer export copypending";
-    private static volatile String pendingCopy;
+    /** Followed by the number of the code to copy; see {@link #manualCopyAction}. */
+    static final String COPY_PENDING_COMMAND = COMMAND_PREFIX + "export copypending ";
+    /** Older "Copy" links still in chat keep working until this many newer codes were exported. */
+    private static final int MAX_PENDING_COPIES = 8;
+    private static final Map<Integer, String> PENDING_COPIES = new LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, String> eldest) {
+            return size() > MAX_PENDING_COPIES;
+        }
+    };
+    private static int lastPendingCopyId;
 
-    private static final int IMPORT_FILE_MAX_BYTES = 8 * 1024 * 1024;
+
+    /** Where an imported code came from, as the import messages name it. */
+    record ImportOrigin(String key, String detail) {
+        static final ImportOrigin CLIPBOARD = new ImportOrigin("waypointer.command.import.origin.clipboard", "");
+        static final ImportOrigin CHAT = new ImportOrigin("waypointer.command.import.origin.chat", "");
+        static final ImportOrigin COMMAND = new ImportOrigin("waypointer.command.import.origin.command", "");
+
+        static ImportOrigin file(Path path) {
+            Path name = path.getFileName();
+            return new ImportOrigin("waypointer.command.import.origin.file",
+                    name == null ? path.toString() : name.toString());
+        }
+
+        Component label() {
+            return Component.translatable(key, detail);
+        }
+    }
 
     private final ActiveGroupManager manager;
     private final WaypointerConfig config;
     private final ChatImportCache chatImportCache;
     private final RouteExportScheduler routeExportScheduler;
     private final ConfigImportConfirmationPresenter configImportConfirmationPresenter;
+    /** Opens the install screen for a pasted catalog link; the client sets it when it builds the commands. */
+    private CatalogReferencePresenter catalogReferencePresenter = routeId -> { };
 
     WaypointerShareCommands(ActiveGroupManager manager, WaypointerConfig config,
                             ChatImportCache chatImportCache) {
@@ -146,20 +175,30 @@ final class WaypointerShareCommands {
 
     static WaypointGroup singleWaypointRoute(WaypointGroup route, int index) {
         WaypointGroup copy = route.exportSnapshot();
-        Waypoint chosen = route.get(index).withSubwaypoint(false);
-        for (int i = copy.size() - 1; i >= 0; i--) copy.remove(i);
-        copy.add(chosen);
+        copy.replaceWaypoints(List.of(route.get(index).withSubwaypoint(false)));
         copy.setName(route.name() + " " + route.displayIndexLabel(index));
-        return copy;
+        // Under an ID of its own: the same command may name the route again, whole or by another waypoint.
+        return V11Codec.shareCopy(copy);
     }
 
     private int scheduleExport(FabricClientCommandSource src,
                                List<WaypointGroup> toExport,
                                WaypointCodec.Options opts,
                                boolean preserveFolderMetadata) {
+        if (EmptyShareException.isEmpty(toExport)) {
+            error(src, Component.translatable("waypointer.export.error.empty"));
+            return 0;
+        }
         WaypointCodec.Options effectiveOptions = productOptionsForGroups(toExport, opts);
-        RouteLibraryMetadata metadata = RouteLibraryMetadata.captureForExport(
-                manager, toExport, preserveFolderMetadata);
+        RouteLibraryMetadata metadata;
+        try {
+            metadata = RouteLibraryMetadata.captureForExport(manager, toExport, preserveFolderMetadata);
+        } catch (IllegalArgumentException unshareable) {
+            // More routes than one code holds, for one.
+            Waypointer.LOGGER.debug("Route export refused", unshareable);
+            exportFailed(src);
+            return 0;
+        }
         List<WaypointGroup> snapshot = toExport.stream()
                 .map(WaypointGroup::exportSnapshot)
                 .toList();
@@ -201,15 +240,19 @@ final class WaypointerShareCommands {
     }
 
     static void finishExport(FabricClientCommandSource src, int routeCount,
-                                     String payload, WaypointCodec.Options options) {
+                             String payload, WaypointCodec.Options options) {
         if (payload == null) {
-            error(src, Component.translatable(
-                    "waypointer.command.export.failed", "unexpected encoding failure"));
+            exportFailed(src);
             return;
         }
         boolean copied = setClipboard(payload);
         MutableComponent line = exportSuccessMessage(routeCount, payload, options, copied);
         src.sendFeedback(WaypointerChatFeedback.suppress(line));
+    }
+
+    private static void exportFailed(FabricClientCommandSource src) {
+        error(src, Component.translatable("waypointer.command.export.failed",
+                Component.translatable("waypointer.command.export.encode_failed")));
     }
 
     int runExportConfig(FabricClientCommandSource src) {
@@ -225,25 +268,24 @@ final class WaypointerShareCommands {
 
     static void finishConfigExport(FabricClientCommandSource src, String payload) {
         if (payload == null) {
-            error(src, Component.translatable(
-                    "waypointer.command.export.failed", "unexpected encoding failure"));
+            exportFailed(src);
             return;
         }
         boolean copied = setClipboard(payload);
-        MutableComponent line = Component.translatableWithFallback("waypointer.command.export.config_done",
-                "Exported config code (%s characters).", payload.length())
-                .withStyle(ChatFormatting.GREEN);
+        MutableComponent line = Component.translatable("waypointer.command.export.config_done",
+                payload.length()).withStyle(ChatFormatting.GREEN);
         appendCopyResult(line, copied, payload);
         info(src, line);
     }
 
+    /** " Copied to clipboard." or a " Copy" link, each after a space. */
     private static void appendCopyResult(MutableComponent line, boolean copied, String payload) {
+        line.append(Component.literal(" "));
         if (copied) {
-            line.append(Component.literal(" ")).append(Component.translatableWithFallback(
-                    "waypointer.command.export.copied", "Copied to clipboard.").withStyle(ChatFormatting.GRAY));
+            line.append(Component.translatable("waypointer.command.export.copied")
+                    .withStyle(ChatFormatting.GRAY));
         } else {
-            line.append(Component.literal(" ")).append(Component.translatableWithFallback(
-                    "waypointer.command.export.copy", "Copy")
+            line.append(Component.translatable("waypointer.command.export.copy")
                     .withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
                             .withClickEvent(manualCopyAction(payload))));
         }
@@ -258,13 +300,15 @@ final class WaypointerShareCommands {
                 .map(WaypointGroup::exportSnapshot)
                 .toList();
         if (routes.isEmpty()) {
-            info(src, Component.translatableWithFallback("waypointer.command.export.no_dungeon_routes",
-                    "No dungeon routes are available to export."));
+            info(src, Component.translatable("waypointer.command.export.no_dungeon_routes"));
+            return 0;
+        }
+        if (EmptyShareException.isEmpty(routes)) {
+            error(src, Component.translatable("waypointer.export.error.empty"));
             return 0;
         }
 
-        int waypoints = DungeonRoomShareCodec
-                .waypointCount(routes);
+        int waypoints = DungeonRoomShareCodec.waypointCount(routes);
         if (!CodecWorker.run(() -> UniversalShareCodec.encodeDungeon(routes),
                 payload -> finishDungeonExport(src, routes.size(), waypoints, payload))) {
             codecBusy(src);
@@ -274,17 +318,14 @@ final class WaypointerShareCommands {
     }
 
     static void finishDungeonExport(FabricClientCommandSource src, int definitionCount,
-                                            int waypoints, String payload) {
+                                    int waypoints, String payload) {
         if (payload == null) {
-            error(src, Component.translatable(
-                    "waypointer.command.export.failed", "unexpected encoding failure"));
+            exportFailed(src);
             return;
         }
         boolean copied = setClipboard(payload);
-        MutableComponent line = Component.translatableWithFallback("waypointer.command.export.dungeon_done",
-                "Exported dungeon routes (rooms: %1$s, waypoints: %2$s, %3$s characters).",
-                definitionCount, waypoints, payload.length())
-                .withStyle(ChatFormatting.GREEN);
+        MutableComponent line = Component.translatable("waypointer.command.export.dungeon_done",
+                definitionCount, waypoints, payload.length()).withStyle(ChatFormatting.GREEN);
         appendCopyResult(line, copied, payload);
         info(src, line);
     }
@@ -304,15 +345,7 @@ final class WaypointerShareCommands {
                     "waypointer.command.export.without_names")
                     .withStyle(ChatFormatting.GRAY));
         }
-        if (copied) {
-            line.append(Component.translatable(
-                    "waypointer.command.export.copied")
-                    .withStyle(ChatFormatting.GRAY));
-        } else {
-            line.append(Component.translatable("waypointer.command.export.copy")
-                    .withStyle(Style.EMPTY.withColor(ChatFormatting.AQUA).withUnderlined(true)
-                            .withClickEvent(manualCopyAction(payload))));
-        }
+        appendCopyResult(line, copied, payload);
         return line;
     }
 
@@ -353,31 +386,28 @@ final class WaypointerShareCommands {
         void present(String routeId);
     }
 
-    private CatalogReferencePresenter catalogReferencePresenter =
-            WaypointerShareCommands::openCatalogReference;
-
     void setCatalogReferencePresenter(CatalogReferencePresenter presenter) {
         this.catalogReferencePresenter = Objects.requireNonNull(presenter, "presenter");
     }
 
-    private static void openCatalogReference(String routeId) {
-        Minecraft minecraft = Minecraft.getInstance();
-        CatalogRouteInstallScreen.open(MinecraftCompat.screen(minecraft), routeId);
+    int runImportFromClipboard(FabricClientCommandSource src) {
+        String text = clipboardOrError(src);
+        return text == null ? 0 : scheduleImport(src, text, ImportOrigin.CLIPBOARD, null);
     }
 
-    int runImportFromClipboard(FabricClientCommandSource src) {
+    private static String clipboardOrError(FabricClientCommandSource src) {
         String text = getClipboard();
         if (text == null || text.isBlank()) {
             error(src, Component.translatable(
                     "waypointer.command.import.clipboard_empty",
                     WaypointCodec.MAGIC));
-            return 0;
+            return null;
         }
-        return scheduleImport(src, text, "clipboard");
+        return text;
     }
 
     int runImportFile(FabricClientCommandSource src, String rawPath) {
-        String cleaned = stripQuotes(rawPath).trim();
+        String cleaned = RouteTargets.unquote(rawPath);
         if (cleaned.isEmpty()) {
             error(src, Component.translatable(
                     "waypointer.command.import.file_usage"));
@@ -386,28 +416,24 @@ final class WaypointerShareCommands {
 
         Path path;
         try {
-            path = Path.of(cleaned);
+            // Same lookup as /wpd import; a path that names no file is still tried as typed,
+            // so the read reports what is wrong with it.
+            Path found = ImportFiles.resolve(cleaned);
+            path = found != null ? found : Path.of(cleaned);
         } catch (InvalidPathException e) {
             error(src, Component.translatable(
                     "waypointer.command.import.invalid_path", e.getReason()));
             return 0;
         }
-        String origin = "file:" + path.getFileName();
+        ImportOrigin origin = ImportOrigin.file(path);
         Zone targetZone = manager.currentZone();
         if (!CodecWorker.run(() -> WaypointCommandImport.readAndDecode(
-                        path, IMPORT_FILE_MAX_BYTES),
-                result -> finishImport(src, result, origin, targetZone))) {
+                        path, ImportFiles.MAX_BYTES),
+                result -> finishImport(src, result, origin, targetZone, null))) {
             codecBusy(src);
             return 0;
         }
         return 1;
-    }
-
-    static String stripQuotes(String s) {
-        if (s.length() >= 2 && s.charAt(0) == '"' && s.charAt(s.length() - 1) == '"') {
-            return s.substring(1, s.length() - 1);
-        }
-        return s;
     }
 
     int runImportChat(FabricClientCommandSource src, String handle) {
@@ -422,42 +448,33 @@ final class WaypointerShareCommands {
                     "waypointer.command.import.expired"));
             return 0;
         }
-        return scheduleImport(src, codec, "chat", expectedType);
+        return scheduleImport(src, codec, ImportOrigin.CHAT, expectedType);
     }
 
     int runImportArgument(FabricClientCommandSource src, String payload) {
         String cached = chatImportCache.get(payload);
         if (cached != null) {
-            return scheduleImport(src, cached, "chat");
+            return scheduleImport(src, cached, ImportOrigin.CHAT, null);
         }
-        return scheduleImport(src, payload, "argument");
-    }
-
-    int scheduleImport(FabricClientCommandSource src, String payload, String origin) {
-        return scheduleImport(src, payload, origin, null);
+        return scheduleImport(src, payload, ImportOrigin.COMMAND, null);
     }
 
     int runImportRelativeFromClipboard(FabricClientCommandSource src) {
-        String text = getClipboard();
-        if (text == null || text.isBlank()) {
-            error(src, Component.translatable(
-                    "waypointer.command.import.clipboard_empty",
-                    WaypointCodec.MAGIC));
-            return 0;
-        }
-        return scheduleRelativeImport(src, text, "clipboard");
+        String text = clipboardOrError(src);
+        return text == null ? 0 : scheduleRelativeImport(src, text, ImportOrigin.CLIPBOARD);
     }
 
     int runImportRelativeArgument(FabricClientCommandSource src, String payload) {
         String cached = chatImportCache.get(payload);
-        return scheduleRelativeImport(src, cached != null ? cached : payload, cached != null ? "chat" : "argument");
+        return scheduleRelativeImport(src, cached != null ? cached : payload,
+                cached != null ? ImportOrigin.CHAT : ImportOrigin.COMMAND);
     }
 
     /**
      * /wp import relative: imports routes so the first waypoint lands on the block the player is
      * standing on (where they stood when they ran the command), keeping the routes' shape.
      */
-    int scheduleRelativeImport(FabricClientCommandSource src, String payload, String origin) {
+    int scheduleRelativeImport(FabricClientCommandSource src, String payload, ImportOrigin origin) {
         Zone targetZone = manager.currentZone();
         var position = src.getPosition();
         int x = (int) Math.floor(position.x);
@@ -472,7 +489,7 @@ final class WaypointerShareCommands {
     }
 
     void finishRelativeImport(FabricClientCommandSource src, WaypointCommandImport.Result result,
-                              String origin, Zone targetZone, int x, int y, int z) {
+                              ImportOrigin origin, Zone targetZone, int x, int y, int z) {
         if (result != null && result.error() == null) {
             if (!(result.decoded() instanceof UniversalShareCodec.Waypoints waypoints)) {
                 error(src, Component.translatable("waypointer.command.import.relative.routes_only"));
@@ -488,7 +505,7 @@ final class WaypointerShareCommands {
         finishImport(src, result, origin, targetZone, null);
     }
 
-    int scheduleImport(FabricClientCommandSource src, String payload, String origin,
+    int scheduleImport(FabricClientCommandSource src, String payload, ImportOrigin origin,
                        UniversalShareCodec.Type expectedType) {
         Zone targetZone = manager.currentZone();
         if (!CodecWorker.run(() -> WaypointCommandImport.decode(payload),
@@ -499,19 +516,8 @@ final class WaypointerShareCommands {
         return 1;
     }
 
-    static String failureMessage(Exception failure) {
-        String message = failure.getMessage();
-        return message == null || message.isBlank() ? "invalid import data" : message;
-    }
-
     void finishImport(FabricClientCommandSource src, WaypointCommandImport.Result result,
-                              String origin,
-                              Zone targetZone) {
-        finishImport(src, result, origin, targetZone, null);
-    }
-
-    void finishImport(FabricClientCommandSource src, WaypointCommandImport.Result result,
-                      String origin, Zone targetZone,
+                      ImportOrigin origin, Zone targetZone,
                       UniversalShareCodec.Type expectedType) {
         if (result == null) {
             error(src, Component.translatable("waypointer.import.error.invalid"));
@@ -526,8 +532,7 @@ final class WaypointerShareCommands {
         UniversalShareCodec.Decoded decoded = result.decoded();
         if (expectedType != null && decoded.type() != expectedType) {
             error(src, Component.translatable("waypointer.command.import.wrong_type",
-                    expectedType.name().toLowerCase(Locale.ROOT),
-                    decoded.type().name().toLowerCase(Locale.ROOT)));
+                    typeName(expectedType), typeName(decoded.type())));
             return;
         }
         if (decoded instanceof UniversalShareCodec.CatalogReference reference) {
@@ -552,9 +557,14 @@ final class WaypointerShareCommands {
         installWaypointImport(src, imported, origin, targetZone);
     }
 
+    private static Component typeName(UniversalShareCodec.Type type) {
+        return Component.translatable("waypointer.command.import.type."
+                + type.name().toLowerCase(Locale.ROOT));
+    }
+
     private void installWaypointImport(FabricClientCommandSource src,
                                        WaypointImporter.ImportResult imported,
-                                       String origin, Zone targetZone) {
+                                       ImportOrigin origin, Zone targetZone) {
         int retargeted = retargetUnknownGroups(imported.groups(), targetZone);
         if (imported.libraryMetadata().isEmpty()) {
             RouteColorPolicy.applyImportedRouteDefaults(imported.groups(), config);
@@ -568,18 +578,18 @@ final class WaypointerShareCommands {
                 imported.groups().size(), origin, imported.source(),
                 retargeted, targetZone, imported.label(), focusGroupId));
 
-        ImportFeedback.success(imported.groups(), origin);
+        ImportFeedback.success(imported.groups(), origin.label().getString());
     }
 
     private void requestConfigImportConfirmation(FabricClientCommandSource src,
-                                                  WaypointerConfig imported,
-                                                  String origin) {
-        info(src, Component.translatable("waypointer.command.import.config.review", origin));
+                                                 WaypointerConfig imported,
+                                                 ImportOrigin origin) {
+        info(src, Component.translatable("waypointer.command.import.config.review", origin.label()));
         try {
             configImportConfirmationPresenter.present(config, imported, outcome -> {
                 if (!outcome.confirmed()) {
                     info(src, Component.translatable(
-                            "waypointer.command.import.config.cancelled", origin));
+                            "waypointer.command.import.config.cancelled", origin.label()));
                     return;
                 }
                 ConfigChangeHistory.recordBulk("Imported config code ("
@@ -587,7 +597,7 @@ final class WaypointerShareCommands {
                 success(src, Component.translatable(outcome.changedSettings() == 1
                                 ? "waypointer.command.import.config.imported.one"
                                 : "waypointer.command.import.config.imported.many",
-                        origin, outcome.changedSettings()));
+                        origin.label(), outcome.changedSettings()));
             });
         } catch (RuntimeException failure) {
             error(src, Component.translatable(
@@ -603,19 +613,14 @@ final class WaypointerShareCommands {
                 current, imported, completion);
     }
 
-    static MutableComponent importSuccessMessage(int routeCount, String origin, Object source,
-                                                 int retargeted, Zone targetZone, String label) {
-        return importSuccessMessage(routeCount, origin, source, retargeted, targetZone, label, null);
-    }
-
-    static MutableComponent importSuccessMessage(int routeCount, String origin, Object source,
+    static MutableComponent importSuccessMessage(int routeCount, ImportOrigin origin, Object source,
                                                  int retargeted, Zone targetZone, String label,
                                                  String focusGroupId) {
         MutableComponent line = Component.translatable(
-                        "waypointer.command.import.success", routeCount, origin, source)
+                        "waypointer.command.import.success", routeCount, origin.label(), source)
                 .withStyle(ChatFormatting.GREEN);
         if (retargeted > 0 && targetZone != null) {
-            line.append(Component.literal(" \u00B7 ").withStyle(ChatFormatting.DARK_GRAY))
+            line.append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY))
                     .append(Component.translatable(
                             retargeted == 1
                                     ? "waypointer.command.import.retargeted.one"
@@ -624,14 +629,14 @@ final class WaypointerShareCommands {
                             .withStyle(ChatFormatting.GRAY));
         }
         if (label != null && !label.isEmpty()) {
-            line.append(Component.literal(" \u00B7 ").withStyle(ChatFormatting.DARK_GRAY))
+            line.append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY))
                     .append(Component.translatable(
                             "waypointer.command.import.label",
                             Component.literal(label).withStyle(ChatFormatting.WHITE))
                             .withStyle(ChatFormatting.GRAY));
         }
         if (routeCount > 0) {
-            line.append(Component.literal(" \u00B7 ").withStyle(ChatFormatting.DARK_GRAY))
+            line.append(Component.literal(" · ").withStyle(ChatFormatting.DARK_GRAY))
                     .append(importEditorOpenComponent(false, focusGroupId));
         }
         return line;
@@ -642,50 +647,33 @@ final class WaypointerShareCommands {
     }
 
     int importDungeonRoutes(FabricClientCommandSource src,
-                                    DungeonRouteImporter.Result result,
-                                    String origin) {
+                            DungeonRouteImporter.Result result,
+                            ImportOrigin origin) {
         List<WaypointGroup> routes = DungeonRoomRouteLibrary.installRoutes(manager, result.groups(),
                 DungeonRoutePacks.importedPack(result.format()));
         int imported = routes.size();
-        int waypoints = DungeonRoomShareCodec
-                .waypointCount(routes);
+        int waypoints = DungeonRoomShareCodec.waypointCount(routes);
         DungeonCommands.reportImportedRoutes(src, result, routes);
         if (imported == 0) {
             ImportFeedback.failure(Component.translatable(
                     "waypointer.dungeon.command.import.no_usable_routes").getString());
             return 0;
         }
-        ImportFeedback.successDungeonRoutes(DungeonRoomRouteLibrary.secretRoomCount(routes), waypoints, origin);
-        info(src, importEditorHintComponent(true, routes.getFirst().id()));
+        ImportFeedback.successDungeonRoutes(DungeonRoomRouteLibrary.secretRoomCount(routes), waypoints,
+                origin.label().getString());
+        info(src, Component.translatable("waypointer.command.import.open_editor_hint")
+                .append(importEditorOpenComponent(true, routes.getFirst().id())));
         return imported;
-    }
-
-    static Component importEditorHintComponent() {
-        return importEditorHintComponent(false);
-    }
-
-    static Component importEditorHintComponent(boolean dungeonRoutes) {
-        return importEditorHintComponent(dungeonRoutes, null);
-    }
-
-    static Component importEditorHintComponent(boolean dungeonRoutes, String focusGroupId) {
-        return Component.translatable("waypointer.command.import.open_editor_hint")
-                .withStyle(ChatFormatting.GRAY)
-                .append(importEditorOpenComponent(dungeonRoutes, focusGroupId));
-    }
-
-    static Component importEditorOpenComponent(boolean dungeonRoutes) {
-        return importEditorOpenComponent(dungeonRoutes, null);
     }
 
     static Component importEditorOpenComponent(boolean dungeonRoutes, String focusGroupId) {
         String command;
         if (focusGroupId != null && !focusGroupId.isBlank()) {
-            command = "/waypointer gui " + StringArgumentType.escapeIfRequired(focusGroupId);
+            command = COMMAND_PREFIX + "gui " + StringArgumentType.escapeIfRequired(focusGroupId);
         } else if (dungeonRoutes) {
-            command = "/waypointer gui dungeon";
+            command = COMMAND_PREFIX + "gui dungeon";
         } else {
-            command = "/waypointer gui";
+            command = COMMAND_PREFIX + "gui";
         }
         return Component.translatable("waypointer.command.import.open_editor")
                 .withStyle(Style.EMPTY
@@ -724,20 +712,28 @@ final class WaypointerShareCommands {
     /**
      * Chat "Copy" link shown when the automatic copy failed. Vanilla's {@code CopyToClipboard} click
      * runs vanilla's clipboard call, which crashes 26.3 for 64 KiB or more of UTF-8, so larger codes
-     * are kept here and re-copied through {@link SafeClipboard} by {@link #COPY_PENDING_COMMAND}.
+     * are kept here under a number and re-copied through {@link SafeClipboard} by
+     * {@link #COPY_PENDING_COMMAND}. Each link copies its own code, not the newest one.
      */
     static ClickEvent manualCopyAction(String payload) {
         if (SafeClipboard.fitsVanillaClipboard(payload)) return new ClickEvent.CopyToClipboard(payload);
-        pendingCopy = payload;
-        return new ClickEvent.RunCommand(COPY_PENDING_COMMAND);
+        int id;
+        synchronized (PENDING_COPIES) {
+            id = ++lastPendingCopyId;
+            PENDING_COPIES.put(id, payload);
+        }
+        return new ClickEvent.RunCommand(COPY_PENDING_COMMAND + id);
     }
 
-    int runCopyPendingExport(FabricClientCommandSource src) {
-        return runCopyPendingExport(src, WaypointerShareCommands::setClipboard);
+    int runCopyPendingExport(FabricClientCommandSource src, int id) {
+        return runCopyPendingExport(src, id, WaypointerShareCommands::setClipboard);
     }
 
-    static int runCopyPendingExport(FabricClientCommandSource src, Predicate<String> clipboard) {
-        String payload = pendingCopy;
+    static int runCopyPendingExport(FabricClientCommandSource src, int id, Predicate<String> clipboard) {
+        String payload;
+        synchronized (PENDING_COPIES) {
+            payload = PENDING_COPIES.get(id);
+        }
         if (payload == null) {
             error(src, Component.translatable("waypointer.command.export.copy_pending.none"));
             return 0;
@@ -746,8 +742,7 @@ final class WaypointerShareCommands {
             error(src, Component.translatable("waypointer.common.copy_failed"));
             return 0;
         }
-        pendingCopy = null;
-        info(src, Component.translatable("waypointer.command.export.copied").withStyle(ChatFormatting.GRAY));
+        info(src, Component.translatable("waypointer.command.export.copied"));
         return 1;
     }
 

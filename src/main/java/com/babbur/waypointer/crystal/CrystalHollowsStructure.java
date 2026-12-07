@@ -3,6 +3,12 @@ package com.babbur.waypointer.crystal;
 import com.babbur.waypointer.crystal.compass.WishingCompassTarget;
 import java.util.List;
 
+/**
+ * Crystal Hollows structures. Wire values, never rename: the constant names are stored in
+ * {@code crystal_hollows.json} and sent to the Skyblocker websocket, {@link #id()} is stored in
+ * config, relay messages and translation keys, and {@link #shareName()} is the English chat text
+ * other mods parse. Ordinals are only used as in-memory bits and may change.
+ */
 public enum CrystalHollowsStructure {
     JUNGLE_TEMPLE("jungle_temple", "Jungle Temple", 0x228B22, Kind.MAIN_STRUCTURE, false,
             "Jungle Temple", List.of("[NPC] Kalhuiki Door Guardian:"),

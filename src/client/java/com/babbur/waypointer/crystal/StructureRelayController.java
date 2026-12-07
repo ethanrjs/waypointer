@@ -21,34 +21,34 @@ public final class StructureRelayController {
     private static boolean checkedHypixelLobby;
     private final CrystalHollowsTracker tracker;
     private final WaypointerConfig config;
-    private final StructureRelayConnection connection = new StructureRelayConnection();
-    private final LinkedHashMap<String, Long> sent = new LinkedHashMap<>();
-    private final ArrayDeque<Long> publications = new ArrayDeque<>();
-    private CrystalHollowsLobbyState lobby;
+    private final StructureRelayConnection connection;
+    final LinkedHashMap<String, Long> sent = new LinkedHashMap<>();
+    final ArrayDeque<Long> publications = new ArrayDeque<>();
+    CrystalHollowsLobbyState lobby;
     private Object level;
     private long nextWork;
-    private long nextConnect;
-    private long nextSync;
-    private long lastSyncAt;
-    private long lastSyncAge;
+    long nextConnect;
+    long nextSync;
+    long lastSyncAt;
+    long lastSyncAge;
     private long sessionStarted;
     private long openedAt;
-    private int failures;
+    int failures;
     private boolean wasOpen;
-    private boolean reportedClosing;
-    private long diagnosticGeneration;
+    boolean reportedClosing;
+    long diagnosticGeneration;
 
     public record DebugSnapshot(boolean installed, boolean enabled, boolean lobbyActive,
-                                boolean connected, boolean connecting, String authentication,
+                                boolean connected, boolean connecting, SocketAuthentication authentication,
                                 boolean subscribed, long backoffRemainingMillis, int failures,
                                 int inboundQueueCount, int sentCacheCount, int publicationWindowCount,
-                                long generation, String status) {}
+                                long generation, SocketStatus status) {}
 
     public static DebugSnapshot debugSnapshot() {
         var controller = installed;
         return controller == null
-                ? new DebugSnapshot(false, false, false, false, false, "not_required", false,
-                        0, 0, -1, 0, 0, 0, "not_installed")
+                ? new DebugSnapshot(false, false, false, false, false, SocketAuthentication.NOT_REQUIRED, false,
+                        0, 0, -1, 0, 0, 0, SocketStatus.NOT_INSTALLED)
                 : controller.diagnostics(System.currentTimeMillis());
     }
 
@@ -61,16 +61,23 @@ public final class StructureRelayController {
             connecting = connection.isConnecting();
         }
         long backoff = !open && !connecting ? Math.max(0, nextConnect - now) : 0;
-        String status = !enabled ? "disabled" : lobby == null ? "idle" : open ? "connected"
-                : connecting ? "connecting" : backoff > 0 ? "backoff" : "disconnected";
-        return new DebugSnapshot(true, enabled, lobby != null, open, connecting, "not_required",
+        SocketStatus status = !enabled ? SocketStatus.DISABLED : lobby == null ? SocketStatus.IDLE
+                : open ? SocketStatus.CONNECTED : connecting ? SocketStatus.CONNECTING
+                : backoff > 0 ? SocketStatus.BACKOFF : SocketStatus.DISCONNECTED;
+        return new DebugSnapshot(true, enabled, lobby != null, open, connecting, SocketAuthentication.NOT_REQUIRED,
                 open && lobby != null, backoff, failures, -1, sent.size(), publications.size(),
                 diagnosticGeneration, status);
     }
 
     public StructureRelayController(CrystalHollowsTracker tracker, WaypointerConfig config) {
+        this(tracker, config, new StructureRelayConnection());
+    }
+
+    StructureRelayController(CrystalHollowsTracker tracker, WaypointerConfig config,
+                             StructureRelayConnection connection) {
         this.tracker = tracker;
         this.config = config;
+        this.connection = connection;
     }
 
     public void install() {
@@ -101,7 +108,7 @@ public final class StructureRelayController {
         return checkedHypixelLobby;
     }
 
-    private void tick(Minecraft client) {
+    void tick(Minecraft client) {
         if (!enabled(client)) {
             if (lobby != null) close();
             return;

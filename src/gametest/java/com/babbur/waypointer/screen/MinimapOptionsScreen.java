@@ -12,7 +12,12 @@ import net.minecraft.network.chat.Component;
 
 import java.util.List;
 
-import static com.babbur.waypointer.screen.GuiTokens.*;
+import static com.babbur.waypointer.screen.GuiTokens.colored;
+import static com.babbur.waypointer.screen.ui.Theme.ACCENT;
+import static com.babbur.waypointer.screen.ui.Theme.BORDER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 
 final class MinimapOptionsScreen extends Screen {
     private static final double PLAYER_X = 590, PLAYER_Y = 101, PLAYER_Z = 455;

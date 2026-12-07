@@ -60,8 +60,8 @@ class AccountRouteReconcilerTest {
                 record(ROUTE_B, OTHER_ACCOUNT, "Someone", HASH),
                 record("Cccccccccccccccccccccc", ACCOUNT, "Tester_1", HASH));
         CatalogRouteSummary renamed = new CatalogRouteSummary(ROUTE_A, "New title", "A new description here.",
-                "Tester_1", ACCOUNT, true, "public", "garden", "Garden", 3, 2, 9, 4, 0,
-                "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "/r/" + ROUTE_A);
+                "Tester_1", ACCOUNT, true, CatalogPublishRequest.Visibility.PUBLIC, "garden", "Garden", 3, 2, 9, 4, 0,
+                "2026-11-01T00:00:00Z", "2026-11-02T00:00:00Z", "/r/" + ROUTE_A, List.of(), "", "", false);
 
         AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(records, device, ACCOUNT,
                 "Tester_1", List.of(renamed, route(ROUTE_B, ACCOUNT, "Tester_1")), API, NOW);
@@ -85,9 +85,9 @@ class AccountRouteReconcilerTest {
         String device = PublisherIdentity.generate(Instant.EPOCH).publisherId();
         CatalogRouteSummary otherAccount = route(ROUTE_A, OTHER_ACCOUNT, "Tester_1");
         CatalogRouteSummary badVisibility = new CatalogRouteSummary(ROUTE_B, "Route", "", "Tester_1", ACCOUNT,
-                true, "private", "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/" + ROUTE_B);
+                true, null, "hub", "Hub", 1, 1, 9, 1, 0, "", "", "/r/" + ROUTE_B, List.of(), "", "", false);
         CatalogRouteSummary oddName = new CatalogRouteSummary("Dddddddddddddddddddddd", "Route", "", "two words",
-                ACCOUNT, true, "unlisted", "hub", "Hub", 1, 1, 9, 1, 0, "not a time", "", "/r/Dddddddddddddddddddddd");
+                ACCOUNT, true, CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0, "not a time", "", "/r/Dddddddddddddddddddddd", List.of(), "", "", false);
 
         AccountRouteReconciler.Result result = AccountRouteReconciler.reconcile(List.of(), device, ACCOUNT,
                 "Player_1a2b3c", List.of(otherAccount, badVisibility, oddName), API, NOW);
@@ -118,8 +118,8 @@ class AccountRouteReconcilerTest {
 
     static CatalogRouteSummary route(String id, String publisherId, String author) {
         return new CatalogRouteSummary(id, "Route " + id.charAt(0), "A useful route description.", author,
-                publisherId, true, "unlisted", "hub", "Hub", 1, 1, 9, 1, 0,
-                "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z", "/r/" + id);
+                publisherId, true, CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0,
+                "2026-10-01T00:00:00Z", "2026-10-01T00:00:00Z", "/r/" + id, List.of(), "", "", false);
     }
 
     private static CatalogPublication record(String routeId, String publisherId, String name, String hash) {
@@ -132,11 +132,11 @@ class AccountRouteReconcilerTest {
         // Route summaries the catalog would have answered at publish time.
         registry.reconcileAccountRoutes(record.publisherId(), record.publisherId(), record.publisherName(),
                 List.of(new CatalogRouteSummary(record.routeId(), record.title(), record.description(),
-                        record.publisherName(), record.publisherId(), true, "unlisted", "hub", "Hub", 1, 1, 9, 1, 0,
-                        record.serverCreatedAt(), "", record.sharePath())), API, NOW);
+                        record.publisherName(), record.publisherId(), true, CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0,
+                        record.serverCreatedAt(), "", record.sharePath(), List.of(), "", "", false)), API, NOW);
         registry.recordUpdate(record.routeId(), record.publisherId(), new CatalogRouteSummary(record.routeId(),
                 record.title(), record.description(), record.publisherName(), record.publisherId(), true,
-                "unlisted", "hub", "Hub", 1, 1, 9, 1, 0, "", "", record.sharePath()), record.payloadSha256());
+                CatalogPublishRequest.Visibility.UNLISTED, "hub", "Hub", 1, 1, 9, 1, 0, "", "", record.sharePath(), List.of(), "", "", false), record.payloadSha256());
     }
 
     private static CatalogPublication find(CatalogPublicationRegistry registry, String routeId) {

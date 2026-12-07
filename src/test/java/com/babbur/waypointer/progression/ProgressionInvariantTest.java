@@ -106,8 +106,8 @@ class ProgressionInvariantTest {
                 boolean pausedBefore = g.stepBackPaused();
                 String pre = head + "\n  ticks=" + ticks + "\n  pre cur=" + c + " suppressed="
                         + g.proximitySuppressedIndex() + " px=" + px;
-                boolean changed = ProximityTracker.updateGroupProgress(g, px, Y, Z, loop, skip, onlyVisible,
-                        false, SequenceVisibility.DEFAULT, back);
+                boolean changed = ProximityTracker.updateGroupProgress(g, px, Y, Z,
+                new ProgressRules(loop, skip, onlyVisible, false, SequenceVisibility.DEFAULT, back));
                 ticks.append(px).append(' ');
                 int c2 = g.currentIndex();
                 int n = g.size();
@@ -158,8 +158,8 @@ class ProgressionInvariantTest {
             boolean stable = false;
             for (int t = 0; t < 2 * g.size() + 6 && !stable; t++) {
                 int before = g.currentIndex();
-                boolean changed = ProximityTracker.updateGroupProgress(g, px, Y, Z, cfg[2], cfg[0], cfg[3],
-                        false, SequenceVisibility.DEFAULT, cfg[1]);
+                boolean changed = ProximityTracker.updateGroupProgress(g, px, Y, Z,
+                new ProgressRules(cfg[2], cfg[0], cfg[3], false, SequenceVisibility.DEFAULT, cfg[1]));
                 trace.append(g.currentIndex()).append(changed ? "* " : " ");
                 stable = !changed && g.currentIndex() == before;
             }
@@ -184,8 +184,8 @@ class ProgressionInvariantTest {
                 for (int s = 0; s <= steps + 3; s++) {
                     double px = prev + (target - prev) * Math.min(s, steps) / steps;
                     int before = g.currentIndex();
-                    ProximityTracker.updateGroupProgress(g, px, Y, Z, false, cfg[0], cfg[3], false,
-                            SequenceVisibility.DEFAULT, false);
+                    ProximityTracker.updateGroupProgress(g, px, Y, Z,
+                new ProgressRules(false, cfg[0], cfg[3], false, SequenceVisibility.DEFAULT, false));
                     if (g.currentIndex() != before) trace.append(px).append("->").append(g.currentIndex()).append(' ');
                 }
                 prev = target;
@@ -263,11 +263,11 @@ class ProgressionInvariantTest {
         g.setDefaultRadius(5.0);
         g.add(Waypoint.at(0, 64, 0));
         g.add(Waypoint.at(1, 64, 0).withRadius(0.6));
-        ProximityTracker.updateGroupProgress(g, 0.5, Y, Z, false, false, false, false,
-                SequenceVisibility.DEFAULT, true);
+        ProximityTracker.updateGroupProgress(g, 0.5, Y, Z,
+                new ProgressRules(false, false, false, false, SequenceVisibility.DEFAULT, true));
         org.junit.jupiter.api.Assertions.assertEquals(1, g.currentIndex());
-        ProximityTracker.updateGroupProgress(g, 1.5, Y, Z, false, false, false, false,
-                SequenceVisibility.DEFAULT, true);
+        ProximityTracker.updateGroupProgress(g, 1.5, Y, Z,
+                new ProgressRules(false, false, false, false, SequenceVisibility.DEFAULT, true));
         org.junit.jupiter.api.Assertions.assertTrue(g.isComplete());
     }
 }

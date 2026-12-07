@@ -17,14 +17,17 @@ public record DecodeDebug(
         int version,
         boolean includesNames,
         boolean hasLabel,
-        boolean reservedBit6,
-        boolean reservedBit7,
+        boolean coordinateOnly,
+        boolean headerBit7,
         String label,
         List<String> stringPool,
         List<GroupDebug> groups,
         List<WaypointGroup> decodedGroups,
         long decodeNanos
 ) {
+
+    /** The top header bit: the label flag in wire v9, unused before it. */
+    static final int HEADER_BIT_7 = 1 << 7;
 
     public record GroupDebug(
             int index,

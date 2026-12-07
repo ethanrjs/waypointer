@@ -17,7 +17,6 @@ class CatacombsFloorRefinerTest {
                 "Time Elapsed: 48m 00s\nThe Catacombs (F7)\nCleared: 75%");
 
         assertEquals("dungeon_f7", zone.id());
-        assertEquals("Catacombs F7", zone.displayName());
     }
 
     @Test
@@ -25,7 +24,6 @@ class CatacombsFloorRefinerTest {
         Zone zone = CatacombsFloorRefiner.tryResolveFromSidebarBlob("The Catacombs (M7)");
 
         assertEquals("dungeon_m7", zone.id());
-        assertEquals("Master Mode M7", zone.displayName());
     }
 
     @Test

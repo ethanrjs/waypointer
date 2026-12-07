@@ -1,30 +1,37 @@
 package com.babbur.waypointer.commands;
 
+import com.babbur.waypointer.Waypointer;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.ArgumentBuilder;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.tree.CommandNode;
-import com.babbur.waypointer.Waypointer;
 import com.mojang.brigadier.tree.LiteralCommandNode;
-import java.lang.reflect.Field;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Map;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.ClientSuggestionProvider;
 
+import java.lang.reflect.Field;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Puts the client's {@code /wp} tree into the server's command tree so chat suggests it even
+ * when the server knows a {@code /wp} of its own. Done once per server command tree.
+ */
 public final class WaypointerCommandSuggestionOverride {
 
     private static final String ROOT = "wp";
+    private static final List<String> ALIASES = List.of("waypointer", "wptr");
 
     private boolean warnedInstallFailure;
     private CommandNode<FabricClientCommandSource> clientRoot;
-    private ClientPacketListener installedConnection;
-    private CommandDispatcher<ClientSuggestionProvider> installedDispatcher;
-    private CommandNode<ClientSuggestionProvider> installedWpRoot;
+    /** The tree last handled, whether the install worked or failed: either way it is not redone. */
+    private ClientPacketListener handledConnection;
+    private CommandDispatcher<ClientSuggestionProvider> handledDispatcher;
+    private CommandNode<ClientSuggestionProvider> handledWpRoot;
 
     public void install() {
         ClientTickEvents.END_CLIENT_TICK.register(this::onTick);
@@ -32,48 +39,49 @@ public final class WaypointerCommandSuggestionOverride {
 
     void setClientRoot(CommandNode<FabricClientCommandSource> clientRoot) {
         this.clientRoot = clientRoot;
-        clearInstalledState();
+        clearHandledState();
     }
 
     private void onTick(Minecraft mc) {
         ClientPacketListener connection = mc.getConnection();
         if (connection == null) {
-            clearInstalledState();
+            clearHandledState();
             return;
         }
 
         CommandDispatcher<ClientSuggestionProvider> target = connection.getCommands();
         CommandNode<ClientSuggestionProvider> targetRoot = target.getRoot().getChild(ROOT);
-        if (isInstalledFor(connection, target, targetRoot)) return;
+        if (isHandled(connection, target, targetRoot)) return;
 
         CommandNode<FabricClientCommandSource> clientRoot = this.clientRoot;
         if (clientRoot == null) return;
 
-        if (installWpSuggestionRoot(target.getRoot(), clientRoot)) {
-            rememberInstalledState(connection, target, target.getRoot().getChild(ROOT));
-        }
+        // A failed install is not retried every tick (it copies the whole tree and reflects into
+        // Brigadier): only a new server command tree, or a new client root, tries again.
+        installWpSuggestionRoot(target.getRoot(), clientRoot);
+        rememberHandledState(connection, target, target.getRoot().getChild(ROOT));
     }
 
-    private boolean isInstalledFor(ClientPacketListener connection,
-                                   CommandDispatcher<ClientSuggestionProvider> dispatcher,
-                                   CommandNode<ClientSuggestionProvider> wpRoot) {
-        return installedConnection == connection
-                && installedDispatcher == dispatcher
-                && installedWpRoot == wpRoot;
+    private boolean isHandled(ClientPacketListener connection,
+                              CommandDispatcher<ClientSuggestionProvider> dispatcher,
+                              CommandNode<ClientSuggestionProvider> wpRoot) {
+        return handledConnection == connection
+                && handledDispatcher == dispatcher
+                && handledWpRoot == wpRoot;
     }
 
-    private void rememberInstalledState(ClientPacketListener connection,
-                                        CommandDispatcher<ClientSuggestionProvider> dispatcher,
-                                        CommandNode<ClientSuggestionProvider> wpRoot) {
-        installedConnection = connection;
-        installedDispatcher = dispatcher;
-        installedWpRoot = wpRoot;
+    private void rememberHandledState(ClientPacketListener connection,
+                                      CommandDispatcher<ClientSuggestionProvider> dispatcher,
+                                      CommandNode<ClientSuggestionProvider> wpRoot) {
+        handledConnection = connection;
+        handledDispatcher = dispatcher;
+        handledWpRoot = wpRoot;
     }
 
-    private void clearInstalledState() {
-        installedConnection = null;
-        installedDispatcher = null;
-        installedWpRoot = null;
+    private void clearHandledState() {
+        handledConnection = null;
+        handledDispatcher = null;
+        handledWpRoot = null;
     }
 
     static boolean isWaypointerRoot(CommandNode<?> node) {
@@ -101,8 +109,6 @@ public final class WaypointerCommandSuggestionOverride {
             return false;
         }
     }
-
-    private static final List<String> ALIASES = List.of("waypointer", "wptr");
 
     private static CommandNode<ClientSuggestionProvider> installRoot(
             CommandNode<ClientSuggestionProvider> targetRoot, String name,
@@ -153,5 +159,4 @@ public final class WaypointerCommandSuggestionOverride {
         }
         return copy;
     }
-
 }

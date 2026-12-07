@@ -1,5 +1,6 @@
 package com.babbur.waypointer.chat;
 
+import com.babbur.waypointer.codec.ShareCodes;
 import com.babbur.waypointer.codec.WaypointCodec;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
@@ -14,7 +15,6 @@ import net.minecraft.network.chat.TextColor;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,7 +60,7 @@ class ChatImportDetectorTest {
     @Test
     void malformedChatExportRendersInvalidPillAndDoesNotCacheImport() throws Exception {
         String invalid = truncatedRealChatExport();
-        assertFalse(WaypointCodec.isValidCodec(invalid));
+        assertFalse(ShareCodes.decodesToWaypoints(invalid));
 
         MutableComponent message = Component.empty()
                 .append(Component.literal("[MVP++] ").withStyle(ChatFormatting.GOLD))
@@ -114,9 +114,7 @@ class ChatImportDetectorTest {
     private static Component invokeDetector(Component message, ChatImportCache cache, boolean overlay)
             throws Exception {
         ChatImportDetector detector = new ChatImportDetector(new WaypointerConfig(), cache);
-        Method onMessage = ChatImportDetector.class.getDeclaredMethod("onMessage", Component.class, boolean.class);
-        onMessage.setAccessible(true);
-        return (Component) onMessage.invoke(detector, message, overlay);
+        return detector.onMessage(message, overlay);
     }
 
     private static List<StyledRun> runs(Component component) {

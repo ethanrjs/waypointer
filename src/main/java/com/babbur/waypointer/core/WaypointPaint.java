@@ -1,7 +1,10 @@
 package com.babbur.waypointer.core;
 
+import com.babbur.waypointer.util.HexColor;
+
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.OptionalInt;
 
 public final class WaypointPaint {
 
@@ -44,6 +47,8 @@ public final class WaypointPaint {
     private final int hashCode;
     private final long contentFingerprint;
 
+    private static final WaypointPaint MISSING = missingTexture();
+
     public WaypointPaint(int[] palette, byte[] pixels) {
         if (palette == null || palette.length != PALETTE_SIZE) {
             throw new IllegalArgumentException("waypoint paint palette must contain 16 colors");
@@ -68,8 +73,6 @@ public final class WaypointPaint {
     public static WaypointPaint solid(int rgb) {
         return new WaypointPaint(defaultPalette(rgb), new byte[PIXEL_COUNT]);
     }
-
-    private static final WaypointPaint MISSING = missingTexture();
 
     public static WaypointPaint missing() {
         return MISSING;
@@ -140,7 +143,9 @@ public final class WaypointPaint {
         try {
             int[] palette = new int[PALETTE_SIZE];
             for (int i = 0; i < PALETTE_SIZE; i++) {
-                palette[i] = Integer.parseInt(code, i * 6, i * 6 + 6, 16);
+                OptionalInt rgb = HexColor.parseDigits(code.substring(i * 6, i * 6 + 6));
+                if (rgb.isEmpty()) return null;
+                palette[i] = rgb.getAsInt();
             }
             byte[] packed = Base64.getDecoder().decode(code.substring(paletteChars));
             if (packed.length != PIXEL_COUNT / 2) return null;

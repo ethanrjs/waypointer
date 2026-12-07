@@ -1,5 +1,8 @@
 package com.babbur.waypointer.screen;
 
+import com.babbur.waypointer.screen.ui.Tooltips;
+import com.babbur.waypointer.screen.ui.FooterLayout;
+import com.babbur.waypointer.screen.ui.Theme;
 import org.junit.jupiter.api.Test;
 
 import java.util.Comparator;
@@ -12,12 +15,12 @@ class GuiTokensTest {
 
     @Test
     void infoTooltipFitsNarrowAndShortScreensWithoutEnlargingText() {
-        assertEquals(1.0f, GuiTokens.infoTooltipScale(300, 230, 640, 400));
+        assertEquals(1.0f, Tooltips.infoScale(300, 230, 640, 400));
         for (int[] bounds : new int[][]{{250, 400}, {640, 180}, {250, 180}}) {
-            float scale = GuiTokens.infoTooltipScale(300, 230, bounds[0], bounds[1]);
+            float scale = Tooltips.infoScale(300, 230, bounds[0], bounds[1]);
             assertTrue(scale > 0 && scale < 1);
-            assertTrue(300 * scale <= bounds[0] - GuiTokens.PAD_OUTER + 0.001f);
-            assertTrue(230 * scale <= bounds[1] - GuiTokens.PAD_OUTER + 0.001f);
+            assertTrue(300 * scale <= bounds[0] - Theme.PAD_OUTER + 0.001f);
+            assertTrue(230 * scale <= bounds[1] - Theme.PAD_OUTER + 0.001f);
         }
     }
 
@@ -61,9 +64,9 @@ class GuiTokensTest {
         List<GuiTokens.ButtonSpec> left = List.of(fixed("One", 80), fixed("Two", 80));
         GuiTokens.ButtonSpec right = fixed("Done", 100);
 
-        assertEquals(GuiTokens.FOOTER_H,
+        assertEquals(FooterLayout.HEIGHT,
                 GuiTokens.footerHeight(400, left, right, null));
-        assertEquals(GuiTokens.FOOTER_H + GuiTokens.BTN_H + GuiTokens.GAP,
+        assertEquals(FooterLayout.HEIGHT + Theme.BTN_H + Theme.GAP,
                 GuiTokens.footerHeight(260, left, right, null));
     }
 
@@ -92,7 +95,7 @@ class GuiTokensTest {
             assertTrue(placement.y() >= 0 && placement.y() <= footerY);
             if (placement.spec() != right && placement.y() == footerY) {
                 assertTrue(placement.x() + placement.width()
-                        <= done.x() - GuiTokens.GAP_SECTION,
+                        <= done.x() - Theme.GAP_SECTION,
                         "the primary actions must leave a separate Done lane");
             }
         }
@@ -101,8 +104,8 @@ class GuiTokensTest {
             for (int second = first + 1; second < placements.size(); second++) {
                 GuiTokens.FooterPlacement b = placements.get(second);
                 assertTrue(a.x() + a.width() <= b.x() || b.x() + b.width() <= a.x()
-                        || a.y() + GuiTokens.BTN_H <= b.y()
-                        || b.y() + GuiTokens.BTN_H <= a.y(),
+                        || a.y() + Theme.BTN_H <= b.y()
+                        || b.y() + Theme.BTN_H <= a.y(),
                         a.spec().label() + " overlaps " + b.spec().label());
             }
         }

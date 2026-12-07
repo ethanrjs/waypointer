@@ -30,15 +30,9 @@ class WaypointerKeybindsTest {
         JsonObject english = loadEnglishLang();
 
         assertLanguageEntry(english, WaypointerKeybinds.CATEGORY_TRANSLATION_KEY);
-        for (String translationKey : WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS) {
-            assertLanguageEntry(english, translationKey);
+        for (WaypointerKeybinds.Binding binding : WaypointerKeybinds.Binding.values()) {
+            assertLanguageEntry(english, binding.translationKey);
         }
-    }
-
-    @Test
-    void everyKeybindHasADefaultKey() {
-        assertEquals(WaypointerKeybinds.KEYBIND_TRANSLATION_KEYS.size(),
-                WaypointerKeybinds.KEYBIND_DEFAULT_KEYS.size());
     }
 
     @Test
@@ -96,6 +90,31 @@ class WaypointerKeybindsTest {
         assertEquals(2, WaypointerKeybinds.unskipCurrentWaypointTargets(manager));
         assertEquals(0, first.currentIndex());
         assertEquals(0, second.currentIndex());
+    }
+
+    @Test
+    void skippingAndUnskippingOnlySaveWhenASavedRouteMoved() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        manager.onZoneChanged(new Zone("hub", "Hub"));
+        WaypointGroup live = new WaypointGroup("live", "Live", "hub");
+        live.setRuntimeOnly(true);
+        live.add(Waypoint.at(0, 0, 0));
+        live.add(Waypoint.at(1, 0, 0));
+        manager.add(live);
+        int[] saves = {0};
+        manager.addPersistentDataListener(() -> saves[0]++);
+
+        assertEquals(1, WaypointerKeybinds.skipCurrentWaypointTargets(manager, new WaypointerConfig()));
+        assertEquals(1, WaypointerKeybinds.unskipCurrentWaypointTargets(manager));
+        assertEquals(0, saves[0], "a route that is never saved moved");
+
+        WaypointGroup saved = WaypointGroup.create("Saved", "hub");
+        saved.add(Waypoint.at(0, 0, 0));
+        saved.add(Waypoint.at(1, 0, 0));
+        manager.add(saved);
+        int savesBefore = saves[0];
+        assertEquals(2, WaypointerKeybinds.skipCurrentWaypointTargets(manager, new WaypointerConfig()));
+        assertTrue(saves[0] > savesBefore);
     }
 
     @Test

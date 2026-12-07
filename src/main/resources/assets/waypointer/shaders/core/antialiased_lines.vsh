@@ -43,7 +43,7 @@ void main() {
 
     if (LineWidth < 0.0) {
         // A box edge: the value holds its length in 1/4096 blocks and its width in quarter pixels
-        // (RenderHelpers.packBoxEdge), so the edge knows both its corners. Every edge of a corner
+        // (WaypointerRenderPipelines.packBoxEdge), so the edge knows both its corners. Every edge of a corner
         // projects it alike and ends in the same round joint, which leaves no gap or spike.
         float edgeLength = floor(-LineWidth / 64.0);
         width = (-LineWidth - edgeLength * 64.0) * 0.25;
@@ -65,9 +65,13 @@ void main() {
         trimsJoint = abs(Normal.y) < 0.5 ? 1.0 : 0.0;
     } else {
         vec4 ahead = project(Position + Normal);
-        vec2 span = (ahead.xy / ahead.w - here.xy / here.w) * ScreenSize;
+        // The on-screen direction, before the divide by depth: dividing turns it around when only
+        // one of the two points is behind the camera, which twists the line.
+        vec2 span = (ahead.xy * here.w - here.xy * ahead.w) * ScreenSize;
+        float depthScale = here.w * ahead.w;
         float lengthSquared = dot(span, span);
-        direction = lengthSquared > 0.000001 ? span * inversesqrt(lengthSquared) : vec2(1.0, 0.0);
+        direction = lengthSquared > 0.000001 * depthScale * depthScale
+                ? span * inversesqrt(lengthSquared) : vec2(1.0, 0.0);
     }
 
     vec2 perpendicular = vec2(-direction.y, direction.x);

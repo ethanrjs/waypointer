@@ -1,14 +1,12 @@
 package com.babbur.waypointer.codec;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
 
 final class V11Coder {
 
-    private static final long MASK = 0xFFFFFFFFL;
-    private static final long TOP = 1L << 24;
-    private static final long BOTTOM = 1L << 16;
-    private static final int ONE = 1 << 16;
+    private static final int PROBABILITY_BITS = 16;
+    private static final int ONE = 1 << PROBABILITY_BITS;
     private static final int MIN_P = 48;
     private static final int MAX_P = ONE - MIN_P;
     private static final int MAX_RATE_LIMIT = 120;
@@ -39,29 +37,19 @@ final class V11Coder {
     private final byte[] seen;
     private final int[] weights;
     private final int[] stretched = new int[MAX_INPUTS];
-    private final ByteArrayOutputStream out;
-    private final byte[] in;
-    private int position;
-    private long low;
-    private long range = MASK;
-    private long code;
+    private final RangeCoder.Encoder encoder;
+    private final RangeCoder.Decoder decoder;
     private long bits;
-
-    static java.util.Map<String, Double> costs;
-    String part = "other";
 
     private V11Coder(boolean encoding, int contexts, int mixers, byte[] input) {
         this.encoding = encoding;
         this.probability = new int[contexts];
         this.seen = new byte[contexts];
         this.weights = new int[mixers * MAX_INPUTS];
-        java.util.Arrays.fill(probability, ONE / 2);
-        java.util.Arrays.fill(weights, INITIAL_WEIGHT);
-        this.out = encoding ? new ByteArrayOutputStream() : null;
-        this.in = input;
-        if (!encoding) {
-            for (int i = 0; i < 4; i++) code = ((code << 8) | nextByte()) & MASK;
-        }
+        Arrays.fill(probability, ONE / 2);
+        Arrays.fill(weights, INITIAL_WEIGHT);
+        this.encoder = encoding ? new RangeCoder.Encoder() : null;
+        this.decoder = encoding ? null : new RangeCoder.Decoder(input);
     }
 
     static V11Coder encoder(int contexts, int mixers) {
@@ -74,18 +62,6 @@ final class V11Coder {
 
     boolean encoding() {
         return encoding;
-    }
-
-    int[] probabilities() {
-        return probability;
-    }
-
-    byte[] seen() {
-        return seen;
-    }
-
-    int[] weights() {
-        return weights;
     }
 
     void start(int[] probabilities, byte[] seenCounts, int[] mixerWeights, int confidence) {
@@ -135,33 +111,9 @@ final class V11Coder {
     }
 
     private int code(int p0, int value) throws IOException {
-        if (costs != null && encoding) {
-            double p = p0 / (double) ONE;
-            costs.merge(part, -Math.log((value & 1) == 0 ? p : 1 - p) / Math.log(2), Double::sum);
-        }
-        long bound = (range >>> 16) * p0;
-        int bit;
-        if (encoding) {
-            bit = value & 1;
-            if (bit == 0) {
-                range = bound;
-            } else {
-                low = (low + bound) & MASK;
-                range = (range - bound) & MASK;
-            }
-        } else {
-            if (++bits > MAX_DECODE_BITS) throw new IOException("v11 share is too complex to decode");
-            if (((code - low) & MASK) < bound) {
-                bit = 0;
-                range = bound;
-            } else {
-                bit = 1;
-                low = (low + bound) & MASK;
-                range = (range - bound) & MASK;
-            }
-        }
-        renormalize();
-        return bit;
+        if (encoding) return encoder.encode(p0, PROBABILITY_BITS, value);
+        if (++bits > MAX_DECODE_BITS) throw new IOException("v11 share is too complex to decode");
+        return decoder.decode(p0, PROBABILITY_BITS);
     }
 
     private void update(int context, int bit) {
@@ -187,47 +139,14 @@ final class V11Coder {
         return result;
     }
 
-    private void renormalize() {
-        while (true) {
-            if ((low ^ (low + range)) < TOP) {
-
-            } else if (range < BOTTOM) {
-                range = (-low) & (BOTTOM - 1L);
-            } else {
-                break;
-            }
-            if (encoding) {
-                out.write((int) ((low >>> 24) & 0xFF));
-            } else {
-                code = ((code << 8) | nextByte()) & MASK;
-            }
-            low = (low << 8) & MASK;
-            range = (range << 8) & MASK;
-        }
-    }
-
-    private int nextByte() {
-        int value = position < in.length ? in[position] & 0xFF : 0;
-        position++;
-        return value;
-    }
-
+    /** The coded bytes; trailing zeros are dropped because the decoder reads past the end as zero. */
     byte[] finish() {
-        for (int count = 0; count <= 4; count++) {
-            int shift = 8 * (4 - count);
-            long candidate = shift == 0 ? low : ((low + ((1L << shift) - 1L)) >>> shift) << shift;
-            if (((candidate - low) & MASK) < range && candidate <= MASK) {
-                for (int i = 0; i < count; i++) out.write((int) ((candidate >>> (24 - 8 * i)) & 0xFF));
-                return trimTrailingZeros(out.toByteArray());
-            }
-        }
-        for (int i = 0; i < 4; i++) out.write((int) ((low >>> (24 - 8 * i)) & 0xFF));
-        return trimTrailingZeros(out.toByteArray());
+        return trimTrailingZeros(encoder.finish());
     }
 
     private static byte[] trimTrailingZeros(byte[] bytes) {
         int end = bytes.length;
         while (end > 0 && bytes[end - 1] == 0) end--;
-        return java.util.Arrays.copyOf(bytes, end);
+        return Arrays.copyOf(bytes, end);
     }
 }

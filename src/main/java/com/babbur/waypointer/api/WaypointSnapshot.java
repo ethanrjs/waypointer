@@ -16,9 +16,9 @@ public record WaypointSnapshot(
         int preciseZ) {
 
     public WaypointSnapshot {
-        x = Waypoint.blockCoordinateFromPrecise(preciseX);
-        y = Waypoint.blockCoordinateFromPrecise(preciseY);
-        z = Waypoint.blockCoordinateFromPrecise(preciseZ);
+        WaypointSpec.requireSameBlock(x, preciseX, "x");
+        WaypointSpec.requireSameBlock(y, preciseY, "y");
+        WaypointSpec.requireSameBlock(z, preciseZ, "z");
     }
 
     public WaypointSnapshot(int x, int y, int z, String name, int color, int flags,
@@ -27,20 +27,5 @@ public record WaypointSnapshot(
                 Waypoint.preciseBlockCenter(x),
                 Waypoint.preciseBlockCenter(y),
                 Waypoint.preciseBlockCenter(z));
-    }
-
-    static WaypointSnapshot from(Waypoint waypoint) {
-        return new WaypointSnapshot(
-                waypoint.x(),
-                waypoint.y(),
-                waypoint.z(),
-                waypoint.name(),
-                waypoint.color(),
-                waypoint.flags(),
-                waypoint.customRadius(),
-                waypoint.isTemp(),
-                waypoint.preciseX(),
-                waypoint.preciseY(),
-                waypoint.preciseZ());
     }
 }

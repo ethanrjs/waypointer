@@ -36,7 +36,7 @@ public final class ServerTimingDiagnostics {
         connection = source;
         world = level;
         playerId = profileId;
-        reset("joined server");
+        reset(ServerTickEstimator.ResetReason.JOINED_SERVER);
         readInitialTickState();
     }
 
@@ -45,11 +45,11 @@ public final class ServerTimingDiagnostics {
             connection = null;
             world = null;
             playerId = null;
-            reset("disconnected");
+            reset(ServerTickEstimator.ResetReason.DISCONNECTED);
         }
     }
 
-    private static void reset(String reason) {
+    private static void reset(ServerTickEstimator.ResetReason reason) {
         ESTIMATOR.reset(reason);
     }
 
@@ -63,7 +63,7 @@ public final class ServerTimingDiagnostics {
         if (connection == null) return;
         if (world != client.level) {
             world = client.level;
-            reset("world changed");
+            reset(ServerTickEstimator.ResetReason.WORLD_CHANGED);
             readInitialTickState();
         }
         if (world == null) return;
@@ -71,10 +71,15 @@ public final class ServerTimingDiagnostics {
         ESTIMATOR.recordClientTick(now);
     }
 
-    public static void received(Connection source, Packet<?> packet, long receivedNanos) {
-        if (!(packet instanceof ClientboundSetTimePacket || packet instanceof ClientboundTickingStatePacket
+    /** Whether {@code packet} is one the estimator reads; every other packet costs nothing more. */
+    public static boolean observes(Packet<?> packet) {
+        return packet instanceof ClientboundSetTimePacket || packet instanceof ClientboundTickingStatePacket
                 || packet instanceof ClientboundRespawnPacket || packet instanceof BundlePacket<?>
-                || packet instanceof ClientboundPlayerInfoUpdatePacket)) return;
+                || packet instanceof ClientboundPlayerInfoUpdatePacket;
+    }
+
+    public static void received(Connection source, Packet<?> packet, long receivedNanos) {
+        if (!observes(packet)) return;
         synchronized (ServerTimingDiagnostics.class) {
             if (source == null || source != connection) return;
             observe(packet, receivedNanos);
@@ -87,7 +92,7 @@ public final class ServerTimingDiagnostics {
         } else if (packet instanceof ClientboundTickingStatePacket state) {
             ESTIMATOR.setTickState(state.tickRate(), state.isFrozen());
         } else if (packet instanceof ClientboundRespawnPacket) {
-            reset("server respawn/world transfer");
+            reset(ServerTickEstimator.ResetReason.SERVER_RESPAWN);
         } else if (packet instanceof ClientboundPlayerInfoUpdatePacket info
                 && info.actions().contains(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LATENCY)) {
             for (var entry : info.entries()) {

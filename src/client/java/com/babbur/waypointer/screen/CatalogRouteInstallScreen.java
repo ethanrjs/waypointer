@@ -2,10 +2,11 @@ package com.babbur.waypointer.screen;
 
 import com.babbur.waypointer.compat.SafeClipboard;
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.WaypointerClient;
+import com.babbur.waypointer.ClientServices;
 import com.babbur.waypointer.api.ImportSummary;
 import com.babbur.waypointer.catalog.CatalogFailures;
 import com.babbur.waypointer.catalog.CatalogInstallState;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteInstaller;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
@@ -15,14 +16,22 @@ import com.babbur.waypointer.catalog.RouteCatalogClient;
 import com.babbur.waypointer.codec.CatalogShareLink;
 import com.babbur.waypointer.codec.UniversalShareCodec;
 import com.babbur.waypointer.codec.WaypointCodec;
+import com.babbur.waypointer.compat.InputCompat;
 import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.catalog.CatalogErrors;
+import com.babbur.waypointer.screen.ui.RequestGate;
+import com.babbur.waypointer.screen.ui.ScrollState;
+import com.babbur.waypointer.screen.ui.Surfaces;
+import com.babbur.waypointer.screen.ui.Theme;
+import com.babbur.waypointer.screen.ui.TextFit;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
 
@@ -31,15 +40,14 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 
-import static com.babbur.waypointer.screen.GuiTokens.BTN_H;
-import static com.babbur.waypointer.screen.GuiTokens.GAP;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_SECTION;
-import static com.babbur.waypointer.screen.GuiTokens.GAP_TIGHT;
-import static com.babbur.waypointer.screen.GuiTokens.PAD_OUTER;
-import static com.babbur.waypointer.screen.GuiTokens.SURFACE;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_DIM;
-import static com.babbur.waypointer.screen.GuiTokens.TEXT_MUTED;
+import static com.babbur.waypointer.screen.ui.Theme.BTN_H;
+import static com.babbur.waypointer.screen.ui.Theme.GAP;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_SECTION;
+import static com.babbur.waypointer.screen.ui.Theme.GAP_TIGHT;
+import static com.babbur.waypointer.screen.ui.Theme.PAD_OUTER;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_DIM;
+import static com.babbur.waypointer.screen.ui.Theme.TEXT_MUTED;
 import static com.babbur.waypointer.screen.GuiTokens.styledButton;
 
 public final class CatalogRouteInstallScreen extends Screen {
@@ -47,24 +55,25 @@ public final class CatalogRouteInstallScreen extends Screen {
     private static final int PANEL_W = 600;
     private static final int PANEL_H = 340;
     private static final int PANEL_MARGIN = 12;
-    private static final int LINE_H = 11;
+    private static final int LINE_H = Theme.LINE_H_LOOSE;
     private static final int SIDE_BY_SIDE_W = 420;
     private static final int HEADER_ICON = 36;
-    private static final int STATUS_OK = GuiTokens.SUCCESS;
-    private static final int STATUS_ERROR = GuiTokens.DANGER;
+    private static final int STATUS_OK = Theme.SUCCESS;
+    private static final int STATUS_ERROR = Theme.DANGER;
     private static final int MAX_REFERENCE_PROBE_CHARS = 256;
 
     private enum Phase { LOADING, READY, INSTALLING, INSTALLED, FAILED }
 
     private final Screen parent;
     private final RouteCatalogClient catalogClient;
+    private final ClientServices services;
     private final ActiveGroupManager manager;
     private final String routeId;
 
     private Phase phase = Phase.LOADING;
     private boolean requested;
-    private boolean screenActive;
-    private long fetchGeneration;
+    private final RequestGate requests = new RequestGate();
+    private CatalogDetailText detailText;
     private CatalogRouteInstaller.PreparedRoute prepared;
     private CatalogRoutePreview preview;
     private CatalogInstallState installState;
@@ -81,27 +90,22 @@ public final class CatalogRouteInstallScreen extends Screen {
     private int contentW;
     private int statusY;
     private int footerY;
-    private int descriptionScroll;
-    private int descriptionMaxScroll;
+    private final ScrollState descriptionScroll = new ScrollState();
     private int descriptionX1, descriptionY1, descriptionX2, descriptionY2;
 
     CatalogRouteInstallScreen(Screen parent, RouteCatalogClient catalogClient,
-                              ActiveGroupManager manager, String routeId) {
+                              ClientServices services, String routeId) {
         super(Component.translatable("waypointer.screen.catalog_install.title"));
         this.parent = parent;
         this.catalogClient = Objects.requireNonNull(catalogClient, "catalogClient");
-        this.manager = Objects.requireNonNull(manager, "manager");
+        this.services = services;
+        this.manager = Objects.requireNonNull(services.manager(), "manager");
         this.routeId = Objects.requireNonNull(routeId, "routeId");
     }
 
-    public static void open(Screen parent, String routeId) {
-        open(parent, RouteCatalogClient.production(), WaypointerClient.manager(), routeId);
-    }
-
-    static void open(Screen parent, RouteCatalogClient catalogClient,
-                     ActiveGroupManager manager, String routeId) {
+    public static void open(Screen parent, ClientServices services, String routeId) {
         MinecraftCompat.setScreen(Minecraft.getInstance(),
-                new CatalogRouteInstallScreen(parent, catalogClient, manager, routeId));
+                new CatalogRouteInstallScreen(parent, RouteCatalogClient.production(), services, routeId));
     }
 
     public static String referenceRouteId(String text) {
@@ -141,7 +145,7 @@ public final class CatalogRouteInstallScreen extends Screen {
 
     @Override
     protected void init() {
-        screenActive = true;
+        requests.activate();
         panelW = Math.min(PANEL_W, Math.max(240, width - PANEL_MARGIN * 2));
         panelH = Math.min(PANEL_H, Math.max(160, height - PANEL_MARGIN * 2));
         panelX = Math.max(0, (width - panelW) / 2);
@@ -170,10 +174,10 @@ public final class CatalogRouteInstallScreen extends Screen {
         installButton = styledButton(right - installW, footerY, installW, BTN_H,
                 installLabel(), button -> install(), null, Icons.Icon.DOWNLOAD);
         addRenderableWidget(installButton);
-        var linkButton = (GuiTokens.StyledButton) styledButton(right - installW - GAP - linkW, footerY, linkW, BTN_H,
+        var linkButton = styledButton(right - installW - GAP - linkW, footerY, linkW, BTN_H,
                 copyLink, button -> copy(CatalogShareLink.forRouteId(routeId),
                         "waypointer.screen.catalog_install.status.copied_link"), null, Icons.Icon.EXPORT);
-        var codeButton = (GuiTokens.StyledButton) styledButton(linkButton.getX() - GAP - codeW, footerY, codeW,
+        var codeButton = styledButton(linkButton.getX() - GAP - codeW, footerY, codeW,
                 BTN_H, copyCode, button -> copy(UniversalShareCodec.encodeCatalogReference(routeId),
                         "waypointer.screen.catalog_install.status.copied_code"), null, Icons.Icon.SHARE);
         if (iconOnly) {
@@ -190,7 +194,7 @@ public final class CatalogRouteInstallScreen extends Screen {
 
     private void fetch() {
         requested = true;
-        long generation = ++fetchGeneration;
+        long generation = requests.next();
         try {
             CompletableFuture<CatalogRouteDetails> route = catalogClient.getRoute(routeId);
             route.thenApplyAsync(details -> {
@@ -208,17 +212,17 @@ public final class CatalogRouteInstallScreen extends Screen {
 
     private void onLoaded(long generation, Loaded result, Throwable failure) {
         if (failure != null) CatalogFailures.record("open", routeId, failure);
-        if (!screenActive || generation != fetchGeneration) return;
+        if (!requests.accepts(generation)) return;
         if (failure != null || result == null) {
             phase = Phase.FAILED;
             statusColor = STATUS_ERROR;
             if (!RouteCatalogClient.isValidRouteId(routeId)) {
                 status = Component.translatable(
                         "waypointer.screen.catalog_install.error.unsupported_reference");
-            } else if (RouteCatalogScreen.rootCause(failure) instanceof CatalogRouteTooNewException newer) {
+            } else if (CatalogErrors.unwrap(failure) instanceof CatalogRouteTooNewException newer) {
                 tooNew = newer.route();
                 status = tooNew == null ? RouteCatalogScreen.friendlyFailure(failure) : Component.empty();
-                statusColor = GuiTokens.WARNING;
+                statusColor = Theme.WARNING;
             } else {
                 if (failure != null) {
                     Waypointer.LOGGER.warn(
@@ -270,15 +274,14 @@ public final class CatalogRouteInstallScreen extends Screen {
                 prepared.summary().title());
         statusColor = STATUS_OK;
         refreshInstallButton();
-        catalogClient.recordInstall(routeId, null, InstallTokenStore.shared().tokenFor(routeId));
+        catalogClient.recordInstall(routeId, InstallTokenStore.shared().tokenFor(routeId));
         WaypointGroup focus = RouteCatalogScreen.installedFocus(manager, summary);
         if (focus != null) {
-            WaypointerScreen.openFocused(manager, WaypointerClient.config(), focus);
+            WaypointerScreen.openFocused(services, focus);
         }
     }
 
     private void copy(String text, String statusKey) {
-        if (minecraft == null) return;
         boolean copied = SafeClipboard.set(text);
         status = Component.translatable(copied ? statusKey : "waypointer.common.copy_failed");
         statusColor = copied ? STATUS_OK : STATUS_ERROR;
@@ -299,23 +302,20 @@ public final class CatalogRouteInstallScreen extends Screen {
     }
 
     private void refreshInstallButton() {
-        if (installButton == null) return;
-        installButton.setMessage(GuiTokens.colored(installLabel(), GuiTokens.ACCENT));
+        installButton.setMessage(GuiTokens.colored(installLabel(), Theme.ACCENT));
         installButton.active = canInstall();
     }
 
     @Override
     public void extractRenderState(
             GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        graphics.fill(0, 0, width, height, 0x80000000);
-        graphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, SURFACE);
+        Surfaces.dialog(graphics, width, height, panelX, panelY, panelX + panelW, panelY + panelH);
 
         CatalogRoutePreview.Point hovered = null;
         CatalogRouteSummary summary = prepared != null ? prepared.summary() : tooNew;
         int top = panelY + PAD_OUTER;
         boolean statusShown = !status.getString().isBlank();
         int bottom = statusShown && summary != null ? statusY - GAP : footerY - GAP;
-        descriptionMaxScroll = 0;
         if (summary == null) {
             if (phase == Phase.LOADING) {
                 GuiTokens.drawPlaceholder(graphics, font, contentX, top, contentX + contentW, bottom,
@@ -327,9 +327,9 @@ public final class CatalogRouteInstallScreen extends Screen {
             }
         } else {
             int y = renderHeader(graphics, summary, top, mouseX, mouseY);
-            hovered = renderBody(graphics, summary, y, bottom, mouseX, mouseY);
+            hovered = renderBody(graphics, y, bottom, mouseX, mouseY);
             if (statusShown) {
-                graphics.text(font, GuiTokens.ellipsize(font, status.getString(), contentW),
+                graphics.text(font, TextFit.ellipsize(font, status.getString(), contentW),
                         contentX, statusY, statusColor, false);
             }
         }
@@ -354,7 +354,7 @@ public final class CatalogRouteInstallScreen extends Screen {
             CatalogRouteRowButton.drawMiningCult(graphics, font, pillX, y);
             CatalogRouteRowButton.miningCultTooltip(graphics, font, pillX, y, mouseX, mouseY);
         }
-        if ("unlisted".equals(summary.visibility())) {
+        if (summary.visibility() == CatalogPublishRequest.Visibility.UNLISTED) {
             String unlisted = Component.translatable("waypointer.screen.route_publish.visibility.unlisted").getString();
             int w = GuiTokens.chipWidth(font, unlisted);
             int chipX = right - chipsW - w;
@@ -365,16 +365,13 @@ public final class CatalogRouteInstallScreen extends Screen {
             }
             chipsW += w + GAP;
         }
-        Component title = GuiTokens.boldEllipsized(font, summary.title(), available - chipsW);
+        Component title = TextFit.boldEllipsized(font, summary.title(), available - chipsW);
         graphics.text(font, title, x, y, TEXT, false);
         y += LINE_H + 3;
-        CatalogRouteRowButton.drawZoneAndPublisher(graphics, font, summary, x, y, available, mouseX, mouseY);
+        detailText = CatalogDetailText.of(detailText, font, summary, available, descriptionWidth());
+        detailText.drawMeta(graphics, font, x, y, mouseX, mouseY);
         y += LINE_H + 1;
-        String facts = RouteCatalogScreen.detailFacts(summary);
-        String shownFacts = GuiTokens.ellipsize(font, facts, available);
-        graphics.text(font, shownFacts, x, y, TEXT_MUTED, false);
-        RouteCatalogScreen.dateTooltip(graphics, font, summary,
-                facts.equals(shownFacts) ? x + font.width(facts) : -1, y, mouseX, mouseY);
+        detailText.drawFacts(graphics, font, x, y, mouseX, mouseY);
         y = Math.max(y + LINE_H, iconTop + HEADER_ICON) + GAP;
         Component stateLine = tooNew != null && prepared == null
                 ? RouteCatalogScreen.requiresLine(tooNew.requiredModVersion())
@@ -383,28 +380,28 @@ public final class CatalogRouteInstallScreen extends Screen {
             boolean attention = prepared == null || RouteCatalogScreen.needsAttention(installState.action());
             y += GuiTokens.drawNotice(graphics, font, contentX, y, contentW,
                     attention ? Icons.Icon.WARNING : Icons.Icon.CHECK, stateLine,
-                    attention ? GuiTokens.WARNING : GuiTokens.SUCCESS, 2) + GAP;
+                    attention ? Theme.WARNING : Theme.SUCCESS, 2) + GAP;
         }
         return y;
     }
 
-    private CatalogRoutePreview.Point renderBody(GuiGraphicsExtractor graphics, CatalogRouteSummary summary,
+    private CatalogRoutePreview.Point renderBody(GuiGraphicsExtractor graphics,
                                                  int top, int bottom, int mouseX, int mouseY) {
         int right = contentX + contentW;
         CatalogRoutePreview.Point hovered = null;
         if (bottom - top < LINE_H) return null;
         if (contentW >= SIDE_BY_SIDE_W) {
             // An even split: the description column is as wide as the map, not squeezed beside it.
-            int mapRight = contentX + (contentW - GAP_SECTION) / 2;
+            int mapRight = mapRight();
             if (bottom - top >= 40) hovered = drawMap(graphics, contentX, top, mapRight, bottom, mouseX, mouseY);
-            drawDescription(graphics, summary, mapRight + GAP_SECTION, top, right, bottom);
+            drawDescription(graphics, mapRight + GAP_SECTION, top, right, bottom);
         } else {
             int mapH = Math.min(160, (bottom - top) * 55 / 100);
             if (mapH >= 40) {
                 hovered = drawMap(graphics, contentX, top, right, top + mapH, mouseX, mouseY);
                 top += mapH + GAP;
             }
-            drawDescription(graphics, summary, contentX, top, right, bottom);
+            drawDescription(graphics, contentX, top, right, bottom);
         }
         return hovered;
     }
@@ -416,8 +413,17 @@ public final class CatalogRouteInstallScreen extends Screen {
         return null;
     }
 
-    private void drawDescription(GuiGraphicsExtractor graphics, CatalogRouteSummary summary,
-                                 int x1, int y1, int x2, int y2) {
+    /** An even split: the description column is as wide as the map, not squeezed beside it. */
+    private int mapRight() {
+        return contentX + (contentW - GAP_SECTION) / 2;
+    }
+
+    private int descriptionWidth() {
+        int left = contentW >= SIDE_BY_SIDE_W ? mapRight() + GAP_SECTION : contentX;
+        return Math.max(1, contentX + contentW - left - GAP);
+    }
+
+    private void drawDescription(GuiGraphicsExtractor graphics, int x1, int y1, int x2, int y2) {
         graphics.text(font, Component.translatable("waypointer.screen.route_publish.field.description"),
                 x1, y1, TEXT_MUTED, false);
         y1 += LINE_H + 2;
@@ -427,41 +433,53 @@ public final class CatalogRouteInstallScreen extends Screen {
         descriptionX2 = x2;
         descriptionY2 = y1 + height;
         if (height < LINE_H) return;
-        String description = summary.description() == null ? "" : summary.description().strip();
-        Component body = description.isEmpty()
-                ? Component.translatable("waypointer.screen.route_catalog.description.empty")
-                : Component.literal(description);
-        List<FormattedCharSequence> lines = font.split(body, Math.max(1, x2 - x1 - GAP));
+        List<FormattedCharSequence> lines = detailText.description();
         int contentHeight = lines.size() * LINE_H;
-        descriptionMaxScroll = Math.max(0, contentHeight - height);
-        descriptionScroll = Math.min(descriptionScroll, descriptionMaxScroll);
+        descriptionScroll.setBounds(height, contentHeight);
+        int offset = descriptionScroll.offset();
         graphics.enableScissor(x1, y1, x2, y1 + height);
-        for (int i = descriptionScroll / LINE_H; i < lines.size(); i++) {
-            int lineY = y1 + i * LINE_H - descriptionScroll;
+        for (int i = offset / LINE_H; i < lines.size(); i++) {
+            int lineY = y1 + i * LINE_H - offset;
             if (lineY >= y1 + height) break;
-            graphics.text(font, lines.get(i), x1, lineY, description.isEmpty() ? TEXT_MUTED : TEXT_DIM, false);
+            graphics.text(font, lines.get(i), x1, lineY, detailText.descriptionEmpty() ? TEXT_MUTED : TEXT_DIM, false);
         }
         graphics.disableScissor();
-        int[] thumb = RouteCatalogScreen.dropdownThumb(height, contentHeight, descriptionScroll, descriptionMaxScroll);
-        if (thumb != null) {
-            graphics.fill(x2 - 2, y1 + thumb[0], x2, y1 + thumb[0] + thumb[1], TEXT_MUTED);
+        descriptionScroll.drawBar(graphics, x2, y1, height, false);
+    }
+
+    @Override
+    public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+        if (event.button() == InputCompat.MOUSE_BUTTON_LEFT
+                && descriptionScroll.pressBar(event.x(), event.y())) {
+            return true;
         }
+        return super.mouseClicked(event, doubleClick);
+    }
+
+    @Override
+    public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+        if (descriptionScroll.dragBar(event.y())) return true;
+        return super.mouseDragged(event, dragX, dragY);
+    }
+
+    @Override
+    public boolean mouseReleased(MouseButtonEvent event) {
+        if (descriptionScroll.releaseBar()) return true;
+        return super.mouseReleased(event);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (descriptionMaxScroll > 0 && mouseX >= descriptionX1 && mouseX < descriptionX2
+        if (descriptionScroll.canScroll() && mouseX >= descriptionX1 && mouseX < descriptionX2
                 && mouseY >= descriptionY1 && mouseY < descriptionY2) {
-            descriptionScroll = Math.clamp(descriptionScroll - (int) Math.round(scrollY * LINE_H * 2),
-                    0, descriptionMaxScroll);
+            descriptionScroll.scroll(scrollY, LINE_H * 2);
             return true;
         }
         return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
     }
 
-    private void runOnClient(Runnable action) {
-        Minecraft client = minecraft == null ? Minecraft.getInstance() : minecraft;
-        client.execute(action);
+    private static void runOnClient(Runnable action) {
+        Minecraft.getInstance().execute(action);
     }
 
     @Override
@@ -471,11 +489,8 @@ public final class CatalogRouteInstallScreen extends Screen {
 
     @Override
     public void removed() {
-        screenActive = false;
-        if (phase == Phase.LOADING) {
-            requested = false;
-            fetchGeneration++;
-        }
+        requests.deactivate();
+        if (phase == Phase.LOADING) requested = false;
         super.removed();
     }
 

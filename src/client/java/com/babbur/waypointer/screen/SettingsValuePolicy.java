@@ -23,6 +23,11 @@ final class SettingsValuePolicy {
         return options.getFirst().value();
     }
 
+    /** Whether a typed number equals the stored one, so retyping the same value is not a change. */
+    static boolean sameNumber(Object current, double value) {
+        return current instanceof Number number && Double.compare(number.doubleValue(), value) == 0;
+    }
+
     static Double acceptedNumberValue(Setting setting, String rawValue) {
         if (setting == null || rawValue == null || rawValue.isBlank()) return null;
         Double displayedValue = setting.numberDisplayValue();
@@ -30,8 +35,7 @@ final class SettingsValuePolicy {
             String normalized = rawValue.trim();
             String localizedDisplay = SettingsText.localizedValue(
                     setting, displayedValue).getString();
-            if (normalized.equalsIgnoreCase(localizedDisplay)
-                    || normalized.equalsIgnoreCase(setting.numberDisplayFallback())) {
+            if (normalized.equalsIgnoreCase(localizedDisplay)) {
                 return displayedValue;
             }
         }
@@ -41,9 +45,5 @@ final class SettingsValuePolicy {
         } catch (NumberFormatException ignored) {
             return null;
         }
-    }
-
-    static List<String> visiblePresetIds() {
-        return List.of("minimal", "default", "nothing");
     }
 }

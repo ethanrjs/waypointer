@@ -1,11 +1,24 @@
 package com.babbur.waypointer.crystal;
 
-import com.babbur.waypointer.config.WaypointerConfig;
+import java.util.function.Predicate;
 
 public final class CrystalHollowsDetectionPolicy {
     public static final int ARRIVAL_RADIUS = 5;
+    /** Two sightings of a multi-instance structure closer than this are the same instance. */
+    public static final double INSTANCE_DISTANCE = 60.0;
+    public static final double INSTANCE_DISTANCE_SQUARED = INSTANCE_DISTANCE * INSTANCE_DISTANCE;
+    /** How far a local sighting may be from a compass solution and still name or confirm it. */
+    public static final double TARGET_CONFIRM_DISTANCE = 80.0;
+    public static final double TARGET_CONFIRM_DISTANCE_SQUARED =
+            TARGET_CONFIRM_DISTANCE * TARGET_CONFIRM_DISTANCE;
 
     private CrystalHollowsDetectionPolicy() {}
+
+    /** True when two places of one structure are the same instance of it. */
+    public static boolean sameInstance(CrystalHollowsStructure structure,
+                                       CrystalHollowsPosition first, CrystalHollowsPosition second) {
+        return !structure.multiInstance() || first.distanceSquared(second) <= INSTANCE_DISTANCE_SQUARED;
+    }
 
     public static boolean shouldScanEntities(boolean detectionEnabled, int delayTicks) {
         return detectionEnabled && delayTicks <= 0;
@@ -23,9 +36,10 @@ public final class CrystalHollowsDetectionPolicy {
         return dx * dx + dy * dy + dz * dz <= ARRIVAL_RADIUS * ARRIVAL_RADIUS;
     }
 
-    public static boolean allows(WaypointerConfig config, StructureSighting sighting) {
+    /** {@code detectionEnabled} answers whether automatic detection is on for a structure id. */
+    public static boolean allows(Predicate<String> detectionEnabled, StructureSighting sighting) {
         return sighting.confidence() == SightingConfidence.MANUAL
                 || sighting.confidence() == SightingConfidence.COMPASS
-                || config.crystalHollowsDetectionEnabled(sighting.structure().id());
+                || detectionEnabled.test(sighting.structure().id());
     }
 }

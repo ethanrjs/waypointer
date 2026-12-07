@@ -1,7 +1,5 @@
 package com.babbur.waypointer.crystal;
 
-import com.babbur.waypointer.core.Waypoint;
-
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -82,25 +80,5 @@ public final class CrystalHollowsStructureZones {
             }
         }
         return best;
-    }
-
-    public static Waypoint toStructureLocal(Waypoint actual, CrystalHollowsPosition pivot) {
-        int[] local = toStructureLocalPrecise(actual.preciseX(), actual.preciseY(), actual.preciseZ(), pivot);
-        return actual.withPreciseSixteenths(local[0], local[1], local[2]);
-    }
-
-    public static Waypoint toWorld(Waypoint local, CrystalHollowsPosition pivot) {
-        return local.withPreciseSixteenths(
-                local.preciseX() + pivot.x() * Waypoint.PRECISE_SCALE,
-                local.preciseY() + pivot.y() * Waypoint.PRECISE_SCALE,
-                local.preciseZ() + pivot.z() * Waypoint.PRECISE_SCALE);
-    }
-
-    public static int[] toStructureLocalPrecise(int preciseX, int preciseY, int preciseZ,
-                                                CrystalHollowsPosition pivot) {
-        return new int[] {
-                preciseX - pivot.x() * Waypoint.PRECISE_SCALE,
-                preciseY - pivot.y() * Waypoint.PRECISE_SCALE,
-                preciseZ - pivot.z() * Waypoint.PRECISE_SCALE };
     }
 }

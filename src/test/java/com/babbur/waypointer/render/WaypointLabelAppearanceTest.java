@@ -3,7 +3,7 @@ package com.babbur.waypointer.render;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
-import com.babbur.waypointer.crystal.CompassMarkerState;
+import com.babbur.waypointer.crystal.CompassMarks;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -35,10 +35,7 @@ class WaypointLabelAppearanceTest {
 
     @Test void compassTargetKeepsOneDescriptiveLabelWithoutHidingUnrelatedWaypoints() throws Exception {
         var point = Waypoint.at(541, 122, 699);
-        var markTarget = CompassMarkerState.class
-                .getDeclaredMethod("markTarget", Waypoint.class);
-        markTarget.setAccessible(true);
-        markTarget.invoke(null, point);
+        CompassMarks.markTarget(point);
         var target = new WaypointRenderer.LabelCandidate();
         target.group = WaypointGroup.create("Temporary", "crystal_hollows");
         target.waypoint = point;
@@ -144,6 +141,27 @@ class WaypointLabelAppearanceTest {
         assertFalse(WaypointRenderer.hasNameRow(config, group, point));
     }
 
+    @Test void iconRunsCoverExactlyTheIconPixels() {
+        String custom = WaypointerConfig.CUSTOM_ICON_PREFIX + "110110011".repeat(WaypointerConfig.CUSTOM_ICON_SIZE);
+        for (String icon : new String[]{"DIAMOND", "CIRCLE", "SQUARE", "STAR", custom}) {
+            boolean[][] drawn = new boolean[9][9];
+            WaypointLabelAppearance.forEachIconRun(icon, (left, right, y) -> {
+                assertTrue(left < right, icon);
+                for (int x = left; x < right; x++) {
+                    assertFalse(drawn[y + 4][x + 4], icon + " draws a pixel twice");
+                    drawn[y + 4][x + 4] = true;
+                }
+            });
+            for (int y = -4; y <= 4; y++) {
+                for (int x = -4; x <= 4; x++) {
+                    assertEquals(WaypointLabelAppearance.iconPixel(icon, x, y), drawn[y + 4][x + 4],
+                            icon + " at " + x + "," + y);
+                }
+            }
+        }
+        WaypointLabelAppearance.forEachIconRun("NONE", (left, right, y) -> fail("no icon has no pixels"));
+    }
+
     @Test void touchingLabelsDoNotOverlapButIntersectingLabelsDo() {
         assertFalse(WaypointLabelAppearance.overlaps(0, 0, 10, 10, 10, 0, 20, 10));
         assertTrue(WaypointLabelAppearance.overlaps(0, 0, 10, 10, 9, 9, 20, 20));
@@ -193,10 +211,10 @@ class WaypointLabelAppearanceTest {
                 Waypoint.FLAG_SUBWAYPOINT, 0);
         group.add(main); group.add(child); group.add(main); group.add(main);
         group.setCurrentIndex(0);
-        assertEquals("sub", WaypointRenderer.labelRole(group, 1, child, WaypointRenderer.State.UPCOMING));
-        assertEquals("next", WaypointRenderer.labelRole(group, 2, main, WaypointRenderer.State.UPCOMING));
-        assertEquals("upcoming", WaypointRenderer.labelRole(group, 3, main, WaypointRenderer.State.UPCOMING));
-        assertEquals("completed", WaypointRenderer.labelRole(group, 0, main, WaypointRenderer.State.COMPLETED));
+        assertEquals("sub", WaypointRenderer.labelRole(group, 1, child, WaypointWorldRenderer.State.UPCOMING));
+        assertEquals("next", WaypointRenderer.labelRole(group, 2, main, WaypointWorldRenderer.State.UPCOMING));
+        assertEquals("upcoming", WaypointRenderer.labelRole(group, 3, main, WaypointWorldRenderer.State.UPCOMING));
+        assertEquals("completed", WaypointRenderer.labelRole(group, 0, main, WaypointWorldRenderer.State.COMPLETED));
     }
 
     @Test void rejectedLabelsDoNotBlockLaterLabelsAndAcceptedOrderStaysStable() {

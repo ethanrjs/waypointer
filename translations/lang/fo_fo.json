@@ -58,7 +58,6 @@
   "waypointer.screen.appearance.inherit": "Arva",
   "waypointer.screen.appearance.inherit.tooltip": "Sett her. Trýst fyri at nýta %1$s úr %2$s.",
   "waypointer.screen.appearance.reset": "Nullstilla útsjónd",
-  "waypointer.screen.appearance.reset.confirm": "Trýst aftur fyri at nullstilla",
   "waypointer.screen.appearance.editing": "Rættar: %s",
   "waypointer.screen.appearance.everywhere": "Allastaðni",
   "waypointer.screen.appearance.set_count": "%s sett",

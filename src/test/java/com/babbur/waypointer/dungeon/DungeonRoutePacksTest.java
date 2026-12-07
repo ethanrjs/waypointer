@@ -1,6 +1,7 @@
 package com.babbur.waypointer.dungeon;
 
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.CatalogRouteProvenance;
 import com.babbur.waypointer.core.RoutePack;
 import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
@@ -130,6 +131,28 @@ class DungeonRoutePacksTest {
     private static DungeonRoutePacks.Pack pack(ActiveGroupManager manager, String key) {
         return DungeonRoutePacks.list(manager.allGroups()).stream()
                 .filter(pack -> pack.key().equals(key)).findFirst().orElseThrow();
+    }
+
+    @Test
+    void aPackFromOneCatalogRouteKnowsItsSourceAndNewestVersion() {
+        WaypointGroup altar = room("a", "altar", NEW);
+        WaypointGroup beams = room("b", "creeper-beams", NEW);
+        altar.setCatalogProvenance(source("yPAjkYuxpeaBm1At9K2Row", 1, 0));
+        beams.setCatalogProvenance(source("yPAjkYuxpeaBm1At9K2Row", 2, 1));
+        DungeonRoutePacks.Pack pack = new DungeonRoutePacks.Pack("new", "FlameOfWar", List.of(altar, beams));
+        assertEquals("yPAjkYuxpeaBm1At9K2Row", pack.catalogSource().routeId());
+        assertEquals(2, pack.catalogSource().routeVersion());
+
+        WaypointGroup handMade = room("c", "pedestal", NEW);
+        assertNull(new DungeonRoutePacks.Pack("new", "Mixed", List.of(altar, handMade)).catalogSource(),
+                "a pack with routes from elsewhere has no single catalog source");
+        beams.setCatalogProvenance(source("zPAjkYuxpeaBm1At9K2Row", 1, 1));
+        assertNull(new DungeonRoutePacks.Pack("new", "Two", List.of(altar, beams)).catalogSource());
+    }
+
+    private static CatalogRouteProvenance source(String routeId, int version, int index) {
+        return new CatalogRouteProvenance("https://waypointermod.com/api/", routeId, version, 11,
+                "AAQpE3pI6xRuBtuAtLDwhyYf89Y5V22tAPpBQA57eLs", index, 2);
     }
 
     private static WaypointGroup room(String id, String room, RoutePack pack) {

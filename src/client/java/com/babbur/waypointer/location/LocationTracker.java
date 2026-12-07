@@ -1,73 +1,64 @@
 package com.babbur.waypointer.location;
 
 import com.babbur.waypointer.Waypointer;
-import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.Zone;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 
-import java.util.function.BooleanSupplier;
-
+/**
+ * Feeds the zone the player is in to the route manager: Hypixel's location packets, refined and
+ * backed up by the sidebar and tab list, and the private-world zone in singleplayer.
+ */
 public final class LocationTracker {
     private static LocationTracker installed;
+    /** The zone a singleplayer world counts as; a benchmark may stand in another one. */
+    private static volatile Zone singleplayerZone = Zone.PRIVATE_WORLD;
 
     private final ActiveGroupManager manager;
-    private final WaypointerConfig config;
-    private final BooleanSupplier hypixelApiLoaded;
-    private ZoneSource source;
+    private HypixelApiZoneSource source;
 
-    public LocationTracker(ActiveGroupManager manager, WaypointerConfig config) {
-        this(manager, config, () -> FabricLoader.getInstance().isModLoaded("hypixel-mod-api"));
-    }
-
-    LocationTracker(ActiveGroupManager manager, WaypointerConfig config, BooleanSupplier hypixelApiLoaded) {
+    public LocationTracker(ActiveGroupManager manager) {
         this.manager = manager;
-        this.config = config;
-        this.hypixelApiLoaded = hypixelApiLoaded;
     }
 
     public void install() {
         installed = this;
-        boolean hypixelApi = hypixelApiLoaded.getAsBoolean();
-        source = createSource(hypixelApi);
-        if (source instanceof HypixelApiZoneSource) {
-            Waypointer.LOGGER.info("Location: using Hypixel Mod API with scoreboard fallback");
-        } else {
-            Waypointer.LOGGER.info("Location: using scoreboard fallback (hypixel-mod-api missing)");
-        }
+        source = new HypixelApiZoneSource();
+        Waypointer.LOGGER.info("Location: using Hypixel Mod API with scoreboard fallback");
         source.register(manager::onZoneChanged);
         ClientTickEvents.END_CLIENT_TICK.register(this::detectPrivateWorld);
     }
 
-    static ZoneSource createSource(boolean hypixelApiLoaded) {
-        return hypixelApiLoaded ? new HypixelApiZoneSource() : new ScoreboardZoneResolver();
+    /** Makes singleplayer worlds count as {@code zone}, so a local benchmark sees that zone's routes. */
+    public static void overrideSingleplayerZone(Zone zone) {
+        singleplayerZone = zone == null ? Zone.PRIVATE_WORLD : zone;
     }
 
     private void detectPrivateWorld(Minecraft minecraft) {
-        Zone current = manager.currentZone();
+        Zone current = manager.locationZone();
         manager.onZoneChanged(zoneAfterPrivateWorldCheck(
-                current, minecraft.level != null, minecraft.getCurrentServer() != null));
+                current, minecraft.level != null, minecraft.getCurrentServer() != null,
+                source.isAwaitingWorld()));
     }
-
-    private static final Zone SINGLEPLAYER_ZONE = Zone.fromId(
-            System.getProperty("waypointer.test.singleplayerZone", Zone.PRIVATE_WORLD.id()));
 
     static Zone zoneAfterPrivateWorldCheck(Zone current, boolean worldLoaded, boolean remoteServer) {
-        if (!worldLoaded) return null;
-        if (!remoteServer) return SINGLEPLAYER_ZONE;
-        return Zone.PRIVATE_WORLD.equals(current) ? null : current;
+        return zoneAfterPrivateWorldCheck(current, worldLoaded, remoteServer, false);
     }
 
-    public ZoneSource source() {
-        return source;
+    /**
+     * {@code awaitingWorld}: a location packet arrived before the world it describes loaded. Its
+     * zone is kept meanwhile, since the source reports it only once.
+     */
+    static Zone zoneAfterPrivateWorldCheck(Zone current, boolean worldLoaded, boolean remoteServer,
+                                           boolean awaitingWorld) {
+        if (!worldLoaded) return remoteServer && awaitingWorld ? current : null;
+        if (!remoteServer) return singleplayerZone;
+        return Zone.PRIVATE_WORLD.equals(current) ? null : current;
     }
 
     public static String debugLine() {
         if (installed == null || installed.source == null) return "not installed";
-        return installed.source instanceof HypixelApiZoneSource api ? api.detectionState()
-                : installed.source instanceof ScoreboardZoneResolver sidebar ? sidebar.detectionState()
-                : installed.source.getClass().getSimpleName();
+        return installed.source.detectionState();
     }
 }

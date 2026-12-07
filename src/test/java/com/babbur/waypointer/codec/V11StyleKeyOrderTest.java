@@ -36,7 +36,7 @@ class V11StyleKeyOrderTest {
     @Test
     void installsTheCatalogRoutesThatWereRejected() throws Exception {
         List<String> lines = Files.readAllLines(
-                Path.of("src/test/resources/fixtures/v11-catalog-style-key-order-routes.txt"), StandardCharsets.UTF_8);
+                Path.of(System.getProperty("waypointer.projectDir", "."), "src/test/resources/fixtures/v11-catalog-style-key-order-routes.txt"), StandardCharsets.UTF_8);
         assertEquals(CATALOG_WAYPOINTS.size(), lines.size());
         for (String line : lines) {
             String[] parts = line.split("\t", 2);
@@ -147,7 +147,7 @@ class V11StyleKeyOrderTest {
 
     private static WaypointGroup catalogRoute(String id) throws Exception {
         for (String line : Files.readAllLines(
-                Path.of("src/test/resources/fixtures/v11-catalog-style-key-order-routes.txt"), StandardCharsets.UTF_8)) {
+                Path.of(System.getProperty("waypointer.projectDir", "."), "src/test/resources/fixtures/v11-catalog-style-key-order-routes.txt"), StandardCharsets.UTF_8)) {
             if (line.startsWith(id + "\t")) return V11Codec.decode(line.substring(id.length() + 1)).groups().getFirst();
         }
         throw new AssertionError(id);

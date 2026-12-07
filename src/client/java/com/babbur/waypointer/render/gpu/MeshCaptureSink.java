@@ -34,6 +34,8 @@ public final class MeshCaptureSink implements GeometrySink {
         private final MeshBuilder ungrouped;
         private final Map<Object, MeshBuilder> groups = new IdentityHashMap<>();
         private boolean staticsDirty;
+        /** The consumer geometry for this bucket is emitted into, made on first use. */
+        private Switching consumer;
 
         Pair(MeshLayout layout, MeshTopology topology) {
             this.layout = layout;
@@ -44,7 +46,12 @@ public final class MeshCaptureSink implements GeometrySink {
         }
 
         private MeshBuilder group(Object group) {
-            return groups.computeIfAbsent(group, g -> new MeshBuilder(layout, topology));
+            MeshBuilder builder = groups.get(group);
+            if (builder == null) {
+                builder = new MeshBuilder(layout, topology);
+                groups.put(group, builder);
+            }
+            return builder;
         }
 
         private void close() {
@@ -61,9 +68,22 @@ public final class MeshCaptureSink implements GeometrySink {
     private final Map<MeshBucket, Pair> buckets = new LinkedHashMap<>();
     private boolean rebuildAll = true;
     private Set<?> rebuildGroups = Set.of();
+    private final Set<Object> liveScratch = Collections.newSetFromMap(new IdentityHashMap<>());
     private Object currentGroup;
     private boolean inDynamicScope;
     private long groupRebuilds;
+
+    private static final VertexConsumer DISCARD = new VertexConsumer() {
+        @Override public VertexConsumer addVertex(float x, float y, float z) { return this; }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
+        @Override public VertexConsumer setColor(int argb) { return this; }
+        @Override public VertexConsumer setUv(float u, float v) { return this; }
+        public VertexConsumer setUv3(float u, float v) { return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
+        @Override public VertexConsumer setLineWidth(float width) { return this; }
+    };
 
     public MeshCaptureSink(OverlayPipelines pipelines, PoseStack poseStack) {
         this.pipelines = Objects.requireNonNull(pipelines, "pipelines");
@@ -87,7 +107,8 @@ public final class MeshCaptureSink implements GeometrySink {
         inDynamicScope = false;
         Set<Object> liveSet = null;
         if (live != null) {
-            liveSet = Collections.newSetFromMap(new IdentityHashMap<>());
+            liveSet = liveScratch;
+            liveSet.clear();
             liveSet.addAll(live);
         }
         for (Pair pair : buckets.values()) {
@@ -109,6 +130,7 @@ public final class MeshCaptureSink implements GeometrySink {
                 }
             }
         }
+        liveScratch.clear();
     }
 
     public Map<MeshBucket, Pair> buckets() {
@@ -148,7 +170,9 @@ public final class MeshCaptureSink implements GeometrySink {
             return false;
         }
         Pair pair = buckets.computeIfAbsent(bucket, this::newPair);
-        geometry.emit(new Switching(pair), poseStack);
+        if (pair.consumer == null) pair.consumer = new Switching(pair);
+        pair.consumer.current = DISCARD;
+        geometry.emit(pair.consumer, poseStack);
         return true;
     }
 
@@ -204,6 +228,8 @@ public final class MeshCaptureSink implements GeometrySink {
         private final Pair pair;
 
         private final Vector3f transformed = new Vector3f();
+        /** Where the vertex being written goes, chosen once per vertex in {@code addVertex}. */
+        private VertexConsumer current = DISCARD;
 
         Switching(Pair pair) {
             this.pair = pair;
@@ -222,36 +248,29 @@ public final class MeshCaptureSink implements GeometrySink {
             return pair.group(group);
         }
 
-        @Override public VertexConsumer addVertex(float x, float y, float z) { target().addVertex(x, y, z); return this; }
+        @Override public VertexConsumer addVertex(float x, float y, float z) {
+            current = target();
+            current.addVertex(x, y, z);
+            return this;
+        }
         @Override public VertexConsumer addVertex(Matrix4fc pose, float x, float y, float z) {
             pose.transformPosition(x, y, z, transformed);
-            target().addVertex(transformed.x, transformed.y, transformed.z);
+            current = target();
+            current.addVertex(transformed.x, transformed.y, transformed.z);
             return this;
         }
         @Override public VertexConsumer setNormal(PoseStack.Pose pose, float x, float y, float z) {
             pose.transformNormal(x, y, z, transformed);
-            target().setNormal(transformed.x, transformed.y, transformed.z);
+            current.setNormal(transformed.x, transformed.y, transformed.z);
             return this;
         }
-        @Override public VertexConsumer setColor(int r, int g, int b, int a) { target().setColor(r, g, b, a); return this; }
-        @Override public VertexConsumer setColor(int argb) { target().setColor(argb); return this; }
-        @Override public VertexConsumer setUv(float u, float v) { target().setUv(u, v); return this; }
+        @Override public VertexConsumer setColor(int r, int g, int b, int a) { current.setColor(r, g, b, a); return this; }
+        @Override public VertexConsumer setColor(int argb) { current.setColor(argb); return this; }
+        @Override public VertexConsumer setUv(float u, float v) { current.setUv(u, v); return this; }
         public VertexConsumer setUv3(float u, float v) { return this; }
-        @Override public VertexConsumer setUv1(int u, int v) { target().setUv1(u, v); return this; }
-        @Override public VertexConsumer setUv2(int u, int v) { target().setUv2(u, v); return this; }
-        @Override public VertexConsumer setNormal(float x, float y, float z) { target().setNormal(x, y, z); return this; }
-        @Override public VertexConsumer setLineWidth(float width) { target().setLineWidth(width); return this; }
+        @Override public VertexConsumer setUv1(int u, int v) { current.setUv1(u, v); return this; }
+        @Override public VertexConsumer setUv2(int u, int v) { current.setUv2(u, v); return this; }
+        @Override public VertexConsumer setNormal(float x, float y, float z) { current.setNormal(x, y, z); return this; }
+        @Override public VertexConsumer setLineWidth(float width) { current.setLineWidth(width); return this; }
     }
-
-    private static final VertexConsumer DISCARD = new VertexConsumer() {
-        @Override public VertexConsumer addVertex(float x, float y, float z) { return this; }
-        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return this; }
-        @Override public VertexConsumer setColor(int argb) { return this; }
-        @Override public VertexConsumer setUv(float u, float v) { return this; }
-        public VertexConsumer setUv3(float u, float v) { return this; }
-        @Override public VertexConsumer setUv1(int u, int v) { return this; }
-        @Override public VertexConsumer setUv2(int u, int v) { return this; }
-        @Override public VertexConsumer setNormal(float x, float y, float z) { return this; }
-        @Override public VertexConsumer setLineWidth(float width) { return this; }
-    };
 }

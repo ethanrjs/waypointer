@@ -9,25 +9,25 @@ import static org.junit.jupiter.api.Assertions.*;
 class GradientColorizerTest {
 
     @Test
-    void hslToRgb_pureRed() {
+    void hslToRgbPureRed() {
         int rgb = GradientColorizer.hslToRgb(0f, 1f, 0.5f);
         assertEquals(0xFF0000, rgb);
     }
 
     @Test
-    void hslToRgb_pureGreen() {
+    void hslToRgbPureGreen() {
         int rgb = GradientColorizer.hslToRgb(120f, 1f, 0.5f);
         assertEquals(0x00FF00, rgb);
     }
 
     @Test
-    void hslToRgb_pureBlue() {
+    void hslToRgbPureBlue() {
         int rgb = GradientColorizer.hslToRgb(240f, 1f, 0.5f);
         assertEquals(0x0000FF, rgb);
     }
 
     @Test
-    void apply_singleWaypointUsesStartHue() {
+    void applySingleWaypointUsesStartHue() {
         WaypointGroup g = WaypointGroup.create("one", "z");
         g.add(Waypoint.at(0, 0, 0));
         int rgb = g.get(0).color();
@@ -37,7 +37,7 @@ class GradientColorizerTest {
     }
 
     @Test
-    void apply_skipsLockedEntries() {
+    void applySkipsLockedEntries() {
         WaypointGroup g = WaypointGroup.create("g", "z");
         int sentinel = 0x123456;
         g.add(Waypoint.at(0, 0, 0).withColor(sentinel).withFlags(Waypoint.FLAG_LOCKED_COLOR));
@@ -47,7 +47,7 @@ class GradientColorizerTest {
     }
 
     @Test
-    void apply_spreadsColorsMonotonicallyInHue() {
+    void applySpreadsColorsMonotonicallyInHue() {
         WaypointGroup g = WaypointGroup.create("g", "z");
         for (int i = 0; i < 5; i++) g.add(Waypoint.at(i, 0, 0));
         int firstR = (g.get(0).color() >> 16) & 0xFF;
@@ -78,7 +78,7 @@ class GradientColorizerTest {
     }
 
     @Test
-    void reorder_recomputesGradient() {
+    void reorderRecomputesGradient() {
         WaypointGroup g = WaypointGroup.create("g", "z");
         for (int i = 0; i < 4; i++) g.add(Waypoint.at(i, 0, 0));
 
@@ -94,7 +94,7 @@ class GradientColorizerTest {
     }
 
     @Test
-    void manualMode_doesNotRecolorOnReorder() {
+    void manualModeDoesNotRecolorOnReorder() {
         WaypointGroup g = WaypointGroup.create("g", "z");
         g.add(Waypoint.at(0, 0, 0).withColor(0xAABBCC));
         g.add(Waypoint.at(1, 0, 0).withColor(0x112233));

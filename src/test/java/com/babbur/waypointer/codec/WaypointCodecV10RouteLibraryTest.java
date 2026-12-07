@@ -71,7 +71,7 @@ class WaypointCodecV10RouteLibraryTest {
         assertTrue(installed.collapsed());
         assertEquals(2, target.groupIdsInFolder(installed.id()).size());
 
-        assertTrue(WaypointCodec.isValidCodec(encoded));
+        assertTrue(ShareCodes.decodesToWaypoints(encoded));
         CodecScanner.Match match = CodecScanner.scan("take this " + encoded + "!").getFirst();
         assertTrue(match.valid());
         assertEquals(UniversalShareCodec.Type.WAYPOINTS, match.type());

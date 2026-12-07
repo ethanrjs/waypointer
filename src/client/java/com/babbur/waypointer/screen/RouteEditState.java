@@ -1,9 +1,14 @@
 package com.babbur.waypointer.screen;
 
-import com.babbur.waypointer.core.*;
+import com.babbur.waypointer.core.Waypoint;
+import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.WaypointPaint;
+import com.babbur.waypointer.core.WaypointStyle;
+
 import java.util.List;
 import java.util.stream.IntStream;
 
+/** Everything the route editor can change about a route, for undo and redo. */
 record RouteEditState(String name, String zoneId, boolean enabled, WaypointGroup.LoadMode loadMode,
                       WaypointGroup.GradientMode gradientMode, int staticColor,
                       int startColor, int endColor, double radius, WaypointGroup.RadiusSource radiusSource,

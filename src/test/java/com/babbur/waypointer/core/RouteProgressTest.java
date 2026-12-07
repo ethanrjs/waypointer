@@ -15,16 +15,16 @@ class RouteProgressTest {
     }
 
     @Test
-    void summaryReportsCompletedMainWaypointsAndPercent() {
+    void snapshotCountsCompletedMainWaypointsAndPercent() {
         WaypointGroup group = route();
 
-        assertEquals("0/4 0.0%", RouteProgress.summary(group));
+        assertProgress(0, 4, group);
 
         group.advancePast(1);
-        assertEquals("2/4 50.0%", RouteProgress.summary(group));
+        assertProgress(2, 4, group);
 
         group.advancePast(3);
-        assertEquals("complete", RouteProgress.summary(group));
+        assertTrue(RouteProgress.snapshot(group).complete);
     }
 
     @Test
@@ -34,7 +34,7 @@ class RouteProgressTest {
 
         group.advancePast(1);
 
-        assertEquals("2/4 50.0%", RouteProgress.summary(group));
+        assertProgress(2, 4, group);
     }
 
     @Test
@@ -44,7 +44,7 @@ class RouteProgressTest {
 
         group.markStaticWaypointReached(2);
 
-        assertEquals("1/4 25.0%", RouteProgress.summary(group));
+        assertProgress(1, 4, group);
     }
 
     @Test
@@ -52,10 +52,17 @@ class RouteProgressTest {
         WaypointGroup group = route();
 
         assertTrue(group.setWaypointDisabled(1, true));
-        assertEquals("0/3 0.0%", RouteProgress.summary(group));
+        assertProgress(0, 3, group);
 
         group.advancePast(0);
         assertEquals(2, group.currentIndex());
-        assertEquals("1/3 33.3%", RouteProgress.summary(group));
+        assertProgress(1, 3, group);
+    }
+
+    private static void assertProgress(int completed, int total, WaypointGroup group) {
+        RouteProgress.Snapshot snapshot = RouteProgress.snapshot(group);
+        assertEquals(completed, snapshot.completed);
+        assertEquals(total, snapshot.total);
+        assertEquals(completed * 100.0 / total, snapshot.percentComplete, 1e-9);
     }
 }

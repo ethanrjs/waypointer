@@ -44,7 +44,8 @@ final class TranslationCatalogValidator {
 
         Map<String, String> translated = parse(bytes, locale);
         for (Map.Entry<String, String> value : translated.entrySet()) {
-            String englishValue = english.get(value.getKey());
+            // A plural form English does not have (few, two, ...) is checked against its .many key.
+            String englishValue = english.get(PluralRules.englishKeyFor(value.getKey(), english.keySet()));
             if (englishValue == null) throw new IOException("Locale contains an unknown key: " + value.getKey());
             if (!placeholderSignature(englishValue).equals(placeholderSignature(value.getValue()))) {
                 throw new IOException("Locale changes placeholders for key: " + value.getKey());

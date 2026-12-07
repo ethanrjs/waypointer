@@ -49,10 +49,10 @@ class DungeonStepTriggerTest {
         Blocks blocks = new Blocks();
         Set<ProximityTracker.MineTarget> observed = new HashSet<>();
         Set<ProximityTracker.MineTarget> live = new HashSet<>();
-        assertFalse(ProximityTracker.updateMinedStepProgress(group, blocks, observed, live));
+        assertFalse(ProximityTracker.updateMinedStepProgress(group, blocks, live));
 
         blocks.states.put(8, ProximityTracker.MINE_BLOCK_AIR);
-        assertTrue(ProximityTracker.updateMinedStepProgress(group, blocks, observed, live));
+        assertTrue(ProximityTracker.updateMinedStepProgress(group, blocks, live));
         assertTrue(group.isStepMemberDone(2));
         assertEquals(3, group.currentIndex());
     }
@@ -62,8 +62,7 @@ class DungeonStepTriggerTest {
         WaypointGroup group = route(MINE, CHEST | SUB);
         Blocks blocks = new Blocks();
         blocks.states.put(0, ProximityTracker.MINE_BLOCK_AIR);
-        assertTrue(ProximityTracker.updateMinedStepProgress(
-                group, blocks, new HashSet<>(), new HashSet<>()));
+        assertTrue(ProximityTracker.updateMinedStepProgress(group, blocks, new HashSet<>()));
         assertEquals(1, group.currentIndex());
     }
 
@@ -72,8 +71,7 @@ class DungeonStepTriggerTest {
         WaypointGroup group = route(MINE, MINE | SUB, MINE | SUB, CHEST | SUB);
         Blocks blocks = new Blocks();
         blocks.states.put(8, ProximityTracker.MINE_BLOCK_AIR);
-        assertTrue(ProximityTracker.updateMinedStepProgress(
-                group, blocks, new HashSet<>(), new HashSet<>()));
+        assertTrue(ProximityTracker.updateMinedStepProgress(group, blocks, new HashSet<>()));
         assertEquals(3, group.currentIndex());
     }
 

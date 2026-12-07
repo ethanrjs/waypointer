@@ -209,7 +209,22 @@ class CatalogPublishFormModelTest {
         assertFalse(CatalogPublishFormModel.descriptionLengthValid("😀".repeat(501)));
         assertEquals(500, CatalogPublishFormModel.normalizeDescriptionInput(
                 "😀".repeat(501)).codePointCount(0, 1000));
-        assertEquals(0, CatalogPublishFormModel.descriptionCharactersRemaining(
-                "😀".repeat(500)));
+        assertTrue(CatalogPublishFormModel.descriptionLengthValid("  1234567890  "));
+        assertFalse(CatalogPublishFormModel.descriptionLengthValid(null));
+        assertEquals("line one\nline two",
+                CatalogPublishFormModel.normalizeDescriptionInput("line one\r\nline two"));
+        assertEquals("ab", CatalogPublishFormModel.normalizeDescriptionInput("a\uD83Db"));
+    }
+
+    @Test
+    void theDescriptionBoxLimitNeverAllowsMoreThanTheMaximumCodePoints() {
+        assertEquals(500, CatalogPublishFormModel.descriptionBoxLimit(""));
+        assertEquals(500, CatalogPublishFormModel.descriptionBoxLimit("x".repeat(120)));
+        String emoji = "😀".repeat(300);
+        int limit = CatalogPublishFormModel.descriptionBoxLimit(emoji);
+        assertEquals(emoji.length() + 200, limit);
+        String filled = emoji + "x".repeat(limit - emoji.length());
+        assertEquals(500, filled.codePointCount(0, filled.length()));
+        assertEquals(1000, CatalogPublishFormModel.descriptionBoxLimit("😀".repeat(500)));
     }
 }

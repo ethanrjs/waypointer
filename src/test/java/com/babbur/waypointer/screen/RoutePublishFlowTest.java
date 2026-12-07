@@ -3,8 +3,10 @@ package com.babbur.waypointer.screen;
 import com.babbur.waypointer.catalog.CatalogApiExceptions;
 import com.babbur.waypointer.catalog.CatalogPublishResult;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
+import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.io.IOException;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.TimeoutException;
@@ -165,13 +167,13 @@ class RoutePublishFlowTest {
     private static CatalogPublishSession.Snapshot snapshot(
             CatalogPublishSession.Phase phase, Throwable failure, CatalogPublishResult result) {
         return new CatalogPublishSession.Snapshot(phase, null, result, result == null ? null : "WP:x",
-                failure, false, false, phase == AWAITING_REVIEW, 1);
+                failure, false, false, false, phase == AWAITING_REVIEW, 1);
     }
 
     private static CatalogPublishResult result() {
         return new CatalogPublishResult(new CatalogRouteSummary(
                 "AAAAAAAAAAAAAAAAAAAAAA", "Route", "Description", "Tester", "", false,
-                "public", "hub", "Hub", 1, 1, 9, 1,
-                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA"), "manage-token");
+                CatalogPublishRequest.Visibility.PUBLIC, "hub", "Hub", 1, 1, 9, 1,
+                0, "", "", "/r/AAAAAAAAAAAAAAAAAAAAAA", List.of(), "", "", false));
     }
 }

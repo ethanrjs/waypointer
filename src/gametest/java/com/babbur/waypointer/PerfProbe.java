@@ -4,12 +4,15 @@ import com.babbur.waypointer.compat.MinecraftCompat;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.Zone;
+import com.babbur.waypointer.location.LocationTracker;
 import com.babbur.waypointer.render.RenderCost;
 import com.babbur.waypointer.render.gpu.OverlayRenderer;
 import com.babbur.waypointer.screen.GroupEditScreen;
 import com.babbur.waypointer.screen.PreviewProbeScreen;
 import com.babbur.waypointer.screen.WaypointerScreen;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
 import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
@@ -25,8 +28,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.function.Consumer;
 
+/** Frame-time probe over a copied user config; runs only with -PperfProbe (see build.gradle). */
 @SuppressWarnings("UnstableApiUsage")
-final class PerfProbe {
+public final class PerfProbe implements FabricClientGameTest {
     private static final int FRAMES = 1500;
     private static final long[] frameNanos = new long[FRAMES + 1];
     private static final int[] frameDraws = new int[FRAMES + 1];
@@ -35,9 +39,20 @@ final class PerfProbe {
     private static volatile int recorded = -1;
     private static volatile boolean moving;
 
-    private PerfProbe() {}
+    @Override
+    public void runTest(ClientGameTestContext context) {
+        if (!TestModes.requested(TestModes.PERF_PROBE)) return;
+        // The singleplayer world stands in for the Crystal Hollows, so its routes are the ones drawn.
+        LocationTracker.overrideSingleplayerZone(Zone.fromId("crystal_hollows"));
+        try (TestSingleplayerContext world = context.worldBuilder().create()) {
+            GameTestCompat.waitForChunksRender(world);
+            run(context, world);
+        } finally {
+            LocationTracker.overrideSingleplayerZone(null);
+        }
+    }
 
-    static void run(ClientGameTestContext context, TestSingleplayerContext world) {
+    private static void run(ClientGameTestContext context, TestSingleplayerContext world) {
         LevelRenderEvents.END_MAIN.register(renderContext -> {
             int index = recorded;
             if (index >= 0 && index <= FRAMES) {
@@ -55,9 +70,9 @@ final class PerfProbe {
             client.player.setPos(484 + Math.cos(angle) * 24, 88, 271 + Math.sin(angle) * 24);
             client.player.setYRot((float) Math.toDegrees(angle));
         });
-        context.waitFor(client -> client.player != null && WaypointerClient.api() != null
-                && WaypointerClient.api().currentZone() != null
-                && "crystal_hollows".equals(WaypointerClient.api().currentZone().id()), 600);
+        context.waitFor(client -> client.player != null && GameTestServices.live().api() != null
+                && GameTestServices.live().api().currentZone() != null
+                && "crystal_hollows".equals(GameTestServices.live().api().currentZone().id()), 600);
         world.getServer().runCommand("gamemode spectator @a");
         world.getServer().runCommand("tp @a 484 88 271 0 10");
         context.runOnClient(client -> {
@@ -70,7 +85,7 @@ final class PerfProbe {
         context.waitForScreen(null);
 
         List<String> report = new ArrayList<>();
-        ActiveGroupManager manager = WaypointerClient.manager();
+        ActiveGroupManager manager = GameTestServices.live().manager();
         WaypointGroup coal = context.computeOnClient(client -> manager.allGroups().stream()
                 .filter(group -> group.name().startsWith("#1 Coal Miner"))
                 .findFirst().orElse(null));
@@ -85,15 +100,15 @@ final class PerfProbe {
         change(context, manager, groups -> enabled.forEach(group -> group.setEnabled(true)));
         report.add(measure(context, "library as-is"));
         context.takeScreenshot("probe-library");
-        context.runOnClient(client -> WaypointerClient.config().setCrystalHollowsMinimap(false));
+        context.runOnClient(client -> GameTestServices.live().config().setCrystalHollowsMinimap(false));
         report.add(measure(context, "library as-is, minimap off"));
         moving = true;
         report.add(measure(context, "library, camera moving"));
         moving = false;
         world.getServer().runCommand("tp @a 484 88 271 0 10");
         context.waitTicks(10);
-        context.runOnClient(client -> WaypointerClient.config().setCrystalHollowsMinimap(true));
-        WaypointerConfig config = context.computeOnClient(client -> WaypointerClient.config());
+        context.runOnClient(client -> GameTestServices.live().config().setCrystalHollowsMinimap(true));
+        WaypointerConfig config = context.computeOnClient(client -> GameTestServices.live().config());
         WaypointerConfig.BeaconBeamMode beams = config.beaconBeamMode();
         context.runOnClient(client -> config.setBeaconBeamMode(WaypointerConfig.BeaconBeamMode.ALL_VISIBLE));
         report.add(measure(context, "library, all beams on"));
@@ -115,9 +130,9 @@ final class PerfProbe {
         if (coal != null) {
             change(context, manager, groups -> coal.setLoadMode(WaypointGroup.LoadMode.STATIC));
             report.add(measure(context, "coal route static"));
-            context.runOnClient(client -> WaypointerClient.config().setShowLabels(false));
+            context.runOnClient(client -> GameTestServices.live().config().setShowLabels(false));
             report.add(measure(context, "coal route static, labels off"));
-            context.runOnClient(client -> WaypointerClient.config().setShowLabels(true));
+            context.runOnClient(client -> GameTestServices.live().config().setShowLabels(true));
             change(context, manager, groups -> coal.setLoadMode(WaypointGroup.LoadMode.SEQUENCE));
         }
         List<WaypointGroup> sequenced = context.computeOnClient(client -> manager.allGroups().stream()
@@ -139,17 +154,17 @@ final class PerfProbe {
         }
         if (coal != null) {
             context.runOnClient(client -> MinecraftCompat.setScreen(client,
-                    new GroupEditScreen(null, manager, WaypointerClient.config(), coal)));
+                    new GroupEditScreen(null, GameTestServices.of(manager, GameTestServices.live().config()), coal)));
             context.waitTicks(10);
             report.add(measure(context, "route editor, coal route"));
         }
-        context.runOnClient(client -> WaypointerScreen.open(manager, WaypointerClient.config()));
+        context.runOnClient(client -> WaypointerScreen.open(GameTestServices.of(manager, GameTestServices.live().config())));
         context.waitTicks(10);
         report.add(measure(context, "route hub open"));
         context.runOnClient(client -> MinecraftCompat.setScreen(client, null));
 
         try {
-            Path out = Path.of(System.getProperty("waypointer.test.perfProbe"), "frames.txt");
+            Path out = TestModes.reportDirectory(TestModes.PERF_PROBE).resolve("frames.txt");
             Files.write(out, report, StandardCharsets.UTF_8);
         } catch (IOException failure) {
             throw new AssertionError(failure);

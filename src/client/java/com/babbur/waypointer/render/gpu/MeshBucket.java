@@ -7,19 +7,17 @@ import java.util.Objects;
 public record MeshBucket(Kind kind, boolean depthTested, Identifier texture) {
 
     public enum Kind {
-        BEAM(MeshTopology.QUADS, true, true),
-        PAINTED(MeshTopology.QUADS, true, true),
-        QUADS(MeshTopology.QUADS, false, true),
-        LINES(MeshTopology.LINES, false, true);
+        BEAM(MeshTopology.QUADS, true),
+        PAINTED(MeshTopology.QUADS, true),
+        QUADS(MeshTopology.QUADS, false),
+        LINES(MeshTopology.LINES, false);
 
         private final MeshTopology topology;
         private final boolean textured;
-        private final boolean sorted;
 
-        Kind(MeshTopology topology, boolean textured, boolean sorted) {
+        Kind(MeshTopology topology, boolean textured) {
             this.topology = topology;
             this.textured = textured;
-            this.sorted = sorted;
         }
 
         public MeshTopology topology() {
@@ -28,10 +26,6 @@ public record MeshBucket(Kind kind, boolean depthTested, Identifier texture) {
 
         public boolean textured() {
             return textured;
-        }
-
-        public boolean sorted() {
-            return sorted;
         }
     }
 
@@ -55,10 +49,6 @@ public record MeshBucket(Kind kind, boolean depthTested, Identifier texture) {
 
     public MeshTopology topology() {
         return kind.topology();
-    }
-
-    public boolean sorted() {
-        return kind.sorted();
     }
 
     public int drawOrder() {

@@ -2,7 +2,6 @@ package com.babbur.waypointer.core;
 
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -36,8 +35,6 @@ class WaypointGroupInvariantTest {
 
     private record Op(String label, K kind, int arg, Consumer<WaypointGroup> act) {}
 
-    private static final Field ACTIVE_PARENT = field("activeSubwaypointParentIndex");
-    private static final Field STATIC_REACHED = field("staticReached");
     private static final Map<String, String> VIOLATIONS = new LinkedHashMap<>();
     private static int counter;
     private static boolean lastRetreatReportedHonestly;
@@ -515,30 +512,12 @@ class WaypointGroupInvariantTest {
         return false;
     }
 
-    private static Field field(String name) {
-        try {
-            Field f = WaypointGroup.class.getDeclaredField(name);
-            f.setAccessible(true);
-            return f;
-        } catch (NoSuchFieldException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
     private static int rawActiveParent(WaypointGroup g) {
-        try {
-            return ACTIVE_PARENT.getInt(g);
-        } catch (IllegalAccessException e) {
-            throw new IllegalStateException(e);
-        }
+        return g.rawActiveSubwaypointParentIndex();
     }
 
     private static boolean[] staticReached(WaypointGroup g) {
-        try {
-            return (boolean[]) STATIC_REACHED.get(g);
-        } catch (IllegalAccessException e) {
-            throw new IllegalStateException(e);
-        }
+        return g.staticReachedFlags();
     }
 
     @Test

@@ -61,7 +61,7 @@ class DungeonRoomDataTest {
     }
 
     @Test
-    void bundledCatalogKeepsRoomsWhoseTypeIsNotRecognized() {
-        assertNotNull(DungeonRoomData.entry("trinity"));
+    void bundledRareRoomsKeepTheirType() {
+        assertEquals(DungeonRoomType.RARE, DungeonRoomData.entry("trinity").type());
     }
 }

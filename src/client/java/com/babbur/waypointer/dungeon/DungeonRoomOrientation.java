@@ -49,6 +49,52 @@ final class DungeonRoomOrientation {
         return DungeonMapMath.physicalCorner(direction, minSegX, minSegZ, maxSegX, maxSegZ);
     }
 
+    /**
+     * The corner a room is laid out from when it faces {@code direction}. The detected direction
+     * keeps the corner its marker was found at: an L-shaped room's marker can sit on a segment
+     * corner that is not a corner of the room's bounding box. Any other direction uses the
+     * bounding box corner, unless no segment reaches it (the empty quarter of an L), where the
+     * segment holding the detected corner gives its own.
+     */
+    static int[] cornerForDirection(
+            Direction direction,
+            List<Long> segments,
+            Direction detectedDirection,
+            int detectedX,
+            int detectedZ) {
+        if (direction == detectedDirection) {
+            return new int[] { detectedX, detectedZ };
+        }
+        int[] box = physicalCornerForSegments(direction, segments, detectedX, detectedZ);
+        if (segments == null || segmentWithCorner(direction, segments, box[0], box[1]) != null) {
+            return box;
+        }
+        Long anchor = segmentWithCorner(detectedDirection, segments, detectedX, detectedZ);
+        return anchor == null ? box : componentCorner(direction, anchor);
+    }
+
+    private static Long segmentWithCorner(Direction direction, List<Long> segments, int x, int z) {
+        for (Long segment : segments) {
+            if (segment == null) continue;
+            int[] corner = componentCorner(direction, segment);
+            if (corner[0] == x && corner[1] == z) return segment;
+        }
+        return null;
+    }
+
+    /** Whether the chunk holds a corner one of the segments could carry its marker on. */
+    static boolean hasMarkerCornerInChunk(Iterable<Long> segments, int chunkX, int chunkZ) {
+        if (segments == null) return false;
+        for (Long segment : segments) {
+            if (segment == null) continue;
+            for (Direction candidate : Direction.values()) {
+                int[] corner = componentCorner(candidate, segment);
+                if (corner[0] >> 4 == chunkX && corner[1] >> 4 == chunkZ) return true;
+            }
+        }
+        return false;
+    }
+
     static Direction detectDirectionFromRoomMarker(
             List<Long> segments,
             int markerY,
@@ -114,6 +160,13 @@ final class DungeonRoomOrientation {
             maxZ = Math.max(maxZ, z);
         }
 
+        // A corner that is not loaded reads as air, so a marker found before all of them can be
+        // read may only look like the single match.
+        for (Direction candidate : Direction.values()) {
+            int[] corner = DungeonMapMath.physicalCorner(candidate, minX, minZ, maxX, maxZ);
+            if (!lookup.isLoaded(corner[0], corner[1])) return null;
+        }
+
         RoomMarker matched = null;
         int matchCount = 0;
         for (Direction candidate : Direction.values()) {
@@ -131,6 +184,14 @@ final class DungeonRoomOrientation {
             List<Long> sorted,
             int markerY,
             DungeonRoomData.BlockLookup lookup) {
+        for (Long segment : sorted) {
+            if (segment == null) continue;
+            for (Direction candidate : Direction.values()) {
+                int[] corner = componentCorner(candidate, segment);
+                if (!lookup.isLoaded(corner[0], corner[1])) return null;
+            }
+        }
+
         RoomMarker matched = null;
         int matchCount = 0;
         int segmentCount = sorted.size();
@@ -231,7 +292,7 @@ final class DungeonRoomOrientation {
     }
 
     private static boolean isAirOrBlueTerracotta(String blockId) {
-        return AIR_BLOCK_ID.equals(blockId) || BLUE_TERRACOTTA_BLOCK_ID.equals(blockId);
+        return isAirBlock(blockId) || BLUE_TERRACOTTA_BLOCK_ID.equals(blockId);
     }
 
     static Direction detectDirectionFromFingerprints(

@@ -24,6 +24,20 @@ class CompassTrailTest {
     }
 
     @Test
+    void aParticleWithoutAPositionIsNotTakenAsTheFirstPoint() {
+        CompassTrail trail = new CompassTrail(new Vec3d(500, 100, 500), 1_000,
+                CrystalHollowsZone.JUNGLE);
+        trail.onParticle(new Vec3d(Double.NaN, 101.5, 500), 1_050);
+        assertEquals(CompassTrail.State.WAITING_FIRST, trail.state());
+        Vec3d first = new Vec3d(500.3, 101.5, 500.2);
+        for (int index = 0; index < 20; index++) {
+            trail.onParticle(first.add(new Vec3d(index * 0.49, 0, 0)), 1_100 + index * 40L);
+        }
+        trail.onParticle(first, 2_000);
+        assertEquals(CompassTrail.State.COMPLETE, trail.state());
+    }
+
+    @Test
     void ignoresAnotherPlayersDiscontinuousParticles() {
         CompassTrail trail = new CompassTrail(new Vec3d(500, 100, 500), 1_000,
                 CrystalHollowsZone.JUNGLE);

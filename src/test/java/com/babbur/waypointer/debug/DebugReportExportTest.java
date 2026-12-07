@@ -43,7 +43,7 @@ class DebugReportExportTest {
         sections.add(new DebugReportExport.Section("Core", DebugReportExport.Category.CORE,
                 List.of("  core-sentinel")));
         for (DebugReportExport.Category category : DebugReportExport.Category.userControlledValues()) {
-            sections.add(new DebugReportExport.Section(category.label(), category,
+            sections.add(new DebugReportExport.Section(category.name(), category,
                     List.of("  secret-" + category.name())));
         }
 
@@ -54,7 +54,7 @@ class DebugReportExportTest {
             String report = DebugReportExport.format(sections, new DebugReportExport.Options(included));
 
             assertFalse(report.contains("secret-" + excluded.name()), excluded.name());
-            assertTrue(report.contains("== " + excluded.label() + " ==\n  [User redacted]\n"),
+            assertTrue(report.contains("== " + excluded.name() + " ==\n  [User redacted]\n"),
                     excluded.name());
             assertTrue(report.contains("core-sentinel"));
             for (DebugReportExport.Category other : DebugReportExport.Category.userControlledValues()) {
