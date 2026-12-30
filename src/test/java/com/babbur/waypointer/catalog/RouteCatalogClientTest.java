@@ -210,6 +210,21 @@ class RouteCatalogClientTest {
     }
 
     @Test
+    void speculativeRouteReadsUseASmallerTransportLimit() {
+        var transport = new RecordingTransport(new RouteCatalogClient.Response(
+                200, "application/json", ("""
+                {"route":{"id":"Abcdefghijklmnopqrstuv","title":"Route",
+                  "zoneId":"hub","zoneLabel":"Hub","waypointCount":1,
+                  "groupCount":1,"codecVersion":9,"payload":"WP:test"}}
+                """).getBytes(StandardCharsets.UTF_8)));
+        var client = client(transport);
+        assertEquals("WP:test", client.getSmallRoute(ID).join().payload());
+        assertEquals(64 * 1024, transport.maximumBytes);
+        client.getRoute(ID).join();
+        assertEquals(RouteCatalogClient.MAX_ROUTE_BYTES, transport.maximumBytes);
+    }
+
+    @Test
     void detailsRejectAResponseForAnotherRoute() {
         RecordingTransport transport = new RecordingTransport(new RouteCatalogClient.Response(
                 200, "application/json", ("""

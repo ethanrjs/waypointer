@@ -128,10 +128,19 @@ public final class RouteCatalogClient implements MinecraftAccountLinker.Api {
     }
 
     public CompletableFuture<CatalogRouteDetails> getRoute(String routeId) {
+        return getRoute(routeId, MAX_ROUTE_BYTES);
+    }
+
+    /** Speculative reads stop at 64 KiB even if a summary understates the route size. */
+    public CompletableFuture<CatalogRouteDetails> getSmallRoute(String routeId) {
+        return getRoute(routeId, MAX_SMALL_RESPONSE_BYTES);
+    }
+
+    private CompletableFuture<CatalogRouteDetails> getRoute(String routeId, int maximumBytes) {
         return orFailed(() -> {
             requireRouteId(routeId);
             HttpRequest request = request("routes/" + routeId).GET().build();
-            return sendJson(request, MAX_ROUTE_BYTES, 200, json -> {
+            return sendJson(request, maximumBytes, 200, json -> {
                 CatalogRouteDetails details = CatalogJson.parseDetails(json);
                 if (!routeId.equals(details.summary().id())) {
                     throw new CatalogApiException(200, "route_id_mismatch",

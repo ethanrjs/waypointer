@@ -9,6 +9,7 @@ import com.babbur.waypointer.catalog.CatalogRouteDetails;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.WaypointGroup;
+import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import com.babbur.waypointer.screen.ui.Theme;
 import net.minecraft.network.chat.contents.TranslatableContents;
@@ -209,6 +210,10 @@ class RouteCatalogScreenSearchTest {
         assertNull(RouteCatalogScreen.installedFocus(null, summary));
         assertNull(RouteCatalogScreen.installedFocus(manager, null));
         assertSame(group, RouteCatalogScreen.installedFocus(manager, summary));
+        var jasper = WaypointGroup.create("Jasper", "mineshaft_jasper");
+        manager.add(jasper);
+        manager.onZoneChanged(Zone.fromId(jasper.zoneId()));
+        assertSame(jasper, RouteCatalogScreen.focusForGroups(manager, List.of(group.id(), jasper.id())));
         assertNull(RouteCatalogScreen.installedFocus(manager,
                 new ImportSummary(
                         ImportSource.WAYPOINTER, "Route",

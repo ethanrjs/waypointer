@@ -7,6 +7,16 @@ import static org.junit.jupiter.api.Assertions.*;
 class ZoneTest {
 
     @Test
+    void golemforgeKeepsExistingGoldMineRoutes() {
+        Zone expected = new Zone("gold_mine", "Golemforge");
+        assertEquals(expected, Zone.fromId("gold_mine"));
+        assertEquals(expected, Zone.resolve("SKYBLOCK", "Golemforge", null));
+        assertEquals(expected, Zone.resolve("SKYBLOCK", null, "mining_1"));
+        assertEquals(expected, Zone.resolveFromDisplayName("Gold Mine"));
+        assertEquals(expected, Zone.fromId("golemforge"));
+    }
+
+    @Test
     void crystalHollowsStructureZonesAreRouteHomesThatNeverResolveFromTheServer() {
         Zone temple = Zone.fromId("crystal_hollows_structure_jungle_temple");
         assertTrue(Zone.knownZones().contains(temple));

@@ -69,11 +69,21 @@ public final class CatalogRouteInstaller {
             throw new IllegalStateException(
                     "Catalog route cannot replace the installed version: " + prior.action());
         }
-        Map<Integer, WaypointGroup> priorGroups = alignPriorGroups(priorGroupsByIndex(
-                manager, prior.matchingGroupIds(), prepared.summary,
-                prepared.payloadSha256), prepared.importResult.groups());
-        List<WaypointGroup> groups = prepared.detachedGroups(
-                normalizedApiRoot, priorGroups);
+        Map<Integer, WaypointGroup> byIndex = priorGroupsByIndex(
+                manager, prior.matchingGroupIds(), prepared.summary, prepared.payloadSha256);
+        boolean repair = prior.action() == CatalogInstallState.Action.REPAIR;
+        // A repair uses the same published slots, even if the player moved a route to another zone.
+        Map<Integer, WaypointGroup> priorGroups = repair ? byIndex
+                : alignPriorGroups(byIndex, prepared.importResult.groups());
+        List<WaypointGroup> groups = new ArrayList<>(prepared.detachedGroups(normalizedApiRoot, priorGroups));
+        if (repair) {
+            byIndex.forEach((index, local) -> {
+                if (!local.isEmpty() && matchesExpectedInstall(
+                        local.catalogProvenance(), prepared.summary, prepared.payloadSha256)) {
+                    groups.set(index, local);
+                }
+            });
+        }
         Set<String> enabledRooms = groups.stream()
                 .filter(group -> group.routeKind() == WaypointGroup.RouteKind.DUNGEON && group.enabled())
                 .map(WaypointGroup::zoneId).collect(Collectors.toSet());

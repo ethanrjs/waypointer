@@ -55,7 +55,8 @@ public record Zone(String id, String displayName) {
             new Def("kuudra",            "Kuudra's Hollow",      tokens("kuudra", "Kuudra's Hollow", "Kuudra"),
                     anyDisplay("Kuudra's Hollow", "Kuudra")),
 
-            new Def("gold_mine",         "Gold Mine",            tokens("mining_1", "Gold Mine")),
+            new Def("gold_mine",         "Golemforge",           tokens("mining_1", "Gold Mine", "Golemforge"),
+                    anyDisplay("Gold Mine", "Golemforge")),
             new Def("deep_caverns",      "Deep Caverns",         tokens("mining_2", "Deep Caverns")),
 
             new Def(DWARVEN_MINES_ZONE_ID, DWARVEN_MINES_DISPLAY_NAME,
@@ -413,6 +414,7 @@ public record Zone(String id, String displayName) {
         String normalized = id.trim().toLowerCase(Locale.ROOT);
         // trim() also drops control characters isBlank() keeps, so "" must not become "".
         if (normalized.isEmpty()) return "unknown";
+        if ("golemforge".equals(normalized)) return "gold_mine";
         if (isLegacyDwarvenSurfaceZoneId(normalized)) {
             return DWARVEN_MINES_ZONE_ID;
         }

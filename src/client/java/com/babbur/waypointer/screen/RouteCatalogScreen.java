@@ -55,7 +55,6 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.FormatStyle;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -109,9 +108,6 @@ public final class RouteCatalogScreen extends Screen {
     private static final int SCROLLBAR_INSET = 2;
     private static final int ICON_BTN_W = 24;
     private static final int SEARCH_DEBOUNCE_TICKS = 4;
-    private static final int PREVIEW_DELAY_TICKS = 1;
-    private static final int PREVIEW_PREFETCH = 64;
-    private static final int PREVIEW_PARALLEL = 6;
     private static final int ZONE_ROW_H = Theme.ROW_H;
     private static final int ZONE_DROPDOWN_MIN_W = 150;
     private static final long MANUAL_REFRESH_COOLDOWN_NANOS = 10_000_000_000L;
@@ -124,7 +120,6 @@ public final class RouteCatalogScreen extends Screen {
     private static final int STATUS_OK = Theme.SUCCESS;
     private static final int STATUS_ERROR = Theme.DANGER;
 
-    private static boolean warmingUp;
 
     private final Screen parent;
     private final RouteCatalogClient catalogClient;
@@ -162,10 +157,7 @@ public final class RouteCatalogScreen extends Screen {
 
     private final LinkedHashMap<String, CatalogRoutePreview> previews;
     private final Set<String> previewFailures = new HashSet<>();
-    private String previewWantedId;
     private final Set<String> previewLoading = new HashSet<>();
-    private final ArrayDeque<CatalogRouteSummary> previewQueue = new ArrayDeque<>();
-    private int previewDelayTicks;
     private final Map<String, CatalogInstallState> installStates = new HashMap<>();
     private final List<AbstractWidget> listWidgets = new ArrayList<>();
     private final ScrollState.Wheel listWheel = new ScrollState.Wheel();
@@ -246,18 +238,9 @@ public final class RouteCatalogScreen extends Screen {
      * community browser opens on it at once. Called when the main Waypointer screen opens.
      */
     public static void warmUp() {
-        if (warmingUp) return;
         RouteCatalogClient client = RouteCatalogClient.production();
-        CatalogSessionCache session = CatalogSessionCache.forApiRoot(client.apiRoot());
-        if (session.pagesFresh(System.nanoTime())) return;
-        warmingUp = true;
-        Minecraft minecraft = Minecraft.getInstance();
-        client.listRoutes().whenComplete((page, failure) -> minecraft.execute(() -> {
-            warmingUp = false;
-            if (failure != null || page == null || session.pagesFresh(System.nanoTime())) return;
-            session.pages.put(searchCacheKey(null, ""), page);
-            session.markPagesFetched(System.nanoTime());
-        }));
+        CatalogSessionCache.forApiRoot(client.apiRoot()).firstPage(
+                cursor -> client.listRoutes(null, null, cursor), RouteCatalogScreen::runOnClient);
     }
 
     @Override
@@ -401,7 +384,10 @@ public final class RouteCatalogScreen extends Screen {
 
         Component copyLabel = Component.translatable("waypointer.screen.published_routes.action.copy_code");
         int copyW = GuiTokens.iconButtonWidth(font, copyLabel, Icons.Icon.SHARE);
-        int installW = Math.max(PRIMARY_W, GuiTokens.iconButtonWidth(font, installButtonLabel(), Icons.Icon.DOWNLOAD));
+        int installW = Math.max(PRIMARY_W, Math.max(
+                GuiTokens.iconButtonWidth(font, installButtonLabel(), Icons.Icon.DOWNLOAD),
+                GuiTokens.iconButtonWidth(font, Component.translatable(
+                        "waypointer.screen.published_routes.action.open_routes"), Icons.Icon.DOWNLOAD)));
         Button backButton = addRenderableWidget(styledButton(contentX, footerY, BACK_W, BTN_H,
                 Component.translatable("gui.back"), button -> onBack(), null, Icons.Icon.ARROW_LEFT));
         boolean actionsShown = wideLayout || showingDetail;
@@ -446,8 +432,6 @@ public final class RouteCatalogScreen extends Screen {
                 refreshCatalog();
             }
         } else if (returning && !listLoading && !appending) {
-            // Leaving dropped the queued map previews and any quiet refresh that was in flight.
-            prefetchPreviews(browser.routes());
             if (!session.pagesFresh(System.nanoTime())) revalidatePage();
         }
         returning = false;
@@ -463,9 +447,7 @@ public final class RouteCatalogScreen extends Screen {
         descriptionScroll.reset();
         if (browser.selectedRoute() == null && !browser.routes().isEmpty()) {
             browser.select(browser.routes().getFirst());
-            wantPreview(browser.selectedRoute());
         }
-        prefetchPreviews(browser.routes());
         updateListStatus();
         hideInstalledChip.setOn(onlyNotInstalled);
         refreshContent();
@@ -1049,6 +1031,24 @@ public final class RouteCatalogScreen extends Screen {
         return true;
     }
 
+    private CompletableFuture<CatalogPage> listingPage(String query, String zone, String tag,
+            CatalogBrowserModel.Sort sort, String cursor) {
+        if (query.isEmpty() && zone == null && tag == null && sort == CatalogBrowserModel.Sort.RECOMMENDED) {
+            if (cursor == null) return session.firstPage(
+                    next -> catalogClient.listRoutes(null, null, next), RouteCatalogScreen::runOnClient);
+            var pending = session.prefetched(cursor);
+            if (pending != null) return pending;
+        }
+        return catalogClient.listRoutes(query, zone, tag, sort.id, cursor);
+    }
+
+    private void cacheFilteredPage(String query, String zone, String tag, CatalogBrowserModel.Sort sort,
+                                   CatalogPage page) {
+        String key = searchCacheKey(zone, query, tag, sort);
+        CatalogPage all = searchCache.get(searchCacheKey(null, ""));
+        if (!key.equals(searchCacheKey(null, "")) && (all == null || all.hasMore())) searchCache.put(key, page);
+    }
+
     /** Refreshes the shown list without clearing it, a loading line, or an error if it fails. */
     private void revalidatePage() {
         long ticket = requests.beginList(false);
@@ -1057,11 +1057,10 @@ public final class RouteCatalogScreen extends Screen {
         String zone = browser.zoneFilter();
         String tag = browser.tagFilter();
         CatalogBrowserModel.Sort sort = browser.sort();
-        catalogClient.listRoutes(query, zone, tag, sort.id, null)
+        listingPage(query, zone, tag, sort, null)
                 .whenComplete((page, failure) -> runOnClient(() -> {
             if (failure != null || !requests.acceptsList(ticket) || listLoading || appending) return;
-            searchCache.put(searchCacheKey(zone, query, tag, sort), page);
-            session.markPagesFetched(System.nanoTime());
+            cacheFilteredPage(query, zone, tag, sort, page);
             applyPage(page, false);
             refreshContent();
         }));
@@ -1085,7 +1084,7 @@ public final class RouteCatalogScreen extends Screen {
         String zone = browser.zoneFilter();
         String tag = browser.tagFilter();
         CatalogBrowserModel.Sort sort = browser.sort();
-        catalogClient.listRoutes(query, zone, tag, sort.id, cursor)
+        listingPage(query, zone, tag, sort, cursor)
                 .whenComplete((page, failure) -> runOnClient(() -> {
             if (failure != null) CatalogFailures.record("browse", append ? "next page" : "first page", failure);
             if (!requests.acceptsList(ticket)) return;
@@ -1099,8 +1098,7 @@ public final class RouteCatalogScreen extends Screen {
             } else {
                 lastLoadFailed = false;
                 if (!append) {
-                    searchCache.put(searchCacheKey(zone, query, tag, sort), page);
-                    session.markPagesFetched(System.nanoTime());
+                    cacheFilteredPage(query, zone, tag, sort, page);
                 }
                 applyPage(page, append);
             }
@@ -1115,8 +1113,6 @@ public final class RouteCatalogScreen extends Screen {
             browser.select(browser.routes().getFirst());
             descriptionScroll.reset();
         }
-        wantPreview(browser.selectedRoute());
-        prefetchPreviews(browser.routes());
         updateListStatus();
     }
 
@@ -1133,60 +1129,53 @@ public final class RouteCatalogScreen extends Screen {
         requests.selectionChanged();
         statusText = Component.empty();
         statusColor = TEXT_DIM;
-        wantPreview(route);
         syncRowSelection();
         refreshPrimaryButtons();
     }
 
-    private void wantPreview(CatalogRouteSummary route) {
-        previewWantedId = route == null ? null : route.id();
-        previewDelayTicks = PREVIEW_DELAY_TICKS;
-    }
-
-    private void prefetchPreviews(List<CatalogRouteSummary> routes) {
-        previewQueue.clear();
-        for (CatalogRouteSummary route : routes) {
-            if (previewQueue.size() >= PREVIEW_PREFETCH) break;
-            if (!previews.containsKey(CatalogSessionCache.previewKey(route)) && !previewFailures.contains(route.id())) previewQueue.add(route);
-        }
-    }
-
     private void tickPreview() {
-        CatalogRouteSummary route = selectedRoute();
-        if (route != null && route.id().equals(previewWantedId) && needsPreview(route)
-                && previewDelayTicks-- <= 0) {
-            loadPreview(route);
+        if (listLoading || detailLoading) return;
+        long now = System.nanoTime();
+        CatalogRouteSummary selected = selectedRoute();
+        if (selected != null && (wideLayout || showingDetail)) {
+            if (previewLoading.size() < 4 && needsPreview(selected)) loadPreview(selected);
+            session.prefetch(selected, now, catalogClient::getSmallRoute, RouteCatalogScreen::runOnClient);
         }
-        while (previewLoading.size() < PREVIEW_PARALLEL && !previewQueue.isEmpty()) {
-            CatalogRouteSummary next = previewQueue.poll();
-            if (needsPreview(next)) loadPreview(next);
+        // Follow the viewport instead of keeping a queue of routes the player scrolled past.
+        if (!wideLayout && showingDetail) return;
+        List<CatalogRouteSummary> routes = browser.routes();
+        int start = browser.scrollOffset();
+        int end = Math.min(routes.size(), start + Math.min(16, visibleRowCount() + 4));
+        for (int i = start; i < end; i++) {
+            CatalogRouteSummary route = routes.get(i);
+            if (!CatalogSessionCache.smallPublicRoute(route)) continue;
+            if (previewLoading.size() < 3 && needsPreview(route)) loadPreview(route);
+            session.prefetch(route, now, catalogClient::getSmallRoute, RouteCatalogScreen::runOnClient);
         }
     }
 
     private boolean needsPreview(CatalogRouteSummary route) {
-        return !previews.containsKey(CatalogSessionCache.previewKey(route)) && !previewFailures.contains(route.id())
-                && !previewLoading.contains(route.id());
+        String key = CatalogSessionCache.previewKey(route);
+        return !previews.containsKey(key) && !previewFailures.contains(key) && !previewLoading.contains(key);
     }
 
     private void loadPreview(CatalogRouteSummary route) {
         String id = route.id();
         long ticket = requests.previewTicket();
-        previewLoading.add(id);
+        String key = CatalogSessionCache.previewKey(route);
+        previewLoading.add(key);
+        // A failed preview must never bypass the speculative download limit.
         catalogClient.getRoutePreview(id, route.version())
-                .thenApply(CatalogRoutePreview::of)
-                .exceptionallyCompose(missing -> catalogClient.getRoute(id)
-                        .thenApply(details -> validateDetails(route, details))
-                        .thenApplyAsync(details -> CatalogRoutePreview.of(
-                                CatalogRouteInstaller.decodeForPreview(details))))
+                .thenApply(data -> data.version() == route.version() ? CatalogRoutePreview.of(data) : null)
                 .whenComplete((preview, failure) -> runOnClient(() -> {
                     if (failure != null) CatalogFailures.record("preview", id, failure);
                     // The session cache outlives this screen, so a finished map is kept either way.
                     if (failure == null && preview != null) {
-                        previews.put(CatalogSessionCache.previewKey(route), preview);
+                        previews.put(key, preview);
                     }
                     if (!requests.acceptsPreview(ticket)) return;
-                    previewLoading.remove(id);
-                    if (failure != null || preview == null) previewFailures.add(id);
+                    previewLoading.remove(key);
+                    if (failure != null || preview == null) previewFailures.add(key);
                 }));
     }
 
@@ -1232,6 +1221,11 @@ public final class RouteCatalogScreen extends Screen {
         CatalogRouteSummary route = selectedRoute();
         if (route == null || detailLoading) return;
         CatalogInstallState installState = installState(route);
+        if (installState.action() == CatalogInstallState.Action.INSTALLED) {
+            WaypointGroup focus = focusForGroups(manager, installState.matchingGroupIds());
+            if (focus != null) WaypointerScreen.openFocused(services, focus);
+            return;
+        }
         if (!installState.canInstall()) {
             statusText = installState.action() == CatalogInstallState.Action.UNSUPPORTED_CODEC
                     ? requiresLine(route.requiredModVersion())
@@ -1248,7 +1242,7 @@ public final class RouteCatalogScreen extends Screen {
                 "waypointer.screen.route_catalog.status.preparing_install");
         statusColor = TEXT_DIM;
         refreshPrimaryButtons();
-        catalogClient.getRoute(route.id())
+        session.forInstall(route, System.nanoTime(), catalogClient::getRoute)
                 .thenApply(details -> validateDetails(route, details))
                 .thenApplyAsync(CatalogRouteInstaller::prepare)
                 .whenComplete((prepared, failure) -> runOnClient(() ->
@@ -1325,11 +1319,18 @@ public final class RouteCatalogScreen extends Screen {
     static WaypointGroup installedFocus(
             ActiveGroupManager manager, ImportSummary summary) {
         if (manager == null || summary == null) return null;
-        for (String groupId : summary.groupIds()) {
+        return focusForGroups(manager, summary.groupIds());
+    }
+
+    static WaypointGroup focusForGroups(ActiveGroupManager manager, List<String> ids) {
+        WaypointGroup first = null;
+        for (String groupId : ids) {
             WaypointGroup group = manager.get(groupId);
-            if (group != null) return group;
+            if (group == null) continue;
+            if (manager.currentZone() != null && group.zoneId().equals(manager.currentZone().id())) return group;
+            if (first == null) first = group;
         }
-        return null;
+        return first;
     }
 
     static CatalogRouteDetails validateDetails(
@@ -1357,7 +1358,8 @@ public final class RouteCatalogScreen extends Screen {
         int seconds = refreshCooldownSeconds(now);
         RouteCatalogUiState.Controls controls = RouteCatalogUiState.controls(
                 selected != null,
-                selected != null && installState(selected).canInstall(),
+                selected != null && (installState(selected).canInstall()
+                        || installState(selected).action() == CatalogInstallState.Action.INSTALLED),
                 detailLoading,
                 listLoading,
                 appending,
@@ -1553,7 +1555,7 @@ public final class RouteCatalogScreen extends Screen {
                                                     int x1, int y1, int x2, int y2, int mouseX, int mouseY) {
         CatalogRoutePreview preview = previews.get(CatalogSessionCache.previewKey(route));
         if (preview != null) return preview.render(graphics, font, x1, y1, x2, y2, mouseX, mouseY);
-        CatalogRoutePreview.drawPlaceholder(graphics, font, x1, y1, x2, y2, previewFailures.contains(route.id()));
+        CatalogRoutePreview.drawPlaceholder(graphics, font, x1, y1, x2, y2, previewFailures.contains(CatalogSessionCache.previewKey(route)));
         return null;
     }
 
@@ -1757,7 +1759,6 @@ public final class RouteCatalogScreen extends Screen {
         requests.deactivate();
         returning = true;
         previewLoading.clear();
-        previewQueue.clear();
         if (listLoading || appending) {
             restartAppendOnReentry = appending && browser.nextCursor() != null;
             listRequested = false;
@@ -1830,7 +1831,8 @@ public final class RouteCatalogScreen extends Screen {
         CatalogInstallState.Action action = selected == null ? CatalogInstallState.Action.INSTALL
                 : installState(selected).action();
         return Component.translatable(switch (action) {
-            case INSTALLED, LOCAL_NEWER -> "waypointer.screen.route_catalog.installed";
+            case INSTALLED -> "waypointer.screen.published_routes.action.open_routes";
+            case LOCAL_NEWER -> "waypointer.screen.route_catalog.installed";
             case UPDATE -> "waypointer.screen.route_catalog.update";
             case REPAIR -> "waypointer.screen.route_catalog.repair";
             default -> "waypointer.screen.route_catalog.install";

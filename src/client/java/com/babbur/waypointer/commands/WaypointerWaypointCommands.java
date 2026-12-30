@@ -384,7 +384,7 @@ final class WaypointerWaypointCommands {
             return 1;
         }
         if (addPersistentWaypointAt(manager, config, addFlow, x, y, z, name) < 0) {
-            error(src, DungeonRoomWaypointPlacement.unavailableMessage());
+            error(src, DungeonRoomWaypointPlacement.unavailableMessage(manager.targetRoute()));
             return 0;
         }
         return 1;

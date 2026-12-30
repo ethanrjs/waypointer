@@ -1144,6 +1144,7 @@ public final class WaypointerScreen extends Screen {
         g.setDefaultRadius(config.defaultReachRadius());
         g.setRadiusSource(WaypointGroup.RadiusSource.DEFAULT);
         manager.add(g);
+        if (CrystalHollowsStructureZones.isStructureZone(targetZoneId)) manager.noteRouteEdited(g);
         selectedZoneId = dungeon ? DUNGEON_ROOMS_ZONE_ID : targetZoneId;
         if (dungeon) selectedDungeonRoomZoneId = targetZoneId;
         selectOnlyGroupId(g.id());

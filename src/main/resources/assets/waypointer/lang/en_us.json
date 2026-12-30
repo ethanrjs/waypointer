@@ -985,7 +985,7 @@
   "waypointer.screen.main.empty.temporary": "No temporary waypoints.",
   "waypointer.screen.main.empty.temporary_hint": "Chat coords and Add Temp markers will appear here.",
   "waypointer.screen.main.empty.zone": "No routes in this zone.",
-  "waypointer.screen.main.empty.zone_hint": "Click \"New Route\" to start, or paste a share code into chat.",
+  "waypointer.screen.main.empty.zone_hint": "Use the top-right menu to switch zones, or click \"New Route\".",
   "waypointer.screen.main.export.empty": "Nothing to export in %1$s.",
   "waypointer.screen.main.folder": "New Folder",
   "waypointer.screen.main.folder.edit": "Edit",

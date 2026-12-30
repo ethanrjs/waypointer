@@ -4,6 +4,7 @@ import com.babbur.waypointer.Waypointer;
 import com.babbur.waypointer.chat.WaypointerChatFeedback;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.crystal.CrystalHollowsChatParser.CompassServerMessage;
+import com.babbur.waypointer.crystal.compass.CompassTargetResolver;
 import com.babbur.waypointer.crystal.compass.Crystal;
 import com.babbur.waypointer.crystal.compass.CrystalState;
 import com.babbur.waypointer.crystal.compass.Vec3d;
@@ -164,6 +165,7 @@ public final class WishingCompassController {
 
     private void handleSolved(WishingCompassSolver.SolveResult result) {
         if (result == null) return;
+        if (tracker.lobby() != null) result = reconcileGoblinTarget(result, tracker.lobby().sightings());
         Waypointer.LOGGER.info("Wishing Compass solved at {}, {}, {} with gap {} and targets {}",
                 result.solution().x(), result.solution().y(), result.solution().z(),
                 result.gap(), result.targets());
@@ -210,6 +212,27 @@ public final class WishingCompassController {
             first = false;
         }
         return names;
+    }
+
+    // Some tab layouts omit King's Scent. A ray intersection far from a confirmed king
+    // must not snap back to him when it lands inside the Queen's possible area.
+    static WishingCompassSolver.SolveResult reconcileGoblinTarget(
+            WishingCompassSolver.SolveResult result, Iterable<StructureSighting> sightings) {
+        if (!result.targets().equals(Set.of(WishingCompassTarget.GOBLIN_KING))) return result;
+        Vec3d point = result.solution();
+        var queen = CompassTargetResolver.resolve(point, result.searchZone(), Map.of(),
+                Set.of(WishingCompassTarget.GOBLIN_QUEEN));
+        if (!queen.contains(WishingCompassTarget.GOBLIN_QUEEN)) return result;
+        for (var sighting : sightings) {
+            if (sighting.structure() == CrystalHollowsStructure.KING_YOLKAR
+                    && sighting.confidence() == SightingConfidence.ENTITY
+                    && point.distanceTo(new Vec3d(sighting.x(), sighting.y(), sighting.z()))
+                            > CrystalHollowsDetectionPolicy.TARGET_CONFIRM_DISTANCE) {
+                return new WishingCompassSolver.SolveResult(point, result.gap(), queen,
+                        result.firstRay(), result.secondRay());
+            }
+        }
+        return result;
     }
 
     private static StructureSighting toSighting(WishingCompassSolver.SolveResult result) {

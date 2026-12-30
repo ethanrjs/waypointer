@@ -1,5 +1,6 @@
 package com.babbur.waypointer.config;
 
+import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.WaypointStyle;
 
@@ -73,8 +74,13 @@ public final class AppearanceScope {
     public static AppearanceScope waypoint(WaypointerConfig base, WaypointGroup group, int index,
                                            Consumer<WaypointStyle> writer) {
         return new AppearanceScope(Level.WAYPOINT, group.id() + "#" + index, base,
-                () -> index >= 0 && index < group.size()
-                        ? group.get(index).styleOverride() : WaypointStyle.EMPTY,
+                () -> {
+                    if (index < 0 || index >= group.size()) return WaypointStyle.EMPTY;
+                    Waypoint point = group.get(index);
+                    // Older imports encode a hidden label separately from appearance settings.
+                    return point.hasFlag(Waypoint.FLAG_HIDE_NAME)
+                            ? point.styleOverride().with("showLabels", false) : point.styleOverride();
+                },
                 writer,
                 () -> {
                     List<Layer> layers = routeParents(base, group);

@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
+import java.util.function.Supplier;
 
 public final class ActiveGroupManager {
 
@@ -34,6 +35,11 @@ public final class ActiveGroupManager {
     private Zone dungeonRoom;
     /** {@link #dungeonRoom} when there is one, else {@link #locationZone}: the zone routes show for. */
     private Zone currentZone;
+    private Supplier<String> structureZone = () -> null;
+
+    public void setStructureZoneSource(Supplier<String> source) {
+        structureZone = Objects.requireNonNull(source);
+    }
     private final List<Consumer<Zone>> zoneListeners = new ArrayList<>();
     private final List<Consumer<Zone>> dungeonRoomListeners = new ArrayList<>();
     private String focusedTempGroupId;
@@ -728,6 +734,16 @@ public final class ActiveGroupManager {
         }
 
         String zoneId = currentZone.id();
+        if ("crystal_hollows".equals(zoneId)) {
+            String structure = structureZone.get();
+            if (structure != null) {
+                if (recording != null && recording.enabled() && structure.equals(recording.zoneId())) {
+                    return recording;
+                }
+                WaypointGroup local = lastEditedRoute(structure);
+                if (local != null && local.enabled()) return local;
+            }
+        }
         WaypointGroup edited = lastEditedRoute(zoneId);
         if (edited != null && edited.enabled()) return edited;
 

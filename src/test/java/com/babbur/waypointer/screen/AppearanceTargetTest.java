@@ -52,6 +52,23 @@ class AppearanceTargetTest {
         assertEquals("2.0", seenAgain.styleOverride().values().get("labelScale"));
     }
 
+    @Test
+    void importedHiddenLabelCanBeEnabledWithoutChangingTheBeacon() {
+        var manager = new ActiveGroupManager();
+        var group = WaypointGroup.create("Imported", "hub");
+        group.add(new Waypoint(1, 2, 3, "Label", 0xffffff,
+                Waypoint.FLAG_HIDE_NAME | Waypoint.FLAG_HIDE_BEACON, 0));
+        manager.add(group);
+        var scope = AppearanceTarget.waypoint(manager, new WaypointerConfig(), group, 0, () -> {}).scope();
+        var draft = scope.effective();
+        assertEquals(false, draft.showLabels());
+        draft.setShowLabels(true);
+        scope.capture(draft, "showLabels");
+        assertTrue(scope.effective().showLabels());
+        assertEquals(false, group.get(0).hasFlag(Waypoint.FLAG_HIDE_NAME));
+        assertTrue(group.get(0).hasFlag(Waypoint.FLAG_HIDE_BEACON));
+    }
+
     private static WaypointGroup structureRoute() {
         WaypointGroup group = new WaypointGroup(CrystalHollowsStructureFolder.GROUP_PREFIX + "mines_of_divan",
                 "Mines of Divan", CrystalHollowsStructureFolder.ZONE_ID);

@@ -4,6 +4,7 @@ import com.babbur.waypointer.config.AppearanceScope;
 import com.babbur.waypointer.config.WaypointStyles;
 import com.babbur.waypointer.config.WaypointerConfig;
 import com.babbur.waypointer.core.ActiveGroupManager;
+import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.core.Zone;
 import com.babbur.waypointer.crystal.CrystalHollowsProjection;
@@ -73,7 +74,14 @@ record AppearanceTarget(AppearanceScope scope, Component name, Runnable afterWri
         if (index < 0 || index >= group.size()
                 || DungeonRoomRouteLibrary.durableEditTarget(manager, group) != group) return null;
         AppearanceScope scope = AppearanceScope.waypoint(config, group, index,
-                style -> group.setWaypointStyle(index, style));
+                style -> {
+                    Waypoint point = group.get(index);
+                    if (point.hasFlag(Waypoint.FLAG_HIDE_NAME)
+                            && !"false".equals(style.values().get("showLabels"))) {
+                        group.set(index, point.withFlags(point.flags() & ~Waypoint.FLAG_HIDE_NAME));
+                    }
+                    group.setWaypointStyle(index, style);
+                });
         String label = group.get(index).name();
         Component name = label == null || label.isBlank()
                 ? Component.translatable("waypointer.screen.appearance.waypoint_number",

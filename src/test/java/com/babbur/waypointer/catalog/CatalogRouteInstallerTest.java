@@ -496,6 +496,32 @@ class CatalogRouteInstallerTest {
         assertEquals(details, CatalogProtocol.validateDetails(requested, details));
     }
 
+    @Test
+    void repairRestoresEmptyOrDeletedMembersWithoutOverwritingLocalEdits() {
+        ActiveGroupManager manager = new ActiveGroupManager();
+        var details = new CatalogRouteDetails(summary(3, 2, "multiple", 9, 1),
+                WaypointCodec.encodeCatalog(List.of(route("mineshaft_jasper", 1), route("mineshaft_onyx_1", 2))));
+        var install = CatalogRouteInstaller.install(manager, API_ROOT, details);
+        var jasper = manager.get(install.groupIds().getFirst());
+        var onyx = manager.get(install.groupIds().getLast());
+        onyx.setName("My shortcut");
+        onyx.remove(0);
+        jasper.remove(0);
+        assertEquals(CatalogInstallState.Action.REPAIR,
+                CatalogInstallState.inspect(API_ROOT, details.summary(), manager.allGroups()).action());
+        for (int i = 0; i < 2; i++) {
+            var repair = CatalogRouteInstaller.install(manager, API_ROOT, details);
+            assertEquals(1, manager.get(repair.groupIds().getFirst()).size());
+            assertEquals(onyx.id(), repair.groupIds().getLast());
+            assertEquals("My shortcut", manager.get(onyx.id()).name());
+            assertEquals(1, manager.get(onyx.id()).size());
+            manager.remove(repair.groupIds().getFirst());
+        }
+        manager.remove(onyx.id());
+        assertEquals(CatalogInstallState.Action.INSTALL,
+                CatalogInstallState.inspect(API_ROOT, details.summary(), manager.allGroups()).action());
+    }
+
     private static WaypointGroup route(String zoneId, int waypointCount) {
         WaypointGroup group = WaypointGroup.create("Route", zoneId);
         for (int index = 0; index < waypointCount; index++) {

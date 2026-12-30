@@ -40,10 +40,8 @@ final class RouteTargets {
     Target target() {
         WaypointGroup route = manager.targetRoute();
         if (route == null) return null;
-        Zone zone = manager.currentZone();
         Reason reason = route == manager.recordingTarget() ? Reason.PINNED
-                : zone != null && (route == manager.lastEditedRoute(zone.id())
-                        || route == manager.lastEditedRoute(Zone.routeZoneKey(zone.id()))) ? Reason.EDITED
+                : route == manager.lastEditedRoute(route.zoneId()) ? Reason.EDITED
                 : Reason.FIRST;
         return new Target(route, reason);
     }

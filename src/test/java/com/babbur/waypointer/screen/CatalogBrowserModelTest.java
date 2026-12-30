@@ -5,6 +5,7 @@ import com.babbur.waypointer.catalog.CatalogPage;
 import com.babbur.waypointer.catalog.CatalogRouteSummary;
 import com.babbur.waypointer.core.ActiveGroupManager;
 import com.babbur.waypointer.core.CatalogRouteProvenance;
+import com.babbur.waypointer.core.Waypoint;
 import com.babbur.waypointer.core.WaypointGroup;
 import com.babbur.waypointer.catalog.CatalogPublishRequest;
 import org.junit.jupiter.api.Test;
@@ -230,6 +231,9 @@ class CatalogBrowserModelTest {
         assertEquals(CatalogInstallState.Action.INSTALLED,
                 model.installState(API_ROOT, manager, route).action());
 
+        second.remove(0);
+        assertEquals(CatalogInstallState.Action.REPAIR,
+                model.installState(API_ROOT, manager, route).action());
         manager.remove(second.id());
         assertEquals(CatalogInstallState.Action.REPAIR,
                 model.installState(API_ROOT, manager, route).action());
@@ -280,6 +284,7 @@ class CatalogBrowserModelTest {
 
     private static WaypointGroup tagged(CatalogRouteSummary route, int index) {
         WaypointGroup group = WaypointGroup.create("Installed", "hub");
+        group.add(new Waypoint(1, 64, 2, "Point", 0xffffff, 0, 0));
         group.setCatalogProvenance(new CatalogRouteProvenance(
                 API_ROOT, route.id(), route.version(), route.codecVersion(),
                 HASH, index, route.groupCount()));

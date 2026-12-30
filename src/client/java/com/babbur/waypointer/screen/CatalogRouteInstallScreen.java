@@ -163,6 +163,8 @@ public final class CatalogRouteInstallScreen extends Screen {
         int linkW = GuiTokens.iconButtonWidth(font, copyLink, Icons.Icon.EXPORT);
         int installW = Math.max(72, GuiTokens.iconButtonWidth(font, Component.translatable(
                 "waypointer.screen.catalog_install.action.installing"), Icons.Icon.DOWNLOAD));
+        installW = Math.max(installW, GuiTokens.iconButtonWidth(font, Component.translatable(
+                "waypointer.screen.published_routes.action.open_routes"), Icons.Icon.DOWNLOAD));
         boolean iconOnly = backW + codeW + linkW + installW + GAP * 3 + GAP_SECTION > contentW;
         if (iconOnly) {
             codeW = BTN_H + 4;
@@ -252,6 +254,12 @@ public final class CatalogRouteInstallScreen extends Screen {
     }
 
     private void install() {
+        if (phase == Phase.READY && installState != null
+                && installState.action() == CatalogInstallState.Action.INSTALLED) {
+            WaypointGroup focus = RouteCatalogScreen.focusForGroups(manager, installState.matchingGroupIds());
+            if (focus != null) WaypointerScreen.openFocused(services, focus);
+            return;
+        }
         if (!canInstall()) return;
         phase = Phase.INSTALLING;
         refreshInstallButton();
@@ -294,7 +302,8 @@ public final class CatalogRouteInstallScreen extends Screen {
         CatalogInstallState.Action action = installState == null
                 ? CatalogInstallState.Action.INSTALL : installState.action();
         return Component.translatable(switch (action) {
-            case INSTALLED, LOCAL_NEWER -> "waypointer.screen.route_catalog.installed";
+            case INSTALLED -> "waypointer.screen.published_routes.action.open_routes";
+            case LOCAL_NEWER -> "waypointer.screen.route_catalog.installed";
             case UPDATE -> "waypointer.screen.route_catalog.update";
             case REPAIR -> "waypointer.screen.route_catalog.repair";
             default -> "waypointer.screen.catalog_install.action.install";
@@ -303,7 +312,8 @@ public final class CatalogRouteInstallScreen extends Screen {
 
     private void refreshInstallButton() {
         installButton.setMessage(GuiTokens.colored(installLabel(), Theme.ACCENT));
-        installButton.active = canInstall();
+        installButton.active = canInstall() || phase == Phase.READY && installState != null
+                && installState.action() == CatalogInstallState.Action.INSTALLED;
     }
 
     @Override

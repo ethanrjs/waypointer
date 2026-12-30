@@ -29,12 +29,14 @@ public record CatalogInstallState(
 
         List<MatchedGroup> matches = new ArrayList<>();
         int localVersion = 0;
+        boolean emptyMember = false;
         for (WaypointGroup group : groups) {
             CatalogRouteProvenance provenance = group.catalogProvenance();
             if (provenance == null
                     || !provenance.belongsTo(normalizedApiRoot, route.id())) {
                 continue;
             }
+            emptyMember |= group.isEmpty();
             matches.add(new MatchedGroup(group.id(), provenance));
             localVersion = Math.max(localVersion, provenance.routeVersion());
         }
@@ -59,7 +61,7 @@ public record CatalogInstallState(
                 .toList();
         Set<Integer> indexes = new HashSet<>();
         Set<String> payloadHashes = new HashSet<>();
-        boolean complete = matches.size() == route.groupCount()
+        boolean complete = !emptyMember && matches.size() == route.groupCount()
                 && current.size() == route.groupCount();
         for (MatchedGroup match : current) {
             CatalogRouteProvenance provenance = match.provenance();

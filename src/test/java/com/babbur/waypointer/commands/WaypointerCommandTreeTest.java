@@ -178,6 +178,26 @@ class WaypointerCommandTreeTest {
     }
 
     @Test
+    void templeAddTargetsEditedStructureAndNeverFallsThroughWhenPivotIsUnknown() {
+        var manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("crystal_hollows"));
+        var hollows = manager.getOrCreateActiveGroup();
+        var temple = WaypointGroup.create("Temple", "crystal_hollows_structure_jungle_temple");
+        manager.add(temple);
+        manager.noteRouteEdited(temple);
+        manager.setStructureZoneSource(temple::zoneId);
+        assertEquals(temple, manager.targetRoute());
+        assertEquals(-1, WaypointerWaypointCommands.addPersistentWaypointAt(manager,
+                new WaypointerConfig(), new WaypointAddFlow(manager), 300, 80, 300, "Entrance"));
+        assertTrue(hollows.isEmpty());
+        manager.setRecordingTarget(hollows);
+        assertEquals(hollows, manager.targetRoute());
+        manager.setRecordingTarget(null);
+        manager.setStructureZoneSource(() -> null);
+        assertEquals(hollows, manager.targetRoute());
+    }
+
+    @Test
     void addPersistentWaypointAtCreatesCurrentZoneRouteWaypoint() {
         ActiveGroupManager manager = new ActiveGroupManager();
         manager.onZoneChanged(new Zone("hub", "Hub"));

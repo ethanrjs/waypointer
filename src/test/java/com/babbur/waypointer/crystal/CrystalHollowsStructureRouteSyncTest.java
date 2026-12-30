@@ -29,6 +29,27 @@ class CrystalHollowsStructureRouteSyncTest {
     }
 
     @Test
+    void templeTargetStoresNewPointsRelativeToTheLiveStructure() {
+        var manager = new ActiveGroupManager();
+        manager.onZoneChanged(Zone.fromId("crystal_hollows"));
+        var hollows = manager.getOrCreateActiveGroup();
+        var temple = WaypointGroup.create("Temple",
+                CrystalHollowsStructureZones.zoneId(CrystalHollowsStructure.JUNGLE_TEMPLE));
+        manager.add(temple);
+        manager.noteRouteEdited(temple);
+        manager.setStructureZoneSource(temple::zoneId);
+        CrystalHollowsStructureRoutes.overridePivotResolver(structure -> new CrystalHollowsPosition(300, 100, 400));
+        var target = manager.getOrCreateActiveGroup();
+        assertSame(temple, target);
+        target.add(DungeonRoomWaypointPlacement.toStoredWaypoint(target,
+                new Waypoint(310, 90, 390, "Entrance", 0x123456, 0, 2.0)));
+        assertEquals(10, temple.get(0).x());
+        assertEquals(-10, temple.get(0).y());
+        assertEquals(-10, temple.get(0).z());
+        assertTrue(hollows.isEmpty());
+    }
+
+    @Test
     void editorCanCreateAndEditOffsetsBeforeDiscoveryWithoutChangingWorldPlacementRules() {
         var route = new WaypointGroup("offline", "Temple",
                 CrystalHollowsStructureZones.zoneId(CrystalHollowsStructure.JUNGLE_TEMPLE));

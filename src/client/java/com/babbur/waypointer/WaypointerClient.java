@@ -44,6 +44,7 @@ import com.babbur.waypointer.input.WaypointRepositionMode;
 import com.babbur.waypointer.input.WaypointerKeybinds;
 import com.babbur.waypointer.catalog.MinecraftAccountAutoLink;
 import com.babbur.waypointer.crystal.CrystalHollowsStructureRoutes;
+import com.babbur.waypointer.crystal.CrystalHollowsStructureZones;
 import com.babbur.waypointer.dungeon.DungeonRoomWaypointPlacement;
 import com.babbur.waypointer.screen.ui.Surfaces;
 import com.babbur.waypointer.i18n.RemoteLocales;
@@ -152,6 +153,11 @@ public final class WaypointerClient implements ClientModInitializer {
         CrystalHollowsStore crystalHollowsStore = CrystalHollowsStore.loadDefault();
         CrystalHollowsTracker crystalHollowsTracker = new CrystalHollowsTracker(manager, config, crystalHollowsStore);
         CrystalHollowsStructureRoutes.usePivotsFrom(crystalHollowsTracker);
+        manager.setStructureZoneSource(() -> {
+            var structure = crystalHollowsTracker.sidebarStructure();
+            return crystalHollowsTracker.active() && CrystalHollowsStructureZones.supports(structure)
+                    ? CrystalHollowsStructureZones.zoneId(structure) : null;
+        });
         crystalHollowsTracker.install();
         CrystalHollowsStructureRouteSync structureRouteSync =
                 new CrystalHollowsStructureRouteSync(manager, crystalHollowsTracker);
